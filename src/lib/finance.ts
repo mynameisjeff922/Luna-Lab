@@ -1,0 +1,293 @@
+import type { SheetCell } from "@/lib/sheets";
+import type { Transaction, TransactionType } from "@/lib/types";
+
+const TRANSACTION_TYPES: TransactionType[] = ["Income", "Expense", "Transfer In", "Transfer Out"];
+
+function cellToString(cell: SheetCell | undefined): string {
+  if (cell === undefined || cell === null) return "";
+  return String(cell).trim();
+}
+
+function parseAmount(cell: SheetCell | undefined): number {
+  if (typeof cell === "number") return cell;
+  const raw = cellToString(cell);
+  if (!raw) return 0;
+  const negative = raw.startsWith("(") && raw.endsWith(")");
+  const cleaned = raw.replace(/[^0-9.-]/g, "");
+  const value = parseFloat(cleaned);
+  if (Number.isNaN(value)) return 0;
+  return negative ? -Math.abs(value) : value;
+}
+
+function parseStatus(cell: SheetCell | undefined): boolean {
+  if (typeof cell === "boolean") return cell;
+  const raw = cellToString(cell).toLowerCase();
+  return raw === "true" || raw === "yes" || raw === "1";
+}
+
+function parseDate(cell: SheetCell | undefined): Date | null {
+  const raw = cellToString(cell);
+  if (!raw) return null;
+
+  // M/D/YYYY or MM/DD/YYYY (Sheets' default US locale format)
+  const slash = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  if (slash) {
+    const [, m, d, y] = slash;
+    const year = y.length === 2 ? 2000 + Number(y) : Number(y);
+    const date = new Date(year, Number(m) - 1, Number(d));
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function isTransactionType(value: string): value is TransactionType {
+  return (TRANSACTION_TYPES as string[]).includes(value);
+}
+
+export function parseTransactions(rows: SheetCell[][]): Transaction[] {
+  return rows
+    .filter((row) => row.length > 0 && cellToString(row[3]))
+    .map((row): Transaction | null => {
+      const typeRaw = cellToString(row[3]);
+      if (!isTransactionType(typeRaw)) return null;
+
+      return {
+        index: cellToString(row[0]),
+        yearMonth: cellToString(row[1]),
+        rawDate: cellToString(row[2]),
+        date: parseDate(row[2]),
+        type: typeRaw,
+        asset: cellToString(row[4]),
+        category: cellToString(row[5]),
+        subCategory: cellToString(row[6]),
+        description: cellToString(row[7]),
+        amount: parseAmount(row[8]),
+        status: parseStatus(row[9]),
+      };
+    })
+    .filter((t): t is Transaction => t !== null);
+}
+
+/** Signed effect of a transaction on the balance of the asset it names. */
+function signedAmount(t: Transaction): number {
+  switch (t.type) {
+    case "Income":
+    case "Transfer In":
+      return Math.abs(t.amount);
+    case "Expense":
+    case "Transfer Out":
+      return -Math.abs(t.amount);
+  }
+}
+
+export interface AssetBalance {
+  asset: string;
+  balance: number;
+}
+
+/** Asset balances, computed dynamically from full transaction history. */
+export function getAssetBalances(transactions: Transaction[]): AssetBalance[] {
+  const balances = new Map<string, number>();
+  for (const t of transactions) {
+    if (!t.asset) continue;
+    balances.set(t.asset, (balances.get(t.asset) ?? 0) + signedAmount(t));
+  }
+  return Array.from(balances.entries())
+    .map(([asset, balance]) => ({ asset, balance }))
+    .sort((a, b) => b.balance - a.balance);
+}
+
+export function getNetWorth(transactions: Transaction[]): number {
+  return transactions.reduce((sum, t) => sum + signedAmount(t), 0);
+}
+
+function isSameMonth(date: Date | null, reference: Date): boolean {
+  if (!date) return false;
+  return date.getFullYear() === reference.getFullYear() && date.getMonth() === reference.getMonth();
+}
+
+export function getMonthlyIncome(transactions: Transaction[], reference = new Date()): number {
+  return transactions
+    .filter((t) => t.type === "Income" && isSameMonth(t.date, reference))
+    .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+}
+
+export function getMonthlySpending(transactions: Transaction[], reference = new Date()): number {
+  return transactions
+    .filter((t) => t.type === "Expense" && isSameMonth(t.date, reference))
+    .reduce((sum, t) => sum + Math.abs(t.amount), 0);
+}
+
+export interface SubCategoryAmount {
+  name: string;
+  amount: number;
+}
+
+export interface CategorySpending {
+  category: string;
+  amount: number;
+  subs: SubCategoryAmount[];
+}
+
+function categoryTotalsForMonth(
+  transactions: Transaction[],
+  reference: Date,
+  type: TransactionType,
+): CategorySpending[] {
+  const totals = new Map<string, { amount: number; subs: Map<string, number> }>();
+  for (const t of transactions) {
+    if (t.type !== type || !isSameMonth(t.date, reference)) continue;
+    const category = t.category || "Uncategorized";
+    const sub = t.subCategory || "General";
+    const entry = totals.get(category) ?? { amount: 0, subs: new Map<string, number>() };
+    entry.amount += Math.abs(t.amount);
+    entry.subs.set(sub, (entry.subs.get(sub) ?? 0) + Math.abs(t.amount));
+    totals.set(category, entry);
+  }
+  return Array.from(totals.entries())
+    .map(([category, { amount, subs }]) => ({
+      category,
+      amount,
+      subs: Array.from(subs.entries())
+        .map(([name, subAmount]) => ({ name, amount: subAmount }))
+        .sort((a, b) => b.amount - a.amount),
+    }))
+    .sort((a, b) => b.amount - a.amount);
+}
+
+export function getSpendingByCategory(
+  transactions: Transaction[],
+  reference = new Date(),
+): CategorySpending[] {
+  return categoryTotalsForMonth(transactions, reference, "Expense");
+}
+
+/** Months (newest first) from the first dated transaction through the reference month. */
+export function getAvailableMonths(
+  transactions: Transaction[],
+  reference = new Date(),
+): { value: string; label: string }[] {
+  const dated = transactions.filter((t): t is Transaction & { date: Date } => t.date !== null);
+  if (dated.length === 0) return [];
+
+  const first = dated.reduce((min, t) => (t.date < min ? t.date : min), dated[0].date);
+  const months: { value: string; label: string }[] = [];
+  let year = first.getFullYear();
+  let month = first.getMonth();
+  const endYear = reference.getFullYear();
+  const endMonth = reference.getMonth();
+
+  while (year < endYear || (year === endYear && month <= endMonth)) {
+    months.push({
+      value: `${year}-${String(month + 1).padStart(2, "0")}`,
+      label: new Date(year, month, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" }),
+    });
+    month++;
+    if (month === 12) {
+      month = 0;
+      year++;
+    }
+  }
+
+  return months.reverse();
+}
+
+export interface NetWorthPoint {
+  label: string;
+  netWorth: number;
+}
+
+function monthLabel(year: number, monthIndex: number): string {
+  return new Date(year, monthIndex, 1).toLocaleDateString("en-US", { month: "short", year: "numeric" });
+}
+
+/** Cumulative net worth at each month's end, from the first transaction month to now. */
+export function getNetWorthOverTime(transactions: Transaction[], reference = new Date()): NetWorthPoint[] {
+  const dated = transactions
+    .filter((t): t is Transaction & { date: Date } => t.date !== null)
+    .sort((a, b) => a.date.getTime() - b.date.getTime());
+
+  if (dated.length === 0) return [];
+
+  const first = dated[0].date;
+  const points: NetWorthPoint[] = [];
+  let running = 0;
+  let i = 0;
+
+  let year = first.getFullYear();
+  let month = first.getMonth();
+  const endYear = reference.getFullYear();
+  const endMonth = reference.getMonth();
+
+  while (year < endYear || (year === endYear && month <= endMonth)) {
+    const monthEnd = new Date(year, month + 1, 0, 23, 59, 59, 999);
+    while (i < dated.length && dated[i].date <= monthEnd) {
+      running += signedAmount(dated[i]);
+      i++;
+    }
+    points.push({ label: monthLabel(year, month), netWorth: running });
+    month++;
+    if (month === 12) {
+      month = 0;
+      year++;
+    }
+  }
+
+  return points;
+}
+
+/** Net worth as of a given moment (inclusive). Undated transactions are excluded. */
+export function getNetWorthAsOf(transactions: Transaction[], date: Date): number {
+  return transactions
+    .filter((t) => t.date !== null && t.date <= date)
+    .reduce((sum, t) => sum + signedAmount(t), 0);
+}
+
+/** Percent change between two values; null when the previous value is 0 (undefined change). */
+export function pctChange(current: number, previous: number): number | null {
+  if (previous === 0) return null;
+  return ((current - previous) / Math.abs(previous)) * 100;
+}
+
+export interface MonthlyFlowPoint {
+  label: string;
+  income: number;
+  expense: number;
+}
+
+/** Income and expense totals per month for the last `months` months (inclusive of the current one). */
+export function getMonthlyIncomeExpense(
+  transactions: Transaction[],
+  months = 12,
+  reference = new Date(),
+): MonthlyFlowPoint[] {
+  const points: MonthlyFlowPoint[] = [];
+  const index = new Map<string, MonthlyFlowPoint>();
+
+  for (let offset = months - 1; offset >= 0; offset--) {
+    const d = new Date(reference.getFullYear(), reference.getMonth() - offset, 1);
+    const point = { label: monthLabel(d.getFullYear(), d.getMonth()), income: 0, expense: 0 };
+    points.push(point);
+    index.set(`${d.getFullYear()}-${d.getMonth()}`, point);
+  }
+
+  for (const t of transactions) {
+    if (!t.date) continue;
+    const point = index.get(`${t.date.getFullYear()}-${t.date.getMonth()}`);
+    if (!point) continue;
+    if (t.type === "Income") point.income += Math.abs(t.amount);
+    else if (t.type === "Expense") point.expense += Math.abs(t.amount);
+  }
+
+  return points;
+}
+
+/** Income by category for the reference month (mirrors getSpendingByCategory). */
+export function getIncomeByCategory(
+  transactions: Transaction[],
+  reference = new Date(),
+): CategorySpending[] {
+  return categoryTotalsForMonth(transactions, reference, "Income");
+}
