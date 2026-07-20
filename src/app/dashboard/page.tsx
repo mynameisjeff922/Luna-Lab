@@ -1,0 +1,179 @@
+import { AlertCircle, HandCoins, ShieldCheck, ShoppingBag } from "lucide-react";
+import { getIncomeExpenseRows } from "@/lib/sheets";
+import {
+  getAssetBalances,
+  getAvailableMonths,
+  getIncomeByCategory,
+  getMonthlyIncome,
+  getMonthlyIncomeExpense,
+  getMonthlySpending,
+  getNetWorth,
+  getNetWorthAsOf,
+  getNetWorthOverTime,
+  getSpendingByCategory,
+  parseTransactions,
+  pctChange,
+} from "@/lib/finance";
+import { formatCurrency, formatFullDate, formatMonthYearShort } from "@/lib/format";
+import { NetWorthCard } from "@/components/dashboard/net-worth-card";
+import { StatCard } from "@/components/dashboard/stat-card";
+import { IncomeGoalCard } from "@/components/dashboard/income-goal-card";
+import { NetWorthChart } from "@/components/dashboard/net-worth-chart";
+import { IncomeExpenseTrend } from "@/components/dashboard/income-expense-trend";
+import { BreakdownDonut } from "@/components/dashboard/breakdown-donut";
+import { AssetsList } from "@/components/dashboard/assets-list";
+import { MonthPicker } from "@/components/dashboard/month-picker";
+import { Card, CardContent } from "@/components/ui/card";
+import { PrivacyProvider } from "@/components/dashboard/privacy";
+
+export const revalidate = 60;
+
+function SetupNotice({ message }: { message: string }) {
+  return (
+    <Card>
+      <CardContent className="flex items-start gap-3 pt-5">
+        <AlertCircle size={18} className="mt-0.5 shrink-0 text-[var(--status-warning)]" />
+        <div>
+          <p className="text-sm font-medium text-[var(--text-primary)]">Google Sheet not connected yet</p>
+          <p className="mt-1 text-sm text-[var(--text-secondary)]">{message}</p>
+          <p className="mt-2 text-xs text-[var(--text-muted)]">
+            Set <code className="rounded bg-[var(--gridline)] px-1 py-0.5">GOOGLE_SHEET_ID</code> and your
+            service-account credentials in <code className="rounded bg-[var(--gridline)] px-1 py-0.5">.env.local</code>,
+            then share the Sheet with the service account&apos;s email.
+          </p>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ month?: string }>;
+}) {
+  let rows: Awaited<ReturnType<typeof getIncomeExpenseRows>> = [];
+  let loadError: string | null = null;
+
+  try {
+    rows = await getIncomeExpenseRows();
+  } catch (error) {
+    loadError = error instanceof Error ? error.message : "Failed to load the Google Sheet.";
+  }
+
+  const transactions = parseTransactions(rows);
+
+  const now = new Date();
+  const currentMonthValue = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const availableMonths = getAvailableMonths(transactions, now);
+
+  // Resolve the ?month=YYYY-MM slicer; fall back to the current month.
+  const { month: monthParam } = await searchParams;
+  const validParam = monthParam && availableMonths.some((m) => m.value === monthParam) ? monthParam : null;
+  const selectedValue = validParam ?? currentMonthValue;
+  const isCurrentMonth = selectedValue === currentMonthValue;
+  const [selYear, selMonth] = selectedValue.split("-").map(Number);
+  const reference = isCurrentMonth ? now : new Date(selYear, selMonth - 1, 15);
+
+  const prevMonth = new Date(selYear, selMonth - 2, 15);
+  const endOfSelectedMonth = new Date(selYear, selMonth, 0, 23, 59, 59, 999);
+  const endOfPrevMonth = new Date(selYear, selMonth - 1, 0, 23, 59, 59, 999);
+  const prevMonthLabel = formatMonthYearShort(prevMonth);
+
+  const netWorth = isCurrentMonth ? getNetWorth(transactions) : getNetWorthAsOf(transactions, endOfSelectedMonth);
+  const netWorthPrev = getNetWorthAsOf(transactions, endOfPrevMonth);
+  const netWorthChange = pctChange(netWorth, netWorthPrev);
+
+  const monthlyIncome = getMonthlyIncome(transactions, reference);
+  const prevIncome = getMonthlyIncome(transactions, prevMonth);
+  const incomeChange = pctChange(monthlyIncome, prevIncome);
+
+  const monthlySpending = getMonthlySpending(transactions, reference);
+  const prevSpending = getMonthlySpending(transactions, prevMonth);
+  const spendingChange = pctChange(monthlySpending, prevSpending);
+
+  const spendingCategories = getSpendingByCategory(transactions, reference);
+  const incomeCategories = getIncomeByCategory(transactions, reference);
+  const netWorthHistory = getNetWorthOverTime(transactions, reference);
+  const monthlyFlow = getMonthlyIncomeExpense(transactions, 12, reference);
+  const assetBalances = getAssetBalances(transactions);
+
+  return (
+    <PrivacyProvider>
+    <div className="mx-auto max-w-[1440px] px-5 py-4 sm:px-7">
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text-primary)]">Dashboard</h1>
+          <p className="mt-0.5 text-sm text-[var(--text-secondary)]">Welcome back, Charlie Jeff! 👋</p>
+        </div>
+        <div className="flex items-center gap-3">
+          <MonthPicker
+            months={
+              availableMonths.length > 0
+                ? availableMonths
+                : [{ value: currentMonthValue, label: now.toLocaleDateString("en-US", { month: "long", year: "numeric" }) }]
+            }
+            selected={selectedValue}
+            currentMonth={currentMonthValue}
+          />
+          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[linear-gradient(135deg,#3987e5,#4a3aa7)] text-sm font-semibold text-white">
+            CJ
+          </div>
+        </div>
+      </header>
+
+      {loadError && (
+        <div className="mb-5">
+          <SetupNotice message={loadError} />
+        </div>
+      )}
+
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-[1.25fr_1fr_1fr_1fr]">
+          <NetWorthCard netWorth={netWorth} changePct={netWorthChange} prevMonthLabel={prevMonthLabel} />
+          <StatCard
+            label="This month's income"
+            value={formatCurrency(monthlyIncome)}
+            icon={HandCoins}
+            tone="good"
+            changePct={incomeChange}
+            prevMonthLabel={prevMonthLabel}
+            upIsGood
+          />
+          <StatCard
+            label="This month's expense"
+            value={formatCurrency(monthlySpending)}
+            icon={ShoppingBag}
+            tone="critical"
+            changePct={spendingChange}
+            prevMonthLabel={prevMonthLabel}
+            upIsGood={false}
+          />
+          <IncomeGoalCard currentIncome={monthlyIncome} />
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <NetWorthChart data={netWorthHistory} />
+          <IncomeExpenseTrend data={monthlyFlow} />
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <BreakdownDonut title="Income breakdown" data={incomeCategories} palette="blue" />
+          <BreakdownDonut title="Expense breakdown" data={spendingCategories} palette="red" />
+          <AssetsList assets={assetBalances} />
+        </div>
+      </div>
+
+      <footer className="mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 pb-1 text-center">
+        <p className="flex items-center gap-1.5 text-xs text-[var(--text-muted)]">
+          <ShieldCheck size={13} />
+          All data is calculated from your transactions. Transfers are excluded from income and expense.
+        </p>
+        <p className="text-xs text-[var(--text-muted)]">
+          · Data as of {formatFullDate(now)} · All amounts in PHP
+        </p>
+      </footer>
+    </div>
+    </PrivacyProvider>
+  );
+}

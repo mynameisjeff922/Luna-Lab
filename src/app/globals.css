@@ -1,0 +1,118 @@
+@import "tailwindcss";
+
+:root {
+  --surface-page: #f4f6fa;
+  --surface-card: #ffffff;
+  --text-primary: #101828;
+  --text-secondary: #475467;
+  --text-muted: #98a2b3;
+  --border-hairline: rgba(16, 24, 40, 0.08);
+  --border-hairline-strong: rgba(16, 24, 40, 0.16);
+  --gridline: #eef1f6;
+  --axis: #d0d5dd;
+
+  --sidebar-bg: #0b1a4a;
+  --sidebar-bg-deep: #071031;
+  --sidebar-ink: #ffffff;
+  --sidebar-ink-dim: rgba(255, 255, 255, 0.62);
+  --sidebar-hover: rgba(255, 255, 255, 0.08);
+  --sidebar-active: #2a78d6;
+
+  --series-1: #2a78d6;
+  --series-2: #1baf7a;
+  --series-3: #eda100;
+  --series-4: #008300;
+  --series-5: #4a3aa7;
+  --series-6: #e34948;
+  --series-7: #e87ba4;
+  --series-8: #eb6834;
+
+  --status-good: #0ca30c;
+  --status-good-text: #067606;
+  --status-warning: #fab219;
+  --status-serious: #ec835a;
+  --status-critical: #d03b3b;
+
+  --hero-card-gradient: linear-gradient(135deg, #1e56c8 0%, #123a8f 45%, #0b1a4a 100%);
+
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 12px 24px -14px rgba(16, 24, 40, 0.1);
+  --shadow-card-hover: 0 2px 4px rgba(16, 24, 40, 0.05), 0 18px 32px -14px rgba(16, 24, 40, 0.16);
+}
+
+@theme inline {
+  --color-surface-page: var(--surface-page);
+  --color-surface-card: var(--surface-card);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-border-hairline: var(--border-hairline);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+* {
+  border-color: var(--border-hairline);
+}
+
+body {
+  background: var(--surface-page);
+  color: var(--text-primary);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--series-1) 22%, transparent);
+}
+
+/* Privacy mode: replace every element tagged .amount with **** (and hide chart value axes).
+   visibility keeps the original width so the layout doesn't shift; the ::after overlay
+   inherits the element's own color and font size. */
+.privacy-on .amount {
+  position: relative;
+  visibility: hidden;
+  user-select: none;
+}
+
+.privacy-on .amount::after {
+  content: "****";
+  visibility: visible;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+}
+
+.privacy-on .recharts-yAxis text {
+  opacity: 0;
+}
+
+/* Animated blob background (landing + games) */
+.blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(90px);
+  opacity: 0.45;
+  will-change: transform;
+}
+
+@keyframes blob-drift-1 {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  33% { transform: translate(9vw, -6vh) scale(1.15); }
+  66% { transform: translate(-6vw, 8vh) scale(0.92); }
+}
+
+@keyframes blob-drift-2 {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  33% { transform: translate(-8vw, 7vh) scale(0.9); }
+  66% { transform: translate(7vw, -5vh) scale(1.12); }
+}
+
+@keyframes blob-drift-3 {
+  0%, 100% { transform: translate(0, 0) scale(1.05); }
+  50% { transform: translate(6vw, 6vh) scale(0.9); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blob {
+    animation: none !important;
+  }
+}

@@ -1,0 +1,159 @@
+/** Domain logic and fixed content for the semi-monthly invoice generator. */
+
+export interface BillingPeriod {
+  start: Date;
+  end: Date;
+}
+
+/**
+ * Billing periods run twice a month:
+ *  - 1st invoice of a month: last day of the previous month → the 14th.
+ *  - 2nd invoice of a month: the 15th → last day of the month minus one.
+ * (e.g. Jun 30 – Jul 14, then Jul 15 – Jul 30, then Jul 31 – Aug 14, …)
+ */
+export function getBillingPeriod(today: Date = new Date()): BillingPeriod {
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const day = today.getDate();
+  const lastDay = new Date(year, month + 1, 0).getDate();
+
+  if (day < 15) {
+    // First period of this month: last day of previous month → 14th.
+    return { start: new Date(year, month, 0), end: new Date(year, month, 14) };
+  }
+  if (day < lastDay) {
+    // Second period of this month: 15th → last day − 1.
+    return { start: new Date(year, month, 15), end: new Date(year, month, lastDay - 1) };
+  }
+  // On the month's last day a new period starts: last day → 14th of next month.
+  return { start: new Date(year, month, lastDay), end: new Date(year, month + 1, 14) };
+}
+
+/** Weekdays (Mon–Fri) in the period, inclusive of both ends. */
+export function countWeekdays(start: Date, end: Date): number {
+  let count = 0;
+  const cursor = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  const stop = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+  while (cursor <= stop) {
+    const dow = cursor.getDay();
+    if (dow !== 0 && dow !== 6) count++;
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return count;
+}
+
+export const HOURS_PER_WEEKDAY = 8;
+
+export function defaultHours(period: BillingPeriod): number {
+  return countWeekdays(period.start, period.end) * HOURS_PER_WEEKDAY;
+}
+
+/** "July 14, 2026" */
+export function formatLongDate(date: Date): string {
+  return date.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+}
+
+/** "June 30" — used inside the notes sentence. */
+export function formatMonthDay(date: Date): string {
+  return date.toLocaleDateString("en-US", { month: "long", day: "numeric" });
+}
+
+/** "$880.00" — invoices are billed in USD, unlike the PHP used elsewhere in the app. */
+export function formatUsd(value: number): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+  }).format(value);
+}
+
+/** "$10" or "$7.50" — the rate drops trailing zeros, matching past invoices. */
+export function formatRate(value: number): string {
+  return `$${Number.isInteger(value) ? value : value.toFixed(2)}`;
+}
+
+/** "$880" — the notes sentence writes the total without cents. */
+export function formatUsdWhole(value: number): string {
+  return `$${new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value)}`;
+}
+
+export function defaultDescription(period: BillingPeriod): string {
+  return `Virtual Assistant Services for the period of ${formatLongDate(period.start)} to ${formatLongDate(period.end)}`;
+}
+
+export function defaultNotes(period: BillingPeriod, hours: number, rate: number): string {
+  return (
+    `Total number of hours worked from ${formatMonthDay(period.start)} to ${formatMonthDay(period.end)} ` +
+    `is ${hours} hours at ${formatRate(rate)}/hour, which comes to ${formatUsdWhole(hours * rate)}, ` +
+    `including weekday and weekend overtime for specialized tasks and training sessions.`
+  );
+}
+
+/** "Invoice_Jun30-Jul14_CharlieJeffPlacido.pdf" */
+export function invoiceFileName(period: BillingPeriod): string {
+  const abbr = (d: Date) =>
+    `${d.toLocaleDateString("en-US", { month: "short" })}${d.getDate()}`;
+  return `Invoice_${abbr(period.start)}-${abbr(period.end)}_CharlieJeffPlacido.pdf`;
+}
+
+export const DEFAULT_FROM = `Charlie Jeff Placido
+Ormoc City, Leyte
+Philippines
+Charliejeffplacido@gmail.com
++63 930 406 6960`;
+
+export const DEFAULT_TO = `The Tech Academy
+310 SW 4th Ave Suite 200
+Portland, Oregon 97204`;
+
+export const DEFAULT_PAYMENT_TERMS = "Please make payment within 30 days of invoice date.";
+export const DEFAULT_PAYMENT_METHOD = "Payoneer (charliejeffplacido@gmail.com)";
+export const THANK_YOU = "Thank you for your business!";
+export const DISCLAIMER =
+  "Foreign contractor is a non-U.S. person and performed all services outside the " +
+  "United States during the service period shown above.";
+
+export const DEFAULT_RATE = 0;
+
+/** localStorage key for reusable settings (rate, from/to blocks, payment lines). */
+export const INVOICE_SETTINGS_KEY = "invoice-settings";
+
+export interface InvoiceSettings {
+  rate: number;
+  from: string;
+  to: string;
+  paymentTerms: string;
+  paymentMethod: string;
+}
+
+export function loadInvoiceSettings(): InvoiceSettings {
+  const defaults: InvoiceSettings = {
+    rate: DEFAULT_RATE,
+    from: DEFAULT_FROM,
+    to: DEFAULT_TO,
+    paymentTerms: DEFAULT_PAYMENT_TERMS,
+    paymentMethod: DEFAULT_PAYMENT_METHOD,
+  };
+  try {
+    const raw = window.localStorage.getItem(INVOICE_SETTINGS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<InvoiceSettings>;
+    return {
+      rate: typeof parsed.rate === "number" && parsed.rate > 0 ? parsed.rate : defaults.rate,
+      from: typeof parsed.from === "string" ? parsed.from : defaults.from,
+      to: typeof parsed.to === "string" ? parsed.to : defaults.to,
+      paymentTerms: typeof parsed.paymentTerms === "string" ? parsed.paymentTerms : defaults.paymentTerms,
+      paymentMethod: typeof parsed.paymentMethod === "string" ? parsed.paymentMethod : defaults.paymentMethod,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveInvoiceSettings(settings: InvoiceSettings): void {
+  try {
+    window.localStorage.setItem(INVOICE_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Storage full or unavailable — settings just won't persist.
+  }
+}

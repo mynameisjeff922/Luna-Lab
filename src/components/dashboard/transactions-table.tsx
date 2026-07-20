@@ -1,0 +1,319 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import {
+  ArrowDownUp,
+  ArrowDownWideNarrow,
+  ArrowLeftRight,
+  ArrowUpWideNarrow,
+  ArrowDownCircle,
+  ArrowUpCircle,
+  CheckCircle2,
+  Circle,
+  Search,
+} from "lucide-react";
+import type { Transaction, TransactionType } from "@/lib/types";
+import { formatCurrencyPrecise } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+type SortKey =
+  | "index"
+  | "yearMonth"
+  | "date"
+  | "type"
+  | "asset"
+  | "category"
+  | "subCategory"
+  | "description"
+  | "amount"
+  | "status";
+
+type SortDir = "asc" | "desc";
+
+const COLUMNS: { key: SortKey; label: string; align?: "right" | "center"; className?: string }[] = [
+  { key: "index", label: "#" },
+  { key: "date", label: "Date" },
+  { key: "type", label: "Transaction" },
+  { key: "asset", label: "Assets" },
+  { key: "category", label: "Category" },
+  { key: "subCategory", label: "Sub Category" },
+  { key: "description", label: "Description" },
+  { key: "amount", label: "Amount", align: "right" },
+  { key: "status", label: "Status", align: "center" },
+];
+
+const TYPE_PILL: Record<TransactionType, string> = {
+  Income: "bg-emerald-50 text-emerald-700",
+  Expense: "bg-red-50 text-red-600",
+  "Transfer In": "bg-blue-50 text-blue-700",
+  "Transfer Out": "bg-amber-50 text-amber-700",
+};
+
+const TYPE_ICON: Record<TransactionType, typeof ArrowUpCircle> = {
+  Income: ArrowDownCircle,
+  Expense: ArrowUpCircle,
+  "Transfer In": ArrowLeftRight,
+  "Transfer Out": ArrowLeftRight,
+};
+
+/** Amount text color per type — softened tones of the transaction pill colors. */
+const TYPE_AMOUNT_TEXT: Record<TransactionType, string> = {
+  Income: "text-emerald-700/70",
+  Expense: "text-red-700/70",
+  "Transfer In": "text-blue-700/70",
+  "Transfer Out": "text-amber-700/70",
+};
+
+function formatDate(date: Date | null, raw: string): string {
+  if (!date) return raw || "—";
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+/** Value used to order a given column; strings compared case-insensitively downstream. */
+function sortValue(t: Transaction, key: SortKey): number | string {
+  switch (key) {
+    case "index":
+      return Number(t.index) || 0;
+    case "date":
+      return t.date ? t.date.getTime() : -Infinity;
+    case "amount":
+      return Math.abs(t.amount);
+    case "status":
+      return t.status ? 1 : 0;
+    default:
+      return (t[key] as string).toLowerCase();
+  }
+}
+
+const ALL = "__all__";
+
+export function TransactionsTable({ transactions }: { transactions: Transaction[] }) {
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState<string>(ALL);
+  const [categoryFilter, setCategoryFilter] = useState<string>(ALL);
+  const [assetFilter, setAssetFilter] = useState<string>(ALL);
+  const [sortKey, setSortKey] = useState<SortKey>("date");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+
+  const categories = useMemo(
+    () => Array.from(new Set(transactions.map((t) => t.category).filter(Boolean))).sort(),
+    [transactions],
+  );
+  const assets = useMemo(
+    () => Array.from(new Set(transactions.map((t) => t.asset).filter(Boolean))).sort(),
+    [transactions],
+  );
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const rows = transactions.filter((t) => {
+      if (typeFilter !== ALL && t.type !== typeFilter) return false;
+      if (categoryFilter !== ALL && t.category !== categoryFilter) return false;
+      if (assetFilter !== ALL && t.asset !== assetFilter) return false;
+      if (q) {
+        const haystack = `${t.description} ${t.category} ${t.subCategory} ${t.asset} ${t.type} ${t.yearMonth}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const dir = sortDir === "asc" ? 1 : -1;
+    return rows.sort((a, b) => {
+      const av = sortValue(a, sortKey);
+      const bv = sortValue(b, sortKey);
+      if (typeof av === "number" && typeof bv === "number") return (av - bv) * dir;
+      return String(av).localeCompare(String(bv)) * dir;
+    });
+  }, [transactions, search, typeFilter, categoryFilter, assetFilter, sortKey, sortDir]);
+
+  const totals = useMemo(() => {
+    let income = 0;
+    let expense = 0;
+    let transferIn = 0;
+    let transferOut = 0;
+    for (const t of filtered) {
+      const abs = Math.abs(t.amount);
+      if (t.type === "Income") income += abs;
+      else if (t.type === "Expense") expense += abs;
+      else if (t.type === "Transfer In") transferIn += abs;
+      else if (t.type === "Transfer Out") transferOut += abs;
+    }
+    return { income, expense, transferIn, transferOut, netFlow: income - expense };
+  }, [filtered]);
+
+  const toggleSort = (key: SortKey) => {
+    if (key === sortKey) {
+      setSortDir((d) => (d === "asc" ? "desc" : "asc"));
+    } else {
+      setSortKey(key);
+      // Sensible starting direction: text ascending (A→Z), numbers/dates descending (high→low, newest).
+      setSortDir(key === "yearMonth" || key === "type" || key === "asset" || key === "category" || key === "subCategory" || key === "description" ? "asc" : "desc");
+    }
+  };
+
+  return (
+    <div className="flex h-[calc(100vh-88px)] flex-col gap-4">
+      {/* Stat cards — reflect the currently filtered rows */}
+      <div className="grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-5">
+        <StatTile label="Total Income" value={totals.income} tone="income" count={filtered.filter((t) => t.type === "Income").length} />
+        <StatTile label="Total Expense" value={totals.expense} tone="expense" count={filtered.filter((t) => t.type === "Expense").length} />
+        <StatTile label="Total Transfer In" value={totals.transferIn} tone="in" count={filtered.filter((t) => t.type === "Transfer In").length} />
+        <StatTile label="Total Transfer Out" value={totals.transferOut} tone="out" count={filtered.filter((t) => t.type === "Transfer Out").length} />
+        <StatTile label="Net Flow" value={totals.netFlow} tone="net" count={filtered.length} signed />
+      </div>
+
+      {/* Controls */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="relative min-w-[200px] flex-1">
+          <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search transactions…"
+            className="h-10 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] pl-9 pr-3 text-sm outline-none transition-colors placeholder:text-[var(--text-muted)] focus:border-[var(--series-1)]"
+          />
+        </div>
+        <FilterSelect value={typeFilter} onChange={setTypeFilter} allLabel="All Transactions" options={["Income", "Expense", "Transfer In", "Transfer Out"]} />
+        <FilterSelect value={categoryFilter} onChange={setCategoryFilter} allLabel="All Categories" options={categories} />
+        <FilterSelect value={assetFilter} onChange={setAssetFilter} allLabel="All Assets" options={assets} />
+      </div>
+
+      {/* Table — only this scrolls */}
+      <div className="min-h-0 flex-1 overflow-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] shadow-[var(--shadow-card)]">
+        <table className="w-full border-collapse text-sm">
+          <thead className="sticky top-0 z-10">
+            <tr className="bg-[var(--surface-card)] text-left text-xs uppercase tracking-wide text-[var(--text-muted)] shadow-[0_1px_0_var(--border-hairline)]">
+              {COLUMNS.map((col) => {
+                const activeSort = sortKey === col.key;
+                const SortIcon = !activeSort ? ArrowDownUp : sortDir === "asc" ? ArrowUpWideNarrow : ArrowDownWideNarrow;
+                return (
+                  <th
+                    key={col.key}
+                    onClick={() => toggleSort(col.key)}
+                    className={cn(
+                      "cursor-pointer select-none whitespace-nowrap px-4 py-3.5 font-medium transition-colors hover:text-[var(--text-secondary)]",
+                      col.align === "right" && "text-right",
+                      col.align === "center" && "text-center",
+                    )}
+                  >
+                    <span className={cn("inline-flex items-center gap-1", col.align === "right" && "flex-row-reverse")}>
+                      {col.label}
+                      <SortIcon size={12} className={activeSort ? "text-[var(--series-1)]" : "text-[var(--border-hairline-strong)]"} />
+                    </span>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((t, i) => {
+              const TypeIcon = TYPE_ICON[t.type];
+              return (
+                <tr key={`${t.index}-${i}`} className="border-t border-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-page)]">
+                  <td className="whitespace-nowrap px-4 py-3 tabular-nums text-[var(--text-muted)]">{t.index}</td>
+                  <td className="whitespace-nowrap px-4 py-3 tabular-nums text-[var(--text-secondary)]">{formatDate(t.date, t.rawDate)}</td>
+                  <td className="whitespace-nowrap px-4 py-3">
+                    <span className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium", TYPE_PILL[t.type])}>
+                      <TypeIcon size={11} />
+                      {t.type}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-[var(--text-secondary)]">{t.asset || "—"}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-[var(--text-secondary)]">{t.category || "—"}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-[var(--text-muted)]">{t.subCategory || "—"}</td>
+                  <td className="max-w-[240px] truncate px-4 py-3 text-[var(--text-secondary)]" title={t.description}>
+                    {t.description || "—"}
+                  </td>
+                  <td className={cn("amount whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums", TYPE_AMOUNT_TEXT[t.type])}>
+                    {formatCurrencyPrecise(Math.abs(t.amount))}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 text-center">
+                    {t.status ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                        <CheckCircle2 size={11} />
+                        Completed
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
+                        <Circle size={11} />
+                        Pending
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+            {filtered.length === 0 && (
+              <tr>
+                <td colSpan={COLUMNS.length} className="px-3 py-16 text-center text-sm text-[var(--text-muted)]">
+                  No transactions match your filters.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <p className="shrink-0 pb-1 text-center text-xs text-[var(--text-muted)]">
+        Showing {filtered.length} of {transactions.length} transactions · All amounts in Philippine Peso (PHP)
+      </p>
+    </div>
+  );
+}
+
+function StatTile({
+  label,
+  value,
+  tone,
+  count,
+  signed,
+}: {
+  label: string;
+  value: number;
+  tone: "income" | "expense" | "in" | "out" | "net";
+  count: number;
+  signed?: boolean;
+}) {
+  const toneCls: Record<string, string> = {
+    income: "text-emerald-700/75",
+    expense: "text-red-700/75",
+    in: "text-blue-700/75",
+    out: "text-amber-700/75",
+    net: value >= 0 ? "text-emerald-700/75" : "text-red-700/75",
+  };
+  const display = signed && value < 0 ? `−${formatCurrencyPrecise(Math.abs(value))}` : formatCurrencyPrecise(Math.abs(value));
+  return (
+    <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-[var(--shadow-card)]">
+      <p className="text-xs font-medium text-[var(--text-muted)]">{label}</p>
+      <p className={cn("amount mt-1.5 text-lg font-bold tabular-nums", toneCls[tone])}>{display}</p>
+      <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{count} transaction{count === 1 ? "" : "s"}</p>
+    </div>
+  );
+}
+
+function FilterSelect({
+  value,
+  onChange,
+  allLabel,
+  options,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  allLabel: string;
+  options: string[];
+}) {
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="h-10 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 text-sm text-[var(--text-secondary)] outline-none transition-colors hover:border-[var(--border-hairline-strong)] focus:border-[var(--series-1)]"
+    >
+      <option value={ALL}>{allLabel}</option>
+      {options.map((o) => (
+        <option key={o} value={o}>
+          {o}
+        </option>
+      ))}
+    </select>
+  );
+}
