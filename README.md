@@ -41,3 +41,4 @@ database, no auth, single user.
   is stored.
 - The income goal (default $100,000) is editable from the dashboard and
   persisted in `localStorage`.
+- My Name is Jeff
