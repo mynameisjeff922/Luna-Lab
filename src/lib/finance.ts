@@ -197,9 +197,10 @@ export function getAvailableMonths(
 export interface NetWorthPoint {
   label: string;
   netWorth: number;
+  goal?: number;
 }
 
-function monthLabel(year: number, monthIndex: number): string {
+export function monthLabel(year: number, monthIndex: number): string {
   return new Date(year, monthIndex, 1).toLocaleDateString("en-US", { month: "short", year: "numeric" });
 }
 
@@ -236,6 +237,30 @@ export function getNetWorthOverTime(transactions: Transaction[], reference = new
   }
 
   return points;
+}
+
+const GOAL_START_YEAR = 2026;
+const GOAL_START_MONTH = 6; // July (0-indexed)
+const GOAL_STARTING_BUFFER = 20_000;
+const GOAL_MONTHLY_INCREASE = 30_000;
+
+/**
+ * Net worth goal line: starts at the July 2026 point (that month's actual net
+ * worth + ₱20,000), then grows by ₱30,000 every following month. Earlier
+ * months are left without a `goal` value so the chart doesn't draw a line
+ * before the goal existed.
+ */
+export function withNetWorthGoal(points: NetWorthPoint[]): NetWorthPoint[] {
+  const startLabel = monthLabel(GOAL_START_YEAR, GOAL_START_MONTH);
+  const startIndex = points.findIndex((p) => p.label === startLabel);
+  if (startIndex === -1) return points;
+
+  let goal = points[startIndex].netWorth + GOAL_STARTING_BUFFER;
+  return points.map((point, i) => {
+    if (i < startIndex) return point;
+    if (i > startIndex) goal += GOAL_MONTHLY_INCREASE;
+    return { ...point, goal };
+  });
 }
 
 /** Net worth as of a given moment (inclusive). Undated transactions are excluded. */

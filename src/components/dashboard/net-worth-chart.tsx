@@ -1,9 +1,11 @@
 "use client";
 
-import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCompactCurrency, formatCurrency } from "@/lib/format";
 import type { NetWorthPoint } from "@/lib/finance";
+
+const GOAL_COLOR = "#d4af37";
 
 function ChartTooltip({ active, payload }: { active?: boolean; payload?: { value: number; payload: NetWorthPoint }[] }) {
   if (!active || !payload?.length) return null;
@@ -14,6 +16,11 @@ function ChartTooltip({ active, payload }: { active?: boolean; payload?: { value
       <p className="amount mt-0.5 text-sm font-semibold tabular-nums text-[var(--text-primary)]">
         {formatCurrency(point.netWorth)}
       </p>
+      {point.goal !== undefined && (
+        <p className="amount mt-0.5 text-xs font-medium tabular-nums" style={{ color: GOAL_COLOR }}>
+          Goal: {formatCurrency(point.goal)}
+        </p>
+      )}
     </div>
   );
 }
@@ -32,7 +39,7 @@ export function NetWorthChart({ data }: { data: NetWorthPoint[] }) {
         ) : (
           <div className="h-[180px]">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+              <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
                 <defs>
                   <linearGradient id="netWorthFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="var(--series-1)" stopOpacity={0.16} />
@@ -64,7 +71,17 @@ export function NetWorthChart({ data }: { data: NetWorthPoint[] }) {
                   isAnimationActive={false}
                   activeDot={{ r: 5, stroke: "var(--surface-card)", strokeWidth: 2, fill: "var(--series-1)" }}
                 />
-              </AreaChart>
+                <Line
+                  type="monotone"
+                  dataKey="goal"
+                  stroke={GOAL_COLOR}
+                  strokeWidth={2}
+                  strokeDasharray="4 3"
+                  dot={false}
+                  isAnimationActive={false}
+                  activeDot={{ r: 5, stroke: "var(--surface-card)", strokeWidth: 2, fill: GOAL_COLOR }}
+                />
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
         )}
