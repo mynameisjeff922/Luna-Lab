@@ -240,13 +240,13 @@ export function getNetWorthOverTime(transactions: Transaction[], reference = new
 }
 
 const GOAL_START_YEAR = 2026;
-const GOAL_START_MONTH = 6; // July (0-indexed)
-const GOAL_STARTING_BUFFER = 20_000;
+const GOAL_START_MONTH = 5; // June (0-indexed)
+const GOAL_STARTING_BUFFER = 10_000;
 const GOAL_MONTHLY_INCREASE = 30_000;
 
 /**
- * Net worth goal line: starts at the July 2026 point (that month's actual net
- * worth + ₱20,000), then grows by ₱30,000 every following month. Earlier
+ * Net worth goal line: starts at the June 2026 point (that month's actual net
+ * worth + ₱10,000), then grows by ₱30,000 every following month. Earlier
  * months are left without a `goal` value so the chart doesn't draw a line
  * before the goal existed.
  */
