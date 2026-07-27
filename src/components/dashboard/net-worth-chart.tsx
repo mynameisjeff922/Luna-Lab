@@ -26,6 +26,8 @@ function ChartTooltip({ active, payload }: { active?: boolean; payload?: { value
 }
 
 export function NetWorthChart({ data }: { data: NetWorthPoint[] }) {
+  const hasGoal = data.some((point) => point.goal !== undefined);
+
   return (
     <Card className="h-full">
       <CardHeader>
@@ -37,53 +39,67 @@ export function NetWorthChart({ data }: { data: NetWorthPoint[] }) {
             Not enough history yet.
           </div>
         ) : (
-          <div className="h-[180px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-                <defs>
-                  <linearGradient id="netWorthFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="var(--series-1)" stopOpacity={0.16} />
-                    <stop offset="100%" stopColor="var(--series-1)" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <XAxis
-                  dataKey="label"
-                  tick={{ fill: "var(--text-muted)", fontSize: 11 }}
-                  axisLine={{ stroke: "var(--axis)" }}
-                  tickLine={false}
-                  minTickGap={48}
-                />
-                <YAxis
-                  tickFormatter={formatCompactCurrency}
-                  tick={{ fill: "var(--text-muted)", fontSize: 11 }}
-                  axisLine={false}
-                  tickLine={false}
-                  width={54}
-                />
-                <Tooltip content={<ChartTooltip />} cursor={{ stroke: "var(--axis)", strokeWidth: 1 }} />
-                <Area
-                  type="monotone"
-                  dataKey="netWorth"
-                  stroke="var(--series-1)"
-                  strokeWidth={2}
-                  fill="url(#netWorthFill)"
-                  dot={false}
-                  isAnimationActive={false}
-                  activeDot={{ r: 5, stroke: "var(--surface-card)", strokeWidth: 2, fill: "var(--series-1)" }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="goal"
-                  stroke={GOAL_COLOR}
-                  strokeWidth={2}
-                  strokeDasharray="4 3"
-                  dot={false}
-                  isAnimationActive={false}
-                  activeDot={{ r: 5, stroke: "var(--surface-card)", strokeWidth: 2, fill: GOAL_COLOR }}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
+          <>
+            <div className="mb-2 flex items-center gap-3 text-[11px] font-medium text-[var(--text-muted)]">
+              <span className="flex items-center gap-1.5">
+                <span className="h-0 w-3" style={{ borderTop: "2px solid var(--series-1)" }} />
+                Net worth
+              </span>
+              {hasGoal && (
+                <span className="flex items-center gap-1.5">
+                  <span className="h-0 w-3" style={{ borderTop: `2px dashed ${GOAL_COLOR}` }} />
+                  Goal
+                </span>
+              )}
+            </div>
+            <div className="h-[180px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+                  <defs>
+                    <linearGradient id="netWorthFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--series-1)" stopOpacity={0.16} />
+                      <stop offset="100%" stopColor="var(--series-1)" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: "var(--text-muted)", fontSize: 11 }}
+                    axisLine={{ stroke: "var(--axis)" }}
+                    tickLine={false}
+                    minTickGap={48}
+                  />
+                  <YAxis
+                    tickFormatter={formatCompactCurrency}
+                    tick={{ fill: "var(--text-muted)", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={54}
+                  />
+                  <Tooltip content={<ChartTooltip />} cursor={{ stroke: "var(--axis)", strokeWidth: 1 }} />
+                  <Area
+                    type="monotone"
+                    dataKey="netWorth"
+                    stroke="var(--series-1)"
+                    strokeWidth={2}
+                    fill="url(#netWorthFill)"
+                    dot={false}
+                    isAnimationActive={false}
+                    activeDot={{ r: 5, stroke: "var(--surface-card)", strokeWidth: 2, fill: "var(--series-1)" }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="goal"
+                    stroke={GOAL_COLOR}
+                    strokeWidth={2}
+                    strokeDasharray="4 3"
+                    dot={false}
+                    isAnimationActive={false}
+                    activeDot={{ r: 5, stroke: "var(--surface-card)", strokeWidth: 2, fill: GOAL_COLOR }}
+                  />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          </>
         )}
       </CardContent>
     </Card>
