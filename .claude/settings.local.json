@@ -73,7 +73,8 @@
       "PowerShell(\"git repo: \" + \\(Test-Path \".git\"\\); \"gitignore: \" + \\(Test-Path \".gitignore\"\\); \"credentials.json: \" + \\(Test-Path \"credentials.json\"\\); \".env.local: \" + \\(Test-Path \".env.local\"\\); git --version)",
       "PowerShell($n = git config --global user.name; $e = git config --global user.email; $b = git config --global init.defaultBranch; \"user.name  = \" + $\\(if \\($n\\) { $n } else { \"\\(not set\\)\" }\\); \"user.email = \" + $\\(if \\($e\\) { $e } else { \"\\(not set\\)\" }\\); \"defaultBranch = \" + $\\(if \\($b\\) { $b } else { \"\\(not set - will use 'master'\\)\" }\\))",
       "Skill(claude-api)",
-      "Skill(claude-api:*)"
+      "Skill(claude-api:*)",
+      "Bash(npx tsx *)"
     ]
   }
 }

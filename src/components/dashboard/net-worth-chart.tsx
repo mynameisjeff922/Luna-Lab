@@ -1,11 +1,11 @@
 "use client";
 
-import { Area, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, ComposedChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCompactCurrency, formatCurrency } from "@/lib/format";
 import type { NetWorthPoint } from "@/lib/finance";
 
-const GOAL_COLOR = "#d4af37";
+const GOAL_COLOR = "var(--series-3)";
 
 function ChartTooltip({ active, payload }: { active?: boolean; payload?: { value: number; payload: NetWorthPoint }[] }) {
   if (!active || !payload?.length) return null;
@@ -25,11 +25,26 @@ function ChartTooltip({ active, payload }: { active?: boolean; payload?: { value
   );
 }
 
+function LegendKey({ color, label }: { color: string; label: string }) {
+  return (
+    <span className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+      <span className="h-2 w-2 rounded-full" style={{ background: color }} />
+      {label}
+    </span>
+  );
+}
+
 export function NetWorthChart({ data }: { data: NetWorthPoint[] }) {
+  const hasGoal = data.some((point) => point.goal !== undefined);
+
   return (
     <Card className="h-full">
       <CardHeader>
         <CardTitle>Net worth over time</CardTitle>
+        <div className="flex items-center gap-3">
+          <LegendKey color="var(--series-1)" label="Net worth" />
+          {hasGoal && <LegendKey color={GOAL_COLOR} label="Goal" />}
+        </div>
       </CardHeader>
       <CardContent className="pt-2">
         {data.length < 2 ? (
@@ -44,6 +59,10 @@ export function NetWorthChart({ data }: { data: NetWorthPoint[] }) {
                   <linearGradient id="netWorthFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="var(--series-1)" stopOpacity={0.16} />
                     <stop offset="100%" stopColor="var(--series-1)" stopOpacity={0} />
+                  </linearGradient>
+                  <linearGradient id="goalFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={GOAL_COLOR} stopOpacity={0.16} />
+                    <stop offset="100%" stopColor={GOAL_COLOR} stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <XAxis
@@ -63,6 +82,16 @@ export function NetWorthChart({ data }: { data: NetWorthPoint[] }) {
                 <Tooltip content={<ChartTooltip />} cursor={{ stroke: "var(--axis)", strokeWidth: 1 }} />
                 <Area
                   type="monotone"
+                  dataKey="goal"
+                  stroke={GOAL_COLOR}
+                  strokeWidth={2}
+                  fill="url(#goalFill)"
+                  dot={false}
+                  isAnimationActive={false}
+                  activeDot={{ r: 5, stroke: "var(--surface-card)", strokeWidth: 2, fill: GOAL_COLOR }}
+                />
+                <Area
+                  type="monotone"
                   dataKey="netWorth"
                   stroke="var(--series-1)"
                   strokeWidth={2}
@@ -70,16 +99,6 @@ export function NetWorthChart({ data }: { data: NetWorthPoint[] }) {
                   dot={false}
                   isAnimationActive={false}
                   activeDot={{ r: 5, stroke: "var(--surface-card)", strokeWidth: 2, fill: "var(--series-1)" }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="goal"
-                  stroke={GOAL_COLOR}
-                  strokeWidth={2}
-                  strokeDasharray="4 3"
-                  dot={false}
-                  isAnimationActive={false}
-                  activeDot={{ r: 5, stroke: "var(--surface-card)", strokeWidth: 2, fill: GOAL_COLOR }}
                 />
               </ComposedChart>
             </ResponsiveContainer>
