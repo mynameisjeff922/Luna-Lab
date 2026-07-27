@@ -13,6 +13,7 @@ import {
   getSpendingByCategory,
   parseTransactions,
   pctChange,
+  withNetWorthGoal,
 } from "@/lib/finance";
 import { formatCurrency, formatFullDate, formatMonthYearShort } from "@/lib/format";
 import { NetWorthCard } from "@/components/dashboard/net-worth-card";
@@ -94,7 +95,7 @@ export default async function DashboardPage({
 
   const spendingCategories = getSpendingByCategory(transactions, reference);
   const incomeCategories = getIncomeByCategory(transactions, reference);
-  const netWorthHistory = getNetWorthOverTime(transactions, reference);
+  const netWorthHistory = withNetWorthGoal(getNetWorthOverTime(transactions, reference));
   const monthlyFlow = getMonthlyIncomeExpense(transactions, 12, reference);
   const assetBalances = getAssetBalances(transactions);
 
