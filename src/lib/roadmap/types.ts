@@ -95,19 +95,6 @@ export interface Achievement {
   unlockedDate: string | null;
 }
 
-export interface SprintTask {
-  id: string;
-  label: string;
-  done: boolean;
-}
-
-export interface Sprint {
-  id: string;
-  title: string;
-  focus: string;
-  tasks: SprintTask[];
-}
-
 export interface DeveloperProfile {
   name: string;
   /** Skill id or free text describing the current focus. */
@@ -121,7 +108,6 @@ export interface RoadmapState {
   skills: Skill[];
   projects: Project[];
   achievements: Achievement[];
-  sprint: Sprint;
 }
 
 /** Human-readable label + accent for each category. Colors reuse globals.css vars. */
