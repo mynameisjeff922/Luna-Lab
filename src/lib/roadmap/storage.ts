@@ -40,7 +40,6 @@ export function loadRoadmap(): RoadmapState {
       skills: isSkillArray(parsed.skills) ? parsed.skills : SEED_ROADMAP.skills,
       projects: Array.isArray(parsed.projects) ? parsed.projects : SEED_ROADMAP.projects,
       achievements: Array.isArray(parsed.achievements) ? parsed.achievements : SEED_ROADMAP.achievements,
-      sprint: parsed.sprint ?? SEED_ROADMAP.sprint,
     };
   } catch {
     // Corrupt storage — start from the seed.

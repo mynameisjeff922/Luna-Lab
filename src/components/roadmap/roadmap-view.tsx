@@ -10,6 +10,7 @@ import { loadRoadmap, saveRoadmap } from "@/lib/roadmap/storage";
 import { evaluateAchievements } from "@/lib/roadmap/achievements";
 import {
   getCompletedCount,
+  getInProgressSkills,
   getNextSkill,
   getOverallProgress,
   getProgressSummary,
@@ -18,7 +19,7 @@ import {
 } from "@/lib/roadmap/stats";
 import { AchievementsGrid } from "./achievements-grid";
 import { CategorySection } from "./category-section";
-import { CurrentSprint } from "./current-sprint";
+import { CurrentlyLearning } from "./currently-learning";
 import { HeroSection } from "./hero-section";
 import { ProjectsSection } from "./projects-section";
 import { RoadmapTimeline } from "./roadmap-timeline";
@@ -67,6 +68,7 @@ export function RoadmapView() {
   const summary = useMemo(() => getProgressSummary(state), [state]);
   const overallProgress = useMemo(() => getOverallProgress(state.skills), [state.skills]);
   const completedCount = useMemo(() => getCompletedCount(state.skills), [state.skills]);
+  const inProgressSkills = useMemo(() => getInProgressSkills(state.skills), [state.skills]);
   const nextSkill = useMemo(() => getNextSkill(state.skills), [state.skills]);
   const grouped = useMemo(() => groupByCategory(state.skills), [state.skills]);
   const currentFocusSkill = useMemo(
@@ -97,17 +99,6 @@ export function RoadmapView() {
         }
         return next;
       }),
-    }));
-  };
-
-  /** Check/uncheck a sprint task. */
-  const toggleSprintTask = (taskId: string) => {
-    setState((prev) => ({
-      ...prev,
-      sprint: {
-        ...prev.sprint,
-        tasks: prev.sprint.tasks.map((t) => (t.id === taskId ? { ...t, done: !t.done } : t)),
-      },
     }));
   };
 
@@ -172,7 +163,7 @@ export function RoadmapView() {
         />
 
         {/* Current sprint — the most actionable block, so it sits right under the hero. */}
-        <CurrentSprint sprint={state.sprint} onToggleTask={toggleSprintTask} />
+        <CurrentlyLearning skills={inProgressSkills} onSelectSkill={setSelectedId} />
 
         {/* Timeline. */}
         <RoadmapTimeline skills={state.skills} onSelect={setSelectedId} />
