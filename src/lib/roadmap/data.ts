@@ -14,7 +14,7 @@
  * and `sprint` are seeded now so Phase 2 has real data to render immediately.
  */
 
-import type { Achievement, Project, RoadmapState, Skill, Sprint } from "./types";
+import type { Achievement, Project, RoadmapState, Skill } from "./types";
 
 const skills: Skill[] = [
   // ── Frontend (the completed journey) ──────────────────────────────────────
@@ -322,19 +322,6 @@ const achievements: Achievement[] = [
   { id: "month-streak", title: "Consistent", description: "Learn for 30 days straight.", icon: "Flame", unlocked: false, unlockedDate: null },
 ];
 
-const sprint: Sprint = {
-  id: "sprint-git",
-  title: "Sprint 1 — Version Control",
-  focus: "Get comfortable with Git & GitHub end to end.",
-  tasks: [
-    { id: "t1", label: "Learn core Git commands (add, commit, log)", done: true },
-    { id: "t2", label: "Create a GitHub account & repo", done: false },
-    { id: "t3", label: "Understand branches", done: false },
-    { id: "t4", label: "Push this project to GitHub", done: false },
-    { id: "t5", label: "Deploy to Vercel", done: false },
-  ],
-};
-
 export const SEED_ROADMAP: RoadmapState = {
   profile: {
     name: "Charlie Jeff",
@@ -344,7 +331,6 @@ export const SEED_ROADMAP: RoadmapState = {
   skills,
   projects,
   achievements,
-  sprint,
 };
 
 /** Rotating motivational quotes for the hero. Kept here so they're easy to edit. */
