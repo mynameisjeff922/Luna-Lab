@@ -30,9 +30,13 @@ const LINK = INVOICE_LINK_BASE;
 
 /**
  * Historical rate/hoursPerDay, per Charlie Jeff:
- * - Rate was $7.50/hr for every invoice except the last 2 (09, 08 are unpaid/most
- *   recent at the time this was seeded), which were $10/hr.
+ * - Rate was $7.50/hr for every invoice except the last 2 (09, 10), which were $10/hr.
  * - Hours were 10/day for the first 5 invoices, then 8/day from invoice 06 on.
+ *
+ * NOTE: these fields are also editable directly in the PITC Payroll table (the
+ * pencil icon in the Days Worked column) — this seed only matters for a fresh
+ * install or after a reset. Your real, already-tracked invoices live in
+ * localStorage and won't pick up a correction made here; fix those in the UI.
  */
 export const SEED_ENTRIES: PayrollEntry[] = [
   { id: "seed-01", number: "01", invoiceDate: "2026-03-14", week: "Mar5-Mar14", link: `${LINK}Invoice_March05-14_CharlieJeffPlacido(paid).pdf`, amount: 750, rate: 7.5, hoursPerDay: 10, paid: true, datePaid: "2026-04-10" },
@@ -42,7 +46,7 @@ export const SEED_ENTRIES: PayrollEntry[] = [
   { id: "seed-05", number: "05", invoiceDate: "2026-05-14", week: "Apr30-May14", link: `${LINK}Invoice_April30-May14_CharlieJeffPlacido(paid).pdf`, amount: 690, rate: 7.5, hoursPerDay: 10, paid: true, datePaid: "2026-06-26" },
   { id: "seed-06", number: "06", invoiceDate: "2026-05-30", week: "May15-May30", link: `${LINK}Invoice_May15-May30_CharlieJeffPlacido.pdf`, amount: 660, rate: 7.5, hoursPerDay: 8, paid: true, datePaid: "2026-07-08" },
   { id: "seed-07", number: "07", invoiceDate: "2026-06-14", week: "May31-Jun14", link: `${LINK}Invoice_May31-Jun14_CharlieJeffPlacido.pdf`, amount: 600, rate: 7.5, hoursPerDay: 8, paid: false, datePaid: null },
-  { id: "seed-08", number: "08", invoiceDate: "2026-06-29", week: "Jun15-Jun29", link: `${LINK}Invoice_Jun15-Jun29_CharlieJeffPlacido.pdf`, amount: 660, rate: 10, hoursPerDay: 8, paid: false, datePaid: null },
+  { id: "seed-08", number: "08", invoiceDate: "2026-06-29", week: "Jun15-Jun29", link: `${LINK}Invoice_Jun15-Jun29_CharlieJeffPlacido.pdf`, amount: 660, rate: 7.5, hoursPerDay: 8, paid: false, datePaid: null },
   { id: "seed-09", number: "09", invoiceDate: "2026-07-14", week: "Jun30-Jul14", link: `${LINK}Invoice_Jun30-Jul14_CharlieJeffPlacido.pdf`, amount: 880, rate: 10, hoursPerDay: 8, paid: false, datePaid: null },
 ];
 
