@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Calendar, ChevronDown } from "lucide-react";
 
 interface MonthPickerProps {
@@ -11,9 +11,16 @@ interface MonthPickerProps {
   currentMonth: string;
 }
 
-/** The header calendar chip, now a real month selector driving the whole dashboard. */
+/**
+ * The header calendar chip — a real month selector, reused across every
+ * dashboard page (not just /dashboard). Stays on whatever page it's rendered
+ * on and preserves any other query params already present (e.g. Insights'
+ * ?view=), rather than assuming it always lives at /dashboard.
+ */
 export function MonthPicker({ months, selected, currentMonth }: MonthPickerProps) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
 
   return (
     <label className="relative flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 text-sm font-medium text-[var(--text-secondary)] shadow-[var(--shadow-card)] transition-colors hover:border-[var(--border-hairline-strong)] hover:text-[var(--text-primary)]">
@@ -26,7 +33,14 @@ export function MonthPicker({ months, selected, currentMonth }: MonthPickerProps
         value={selected}
         onChange={(e) => {
           const v = e.target.value;
-          router.push(v === currentMonth ? "/dashboard" : `/dashboard?month=${v}`);
+          const params = new URLSearchParams(searchParams.toString());
+          if (v === currentMonth) {
+            params.delete("month");
+          } else {
+            params.set("month", v);
+          }
+          const query = params.toString();
+          router.push(query ? `${pathname}?${query}` : pathname);
         }}
         aria-label="Select month to view"
         className="absolute inset-0 cursor-pointer opacity-0"
