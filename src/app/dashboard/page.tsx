@@ -159,8 +159,18 @@ export default async function DashboardPage({
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <BreakdownDonut title="Income breakdown" data={incomeCategories} palette="blue" />
-          <BreakdownDonut title="Expense breakdown" data={spendingCategories} palette="red" />
+          <BreakdownDonut
+            title="Income breakdown"
+            data={incomeCategories}
+            palette="blue"
+            detailsHref={`/dashboard/insights?view=income&month=${selectedValue}`}
+          />
+          <BreakdownDonut
+            title="Expense breakdown"
+            data={spendingCategories}
+            palette="red"
+            detailsHref={`/dashboard/insights?view=expense&month=${selectedValue}`}
+          />
           <AssetsList assets={assetBalances} />
         </div>
       </div>
