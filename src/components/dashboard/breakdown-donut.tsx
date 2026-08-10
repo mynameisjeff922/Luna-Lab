@@ -4,11 +4,7 @@ import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCompactCurrency, formatCurrency } from "@/lib/format";
 import type { CategorySpending } from "@/lib/finance";
-
-const PALETTES = {
-  blue: ["#2a78d6", "#5598e7", "#86b6ef", "#b7d3f6", "#184f95", "#cde2fb"],
-  red: ["#e34948", "#ec8383", "#f5b8b8", "#b83636", "#f8d1d1", "#8f2727"],
-} as const;
+import { CATEGORY_PALETTES as PALETTES } from "@/lib/insights-colors";
 
 const MAX_SLICES = 5;
 

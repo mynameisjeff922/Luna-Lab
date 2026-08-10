@@ -2,6 +2,11 @@ import { AlertCircle, HandCoins, Percent, PiggyBank, ShoppingBag } from "lucide-
 import { getIncomeExpenseRows } from "@/lib/sheets";
 import {
   getAvailableMonths,
+  getCategoryStability,
+  getConsecutiveTrendMonths,
+  getIncomeByCategory,
+  getIncomeInsights,
+  getIncomeOpportunities,
   getMonthlyIncome,
   getMonthlyIncomeExpense,
   getMonthlySpending,
@@ -96,6 +101,22 @@ export default async function InsightsPage({
   // never used for the actual displayed rate above.
   const savingsRateSparkline = savings6.map((p) => p.savingsRate ?? 0);
 
+  // --- Income Analysis: trend series for each selectable range, plus source breakdown.
+  const flow12 = getMonthlyIncomeExpense(transactions, 12, reference);
+  const monthsThroughReference = getAvailableMonths(transactions, reference).length || 1;
+  const flowAll = getMonthlyIncomeExpense(transactions, monthsThroughReference, reference);
+  const trendSeries = { "6M": flow6, "12M": flow12, All: flowAll };
+  const incomeCategories = getIncomeByCategory(transactions, reference);
+  const incomeStability = getCategoryStability(transactions, "Income", 6, reference);
+  const incomeGrowth = {
+    changePct: incomeChange,
+    prevMonthLabel,
+    consecutiveMonths: getConsecutiveTrendMonths(flow6.map((p) => p.income), "up"),
+    data: flow6.map((p) => ({ label: p.label, value: p.income })),
+  };
+  const incomeInsights = getIncomeInsights(transactions, reference);
+  const incomeOpportunities = getIncomeOpportunities(transactions, reference);
+
   return (
     <PrivacyProvider>
       <div className="mx-auto max-w-[1440px] px-5 py-4 sm:px-7">
@@ -169,7 +190,20 @@ export default async function InsightsPage({
 
         <div className="mt-4 flex flex-col gap-4">
           <AnalysisToggle view={view} />
-          <FadeSection viewKey={view}>{view === "income" ? <IncomeAnalysis /> : <ExpenseAnalysis />}</FadeSection>
+          <FadeSection viewKey={view}>
+            {view === "income" ? (
+              <IncomeAnalysis
+                series={trendSeries}
+                incomeCategories={incomeCategories}
+                stability={incomeStability}
+                growth={incomeGrowth}
+                insights={incomeInsights}
+                opportunities={incomeOpportunities}
+              />
+            ) : (
+              <ExpenseAnalysis />
+            )}
+          </FadeSection>
         </div>
       </div>
     </PrivacyProvider>
