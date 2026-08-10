@@ -16,6 +16,10 @@ import { StatCard } from "@/components/dashboard/stat-card";
 import { MonthPicker } from "@/components/dashboard/month-picker";
 import { Card, CardContent } from "@/components/ui/card";
 import { PrivacyProvider } from "@/components/dashboard/privacy";
+import { AnalysisToggle, type AnalysisView } from "@/components/insights/analysis-toggle";
+import { FadeSection } from "@/components/insights/fade-section";
+import { IncomeAnalysis } from "@/components/insights/income-analysis";
+import { ExpenseAnalysis } from "@/components/insights/expense-analysis";
 
 export const revalidate = 60;
 
@@ -55,7 +59,8 @@ export default async function InsightsPage({
 
   // Same ?month= slicer as the Dashboard — this page never introduces a second
   // date-filter system, it just reads the one that already exists.
-  const { month: monthParam } = await searchParams;
+  const { month: monthParam, view: viewParam } = await searchParams;
+  const view: AnalysisView = viewParam === "expense" ? "expense" : "income";
   const validParam = monthParam && availableMonths.some((m) => m.value === monthParam) ? monthParam : null;
   const selectedValue = validParam ?? currentMonthValue;
   const [selYear, selMonth] = selectedValue.split("-").map(Number);
@@ -160,6 +165,11 @@ export default async function InsightsPage({
             deltaSuffix="pts"
             sparkline={savingsRateSparkline}
           />
+        </div>
+
+        <div className="mt-4 flex flex-col gap-4">
+          <AnalysisToggle view={view} />
+          <FadeSection viewKey={view}>{view === "income" ? <IncomeAnalysis /> : <ExpenseAnalysis />}</FadeSection>
         </div>
       </div>
     </PrivacyProvider>
