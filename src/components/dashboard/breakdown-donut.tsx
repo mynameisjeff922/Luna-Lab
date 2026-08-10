@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCompactCurrency, formatCurrency } from "@/lib/format";
@@ -12,6 +14,8 @@ interface BreakdownDonutProps {
   title: string;
   data: CategorySpending[];
   palette: keyof typeof PALETTES;
+  /** When set, shows a "View Details" link to the Financial Insights page. */
+  detailsHref?: string;
 }
 
 function condense(data: CategorySpending[]): CategorySpending[] {
@@ -69,7 +73,7 @@ function DonutTooltip({
   );
 }
 
-export function BreakdownDonut({ title, data, palette }: BreakdownDonutProps) {
+export function BreakdownDonut({ title, data, palette, detailsHref }: BreakdownDonutProps) {
   const rows = condense(data);
   const total = data.reduce((sum, c) => sum + c.amount, 0);
   const colors = PALETTES[palette];
@@ -139,6 +143,15 @@ export function BreakdownDonut({ title, data, palette }: BreakdownDonutProps) {
               })}
             </ul>
           </div>
+        )}
+        {detailsHref && (
+          <Link
+            href={detailsHref}
+            className="mt-3 flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold text-[var(--series-1)] transition-colors hover:bg-[var(--gridline)]"
+          >
+            View Details
+            <ArrowRight size={12} />
+          </Link>
         )}
       </CardContent>
     </Card>
