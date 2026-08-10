@@ -6,6 +6,7 @@ import { ArrowLeft, Check, Download, RotateCcw, X } from "lucide-react";
 import {
   DISCLAIMER,
   THANK_YOU,
+  countWeekdays,
   defaultDescription,
   defaultHours,
   defaultNotes,
@@ -210,12 +211,17 @@ export function InvoiceGenerator() {
 
   const addToPayroll = () => {
     if (!period) return;
+    const weekdays = countWeekdays(period.start, period.end);
     upsertPayrollEntry({
       number: invoiceNumber,
       invoiceDate: periodEnd,
       week: weekLabel(period.start, period.end),
       link: `${INVOICE_LINK_BASE}${invoiceFileName(period)}`,
       amount: total,
+      rate,
+      // Actual hours ÷ actual weekdays, not the HOURS_PER_WEEKDAY default — this
+      // stays correct even when hours was hand-edited away from the default.
+      hoursPerDay: weekdays > 0 ? hours / weekdays : 0,
     });
     setPayrollPrompt("added");
   };

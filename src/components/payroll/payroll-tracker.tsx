@@ -7,7 +7,9 @@ import { formatUsdWhole } from "@/lib/invoice";
 import {
   averageDaysToPay,
   daysToPay,
+  daysWorked,
   estimatedPayDate,
+  formatDays,
   loadPayrollEntries,
   parseIsoDate,
   savePayrollEntries,
@@ -34,6 +36,7 @@ export function PayrollTracker() {
   const [entries, setEntries] = useState<PayrollEntry[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [editingLinkId, setEditingLinkId] = useState<string | null>(null);
+  const [editingRateId, setEditingRateId] = useState<string | null>(null);
 
   useEffect(() => {
     setEntries(loadPayrollEntries());
@@ -70,6 +73,14 @@ export function PayrollTracker() {
 
   const setLink = (id: string, value: string) => {
     setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, link: value } : e)));
+  };
+
+  const setRate = (id: string, value: number) => {
+    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, rate: value } : e)));
+  };
+
+  const setHoursPerDay = (id: string, value: number) => {
+    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, hoursPerDay: value } : e)));
   };
 
   const removeEntry = (id: string) => {
@@ -151,17 +162,18 @@ export function PayrollTracker() {
           </span>
         </CardHeader>
         <CardContent className="overflow-x-auto pt-2">
-          <table className="w-full min-w-[820px] text-sm">
+          <table className="w-full min-w-[920px] text-sm">
             <thead>
               <tr className="border-b border-[var(--border-hairline)] text-left text-xs uppercase tracking-wide text-[var(--text-muted)]">
-                <th className="pb-2 pr-3 font-medium">#</th>
+                <th className="pb-2 pr-3 text-center font-medium">#</th>
                 <th className="pb-2 pr-3 font-medium">Invoice date</th>
                 <th className="pb-2 pr-3 font-medium">Payroll week</th>
                 <th className="pb-2 pr-3 font-medium">Link</th>
-                <th className="pb-2 pr-3 text-right font-medium">Amount</th>
+                <th className="pb-2 pr-3 text-center font-medium">Amount</th>
+                <th className="pb-2 pr-3 text-center font-medium">Days worked</th>
                 <th className="pb-2 pr-3 font-medium">Date paid</th>
                 <th className="pb-2 pr-3 text-center font-medium">Paid</th>
-                <th className="pb-2 pr-2 text-right font-medium">Days</th>
+                <th className="pb-2 pr-2 text-center font-medium">Days to pay</th>
                 <th className="pb-2" />
               </tr>
             </thead>
@@ -169,9 +181,10 @@ export function PayrollTracker() {
               {entries.map((entry) => {
                 const days = daysToPay(entry);
                 const estimate = estimatedPayDate(entry, avgDays);
+                const worked = daysWorked(entry);
                 return (
                   <tr key={entry.id} className="border-b border-[var(--border-hairline)] last:border-0">
-                    <td className="py-2.5 pr-3 font-medium tabular-nums text-[var(--text-secondary)]">{entry.number}</td>
+                    <td className="py-2.5 pr-3 text-center font-medium tabular-nums text-[var(--text-secondary)]">{entry.number}</td>
                     <td className="py-2.5 pr-3 whitespace-nowrap text-[var(--text-primary)]">
                       {formatShortDate(entry.invoiceDate)}
                     </td>
@@ -213,8 +226,65 @@ export function PayrollTracker() {
                         </div>
                       )}
                     </td>
-                    <td className="amount py-2.5 pr-3 text-right font-semibold tabular-nums text-[var(--text-primary)]">
+                    <td className="amount py-2.5 pr-3 text-center font-semibold tabular-nums text-[var(--text-primary)]">
                       {formatUsdWhole(entry.amount)}
+                    </td>
+                    <td className="py-2.5 pr-3 text-center tabular-nums text-[var(--text-secondary)]">
+                      {editingRateId === entry.id ? (
+                        <div className="flex items-center justify-center gap-1">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            defaultValue={entry.rate || ""}
+                            placeholder="$/hr"
+                            title="Rate, USD per hour"
+                            autoFocus
+                            onBlur={(e) => setRate(entry.id, Number(e.target.value) || 0)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") e.currentTarget.blur();
+                              if (e.key === "Escape") setEditingRateId(null);
+                            }}
+                            className="w-14 rounded-md border border-[var(--border-hairline-strong)] px-1 py-0.5 text-center text-xs outline-none focus:border-[var(--series-1)]"
+                          />
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            defaultValue={entry.hoursPerDay || ""}
+                            placeholder="hrs/day"
+                            title="Hours worked per day"
+                            onBlur={(e) => setHoursPerDay(entry.id, Number(e.target.value) || 0)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") e.currentTarget.blur();
+                              if (e.key === "Escape") setEditingRateId(null);
+                            }}
+                            className="w-14 rounded-md border border-[var(--border-hairline-strong)] px-1 py-0.5 text-center text-xs outline-none focus:border-[var(--series-1)]"
+                          />
+                          <button
+                            onClick={() => setEditingRateId(null)}
+                            title="Done"
+                            className="shrink-0 rounded-md p-1 text-[var(--text-muted)] transition-colors hover:bg-blue-50 hover:text-[var(--series-1)]"
+                          >
+                            <Check size={13} />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-center gap-1" title="Amount ÷ rate ÷ hours per day">
+                          {worked !== null ? (
+                            <span>{formatDays(worked)}</span>
+                          ) : (
+                            <span className="text-xs text-[var(--text-muted)]">—</span>
+                          )}
+                          <button
+                            onClick={() => setEditingRateId(entry.id)}
+                            title="Edit rate / hours per day"
+                            className="shrink-0 rounded-md p-1 text-[var(--text-muted)] transition-colors hover:bg-blue-50 hover:text-[var(--series-1)]"
+                          >
+                            <Pencil size={11} />
+                          </button>
+                        </div>
+                      )}
                     </td>
                     <td className="py-2.5 pr-3 whitespace-nowrap">
                       {entry.paid ? (
@@ -242,7 +312,7 @@ export function PayrollTracker() {
                     </td>
                     <td
                       className={cn(
-                        "py-2.5 pr-2 text-right tabular-nums",
+                        "py-2.5 pr-2 text-center tabular-nums",
                         days === null ? "text-xs italic text-[var(--text-muted)]" : "text-[var(--text-secondary)]",
                       )}
                     >
