@@ -7,7 +7,9 @@ import { formatUsdWhole } from "@/lib/invoice";
 import {
   averageDaysToPay,
   daysToPay,
+  daysWorked,
   estimatedPayDate,
+  formatDays,
   loadPayrollEntries,
   parseIsoDate,
   savePayrollEntries,
@@ -151,7 +153,7 @@ export function PayrollTracker() {
           </span>
         </CardHeader>
         <CardContent className="overflow-x-auto pt-2">
-          <table className="w-full min-w-[820px] text-sm">
+          <table className="w-full min-w-[920px] text-sm">
             <thead>
               <tr className="border-b border-[var(--border-hairline)] text-left text-xs uppercase tracking-wide text-[var(--text-muted)]">
                 <th className="pb-2 pr-3 font-medium">#</th>
@@ -159,6 +161,7 @@ export function PayrollTracker() {
                 <th className="pb-2 pr-3 font-medium">Payroll week</th>
                 <th className="pb-2 pr-3 font-medium">Link</th>
                 <th className="pb-2 pr-3 text-right font-medium">Amount</th>
+                <th className="pb-2 pr-3 text-right font-medium">Days worked</th>
                 <th className="pb-2 pr-3 font-medium">Date paid</th>
                 <th className="pb-2 pr-3 text-center font-medium">Paid</th>
                 <th className="pb-2 pr-2 text-right font-medium">Days</th>
@@ -169,6 +172,7 @@ export function PayrollTracker() {
               {entries.map((entry) => {
                 const days = daysToPay(entry);
                 const estimate = estimatedPayDate(entry, avgDays);
+                const worked = daysWorked(entry);
                 return (
                   <tr key={entry.id} className="border-b border-[var(--border-hairline)] last:border-0">
                     <td className="py-2.5 pr-3 font-medium tabular-nums text-[var(--text-secondary)]">{entry.number}</td>
@@ -215,6 +219,12 @@ export function PayrollTracker() {
                     </td>
                     <td className="amount py-2.5 pr-3 text-right font-semibold tabular-nums text-[var(--text-primary)]">
                       {formatUsdWhole(entry.amount)}
+                    </td>
+                    <td
+                      className="py-2.5 pr-3 text-right tabular-nums text-[var(--text-secondary)]"
+                      title="Amount ÷ rate ÷ hours per day"
+                    >
+                      {worked !== null ? formatDays(worked) : <span className="text-xs text-[var(--text-muted)]">—</span>}
                     </td>
                     <td className="py-2.5 pr-3 whitespace-nowrap">
                       {entry.paid ? (
