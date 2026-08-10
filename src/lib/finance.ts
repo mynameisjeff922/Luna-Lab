@@ -316,3 +316,29 @@ export function getIncomeByCategory(
 ): CategorySpending[] {
   return categoryTotalsForMonth(transactions, reference, "Income");
 }
+
+/** Income minus expense for a period. */
+export function getNetSavings(income: number, expense: number): number {
+  return income - expense;
+}
+
+/** Net savings as a % of income; null when income is 0 (undefined rate, not 0%). */
+export function getSavingsRate(income: number, expense: number): number | null {
+  if (income === 0) return null;
+  return ((income - expense) / income) * 100;
+}
+
+export interface SavingsPoint {
+  label: string;
+  netSavings: number;
+  savingsRate: number | null;
+}
+
+/** Derives net savings + savings rate per month from an existing income/expense series. */
+export function getSavingsSeries(flow: MonthlyFlowPoint[]): SavingsPoint[] {
+  return flow.map((p) => ({
+    label: p.label,
+    netSavings: getNetSavings(p.income, p.expense),
+    savingsRate: getSavingsRate(p.income, p.expense),
+  }));
+}
