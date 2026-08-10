@@ -342,3 +342,193 @@ export function getSavingsSeries(flow: MonthlyFlowPoint[]): SavingsPoint[] {
     savingsRate: getSavingsRate(p.income, p.expense),
   }));
 }
+
+export interface CategoryOverTime {
+  category: string;
+  /** One point per month in the window, oldest first, 0 for months with no activity. */
+  points: MonthlyCategoryPoint[];
+}
+
+interface MonthlyCategoryPoint {
+  label: string;
+  amount: number;
+}
+
+/**
+ * Per-category monthly totals across a trailing window — the base calculation
+ * behind stability, growth, and "what's changed" analysis. Generalizes
+ * categoryTotalsForMonth (a single month) across time.
+ */
+export function getCategoryOverTime(
+  transactions: Transaction[],
+  type: TransactionType,
+  months: number,
+  reference = new Date(),
+): CategoryOverTime[] {
+  const monthKeys: { key: string; label: string }[] = [];
+  for (let offset = months - 1; offset >= 0; offset--) {
+    const d = new Date(reference.getFullYear(), reference.getMonth() - offset, 1);
+    monthKeys.push({ key: `${d.getFullYear()}-${d.getMonth()}`, label: monthLabel(d.getFullYear(), d.getMonth()) });
+  }
+  const indexByKey = new Map(monthKeys.map((k, i) => [k.key, i]));
+
+  const byCategory = new Map<string, number[]>();
+  for (const t of transactions) {
+    if (t.type !== type || !t.date) continue;
+    const idx = indexByKey.get(`${t.date.getFullYear()}-${t.date.getMonth()}`);
+    if (idx === undefined) continue;
+    const category = t.category || "Uncategorized";
+    const amounts = byCategory.get(category) ?? new Array(monthKeys.length).fill(0);
+    amounts[idx] += Math.abs(t.amount);
+    byCategory.set(category, amounts);
+  }
+
+  return Array.from(byCategory.entries()).map(([category, amounts]) => ({
+    category,
+    points: amounts.map((amount, i) => ({ label: monthKeys[i].label, amount })),
+  }));
+}
+
+export type StabilityLabel = "Stable" | "Moderate" | "Variable" | "Low" | "Not enough history";
+
+export interface CategoryStability {
+  category: string;
+  label: StabilityLabel;
+  /** 0-100 consistency score for the meter; null when there isn't enough history to judge. */
+  score: number | null;
+}
+
+const STABILITY_MIN_ACTIVE_MONTHS = 3;
+
+/** stddev ÷ mean; null when there's too little data to mean anything. */
+function coefficientOfVariation(values: number[]): number | null {
+  if (values.filter((v) => v > 0).length < STABILITY_MIN_ACTIVE_MONTHS) return null;
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  if (mean === 0) return null;
+  const variance = values.reduce((sum, v) => sum + (v - mean) ** 2, 0) / values.length;
+  return Math.sqrt(variance) / mean;
+}
+
+/**
+ * Classifies each category's month-to-month consistency by coefficient of
+ * variation over the trailing window — not an arbitrary per-category guess.
+ * Thresholds are deliberately simple and easy to retune later:
+ *   CV <= 0.15 -> Stable, <= 0.35 -> Moderate, <= 0.65 -> Variable, else Low.
+ * Fewer than 3 active months in the window reports "Not enough history"
+ * rather than forcing a label onto too little data.
+ */
+export function getCategoryStability(
+  transactions: Transaction[],
+  type: TransactionType,
+  months = 6,
+  reference = new Date(),
+): CategoryStability[] {
+  return getCategoryOverTime(transactions, type, months, reference)
+    .map(({ category, points }): CategoryStability => {
+      const cv = coefficientOfVariation(points.map((p) => p.amount));
+      if (cv === null) return { category, label: "Not enough history", score: null };
+      const score = Math.round(Math.max(0, Math.min(100, 100 - cv * 100)));
+      const label: StabilityLabel = cv <= 0.15 ? "Stable" : cv <= 0.35 ? "Moderate" : cv <= 0.65 ? "Variable" : "Low";
+      return { category, label, score };
+    })
+    .sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+}
+
+/**
+ * How many consecutive months (working backward from the most recent) kept
+ * moving in `direction`. 0 if the latest month didn't continue the trend.
+ * Reused for both "income growing" streaks and "spending increasing" streaks.
+ */
+export function getConsecutiveTrendMonths(values: number[], direction: "up" | "down" = "up"): number {
+  let count = 0;
+  for (let i = values.length - 1; i > 0; i--) {
+    const matches = direction === "up" ? values[i] > values[i - 1] : values[i] < values[i - 1];
+    if (!matches) break;
+    count++;
+  }
+  return count;
+}
+
+export interface Insight {
+  text: string;
+  tone: "positive" | "neutral" | "warning";
+}
+
+/** First-to-last % change for each category over the window (e.g. 4 points = 3-month change). */
+function categoryChanges(series: CategoryOverTime[]): { category: string; pct: number | null; latest: number }[] {
+  return series.map(({ category, points }) => {
+    const first = points[0]?.amount ?? 0;
+    const last = points[points.length - 1]?.amount ?? 0;
+    return { category, pct: pctChange(last, first), latest: last };
+  });
+}
+
+/** Dynamic, data-derived observations about where income is coming from and how it's moving. */
+export function getIncomeInsights(transactions: Transaction[], reference = new Date()): Insight[] {
+  const insights: Insight[] = [];
+  const categories = getIncomeByCategory(transactions, reference);
+  const total = categories.reduce((sum, c) => sum + c.amount, 0);
+
+  if (categories.length > 0 && total > 0) {
+    const share = Math.round((categories[0].amount / total) * 100);
+    insights.push({ text: `${categories[0].category} represents ${share}% of total income.`, tone: "neutral" });
+  }
+  if (categories.length > 1) {
+    insights.push({ text: `${categories[1].category} is your second largest income source.`, tone: "neutral" });
+  }
+
+  const changes = categoryChanges(getCategoryOverTime(transactions, "Income", 4, reference));
+  const fastest = changes.filter((c) => c.pct !== null && c.pct > 0).sort((a, b) => (b.pct as number) - (a.pct as number))[0];
+  if (fastest) {
+    insights.push({
+      text: `${fastest.category} income increased ${Math.round(fastest.pct as number)}% over the last 3 months.`,
+      tone: "positive",
+    });
+  }
+
+  const growingCount = changes.filter((c) => c.pct !== null && c.pct > 0).length;
+  if (growingCount > 0) {
+    insights.push({
+      text: `${growingCount} income source${growingCount === 1 ? "" : "s"} ${growingCount === 1 ? "is" : "are"} growing.`,
+      tone: "positive",
+    });
+  }
+
+  return insights.slice(0, 3);
+}
+
+/** Actionable, data-derived suggestions — never generic advice, always tied to this user's own numbers. */
+export function getIncomeOpportunities(transactions: Transaction[], reference = new Date()): Insight[] {
+  const opportunities: Insight[] = [];
+  const categories = getIncomeByCategory(transactions, reference);
+  const total = categories.reduce((sum, c) => sum + c.amount, 0);
+  const changes = categoryChanges(getCategoryOverTime(transactions, "Income", 4, reference));
+
+  const fastestGrowing = changes.filter((c) => c.pct !== null && c.pct > 0).sort((a, b) => (b.pct as number) - (a.pct as number))[0];
+  if (fastestGrowing) {
+    opportunities.push({
+      text: `Focus on growing ${fastestGrowing.category} — your fastest-growing source, up ${Math.round(fastestGrowing.pct as number)}% over 3 months.`,
+      tone: "positive",
+    });
+  }
+
+  if (categories.length > 0 && total > 0) {
+    const share = categories[0].amount / total;
+    if (share > 0.6) {
+      opportunities.push({
+        text: `Diversify your income — ${categories[0].category} makes up ${Math.round(share * 100)}% of the total.`,
+        tone: "warning",
+      });
+    }
+  }
+
+  const declining = changes.filter((c) => c.pct !== null && c.pct < 0).sort((a, b) => (a.pct as number) - (b.pct as number))[0];
+  if (declining) {
+    opportunities.push({
+      text: `${declining.category} income is declining — down ${Math.round(Math.abs(declining.pct as number))}% over 3 months.`,
+      tone: "warning",
+    });
+  }
+
+  return opportunities.slice(0, 3);
+}
