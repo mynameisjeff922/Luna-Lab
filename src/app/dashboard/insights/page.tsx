@@ -2,8 +2,11 @@ import { AlertCircle, HandCoins, Percent, PiggyBank, ShoppingBag } from "lucide-
 import { getIncomeExpenseRows } from "@/lib/sheets";
 import {
   getAvailableMonths,
+  getCategoryChanges,
   getCategoryStability,
   getConsecutiveTrendMonths,
+  getEssentialDiscretionarySplit,
+  getExpenseInsights,
   getIncomeByCategory,
   getIncomeInsights,
   getIncomeOpportunities,
@@ -11,8 +14,10 @@ import {
   getMonthlyIncomeExpense,
   getMonthlySpending,
   getNetSavings,
+  getSavingsOpportunities,
   getSavingsRate,
   getSavingsSeries,
+  getSpendingByCategory,
   parseTransactions,
   pctChange,
 } from "@/lib/finance";
@@ -117,6 +122,13 @@ export default async function InsightsPage({
   const incomeInsights = getIncomeInsights(transactions, reference);
   const incomeOpportunities = getIncomeOpportunities(transactions, reference);
 
+  // --- Expense Analysis: mirrors Income Analysis, plus the essential/discretionary split.
+  const spendingCategories = getSpendingByCategory(transactions, reference);
+  const expenseChanges = getCategoryChanges(transactions, "Expense", 4, reference);
+  const expenseSplit = getEssentialDiscretionarySplit(spendingCategories);
+  const expenseInsights = getExpenseInsights(transactions, reference);
+  const savingsOpportunities = getSavingsOpportunities(transactions, reference);
+
   return (
     <PrivacyProvider>
       <div className="mx-auto max-w-[1440px] px-5 py-4 sm:px-7">
@@ -201,7 +213,14 @@ export default async function InsightsPage({
                 opportunities={incomeOpportunities}
               />
             ) : (
-              <ExpenseAnalysis />
+              <ExpenseAnalysis
+                series={trendSeries}
+                spendingCategories={spendingCategories}
+                changes={expenseChanges}
+                split={expenseSplit}
+                insights={expenseInsights}
+                opportunities={savingsOpportunities}
+              />
             )}
           </FadeSection>
         </div>

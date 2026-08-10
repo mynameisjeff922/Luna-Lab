@@ -455,11 +455,11 @@ export interface Insight {
 }
 
 /** First-to-last % change for each category over the window (e.g. 4 points = 3-month change). */
-function categoryChanges(series: CategoryOverTime[]): { category: string; pct: number | null; latest: number }[] {
+function categoryChanges(series: CategoryOverTime[]): { category: string; pct: number | null; current: number }[] {
   return series.map(({ category, points }) => {
     const first = points[0]?.amount ?? 0;
     const last = points[points.length - 1]?.amount ?? 0;
-    return { category, pct: pctChange(last, first), latest: last };
+    return { category, pct: pctChange(last, first), current: last };
   });
 }
 
@@ -531,4 +531,130 @@ export function getIncomeOpportunities(transactions: Transaction[], reference = 
   }
 
   return opportunities.slice(0, 3);
+}
+
+export interface CategoryChange {
+  category: string;
+  /** % change from the start to the end of the window (a 4-month window = 3-month change). */
+  pct: number | null;
+  current: number;
+}
+
+/** Public, reusable version of the first-to-last category change calc (income insights use it too). */
+export function getCategoryChanges(
+  transactions: Transaction[],
+  type: TransactionType,
+  months = 4,
+  reference = new Date(),
+): CategoryChange[] {
+  return categoryChanges(getCategoryOverTime(transactions, type, months, reference));
+}
+
+export type ExpenseNature = "essential" | "discretionary";
+
+/**
+ * Essential vs. discretionary, by category. A flat, editable map rather than
+ * a formula — "essential" is ultimately a judgment call only the user can
+ * make, so this is the one place to change if priorities shift. Any category
+ * not listed here (including "Unknown") defaults to discretionary — safer to
+ * flag an uncategorized expense for review than to silently wave it through
+ * as unavoidable.
+ */
+export const EXPENSE_NATURE: Record<string, ExpenseNature> = {
+  Housing: "essential",
+  Transportation: "essential",
+  Food: "essential",
+  Health: "essential",
+  Education: "essential",
+  "Savings & Investments": "essential",
+  Investment: "essential",
+  Travel: "discretionary",
+  Entertainment: "discretionary",
+  Shopping: "discretionary",
+  "Gifts & Donations": "discretionary",
+  Miscellaneous: "discretionary",
+};
+
+export function classifyExpense(category: string): ExpenseNature {
+  return EXPENSE_NATURE[category] ?? "discretionary";
+}
+
+export interface NatureSplit {
+  essential: number;
+  discretionary: number;
+}
+
+export function getEssentialDiscretionarySplit(categories: CategorySpending[]): NatureSplit {
+  return categories.reduce(
+    (acc, c) => {
+      acc[classifyExpense(c.category)] += c.amount;
+      return acc;
+    },
+    { essential: 0, discretionary: 0 } as NatureSplit,
+  );
+}
+
+/** Monthly discretionary-only totals across the window — used only for streak detection. */
+function getDiscretionarySeries(transactions: Transaction[], months: number, reference: Date): number[] {
+  const byCategory = getCategoryOverTime(transactions, "Expense", months, reference);
+  const totals = new Array(months).fill(0);
+  for (const { category, points } of byCategory) {
+    if (classifyExpense(category) !== "discretionary") continue;
+    points.forEach((p, i) => {
+      totals[i] += p.amount;
+    });
+  }
+  return totals;
+}
+
+export interface SavingsOpportunity {
+  category: string;
+  currentAmount: number;
+  averageAmount: number;
+  potentialSavings: number;
+}
+
+/**
+ * Categories currently spending above their OWN trailing average — never a
+ * generic "you should spend X" rule. Average is computed over the months
+ * preceding the current one (so "current vs average" isn't comparing a month
+ * to itself); only categories currently above that average are surfaced.
+ */
+export function getSavingsOpportunities(transactions: Transaction[], reference = new Date()): SavingsOpportunity[] {
+  const series = getCategoryOverTime(transactions, "Expense", 6, reference);
+  return series
+    .map(({ category, points }): SavingsOpportunity => {
+      const priorPoints = points.slice(0, -1);
+      const current = points[points.length - 1]?.amount ?? 0;
+      const average = priorPoints.length > 0 ? priorPoints.reduce((sum, p) => sum + p.amount, 0) / priorPoints.length : 0;
+      return { category, currentAmount: current, averageAmount: average, potentialSavings: current - average };
+    })
+    .filter((o) => o.potentialSavings > 0 && o.averageAmount > 0)
+    .sort((a, b) => b.potentialSavings - a.potentialSavings)
+    .slice(0, 4);
+}
+
+/** Dynamic, data-derived observations about where spending is concentrated and how it's moving. */
+export function getExpenseInsights(transactions: Transaction[], reference = new Date()): Insight[] {
+  const insights: Insight[] = [];
+  const categories = getSpendingByCategory(transactions, reference);
+  const total = categories.reduce((sum, c) => sum + c.amount, 0);
+
+  if (categories.length > 0 && total > 0) {
+    const share = Math.round((categories[0].amount / total) * 100);
+    insights.push({ text: `${categories[0].category} represents ${share}% of your expenses.`, tone: "neutral" });
+  }
+
+  const [topOpportunity] = getSavingsOpportunities(transactions, reference);
+  if (topOpportunity) {
+    const pctAbove = Math.round((topOpportunity.potentialSavings / topOpportunity.averageAmount) * 100);
+    insights.push({ text: `${topOpportunity.category} is ${pctAbove}% above your 6-month average.`, tone: "warning" });
+  }
+
+  const streak = getConsecutiveTrendMonths(getDiscretionarySeries(transactions, 6, reference), "up");
+  if (streak >= 2) {
+    insights.push({ text: `Discretionary spending increased for ${streak} consecutive months.`, tone: "warning" });
+  }
+
+  return insights.slice(0, 3);
 }
