@@ -1,9 +1,8 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { Eye, EyeOff } from "lucide-react";
-
-const STORAGE_KEY = "hide-amounts";
+import { isBoolean, useSyncedSetting } from "@/lib/settings";
 
 const PrivacyContext = createContext<{ hidden: boolean; toggle: () => void }>({
   hidden: false,
@@ -15,19 +14,9 @@ const PrivacyContext = createContext<{ hidden: boolean; toggle: () => void }>({
  * element tagged `.amount` (and chart value axes) is blurred via CSS.
  */
 export function PrivacyProvider({ children }: { children: ReactNode }) {
-  const [hidden, setHidden] = useState(false);
+  const [hidden, setHidden] = useSyncedSetting<boolean>("hide-amounts", false, isBoolean);
 
-  useEffect(() => {
-    setHidden(window.localStorage.getItem(STORAGE_KEY) === "true");
-  }, []);
-
-  const toggle = () => {
-    setHidden((prev) => {
-      const next = !prev;
-      window.localStorage.setItem(STORAGE_KEY, String(next));
-      return next;
-    });
-  };
+  const toggle = () => setHidden(!hidden);
 
   return (
     <PrivacyContext.Provider value={{ hidden, toggle }}>

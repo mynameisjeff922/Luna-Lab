@@ -4,26 +4,18 @@ import { useEffect, useRef, useState } from "react";
 import { Check, Pencil, Target } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { formatCurrency } from "@/lib/format";
+import { isPositiveNumber, useSyncedSetting } from "@/lib/settings";
 
-const STORAGE_KEY = "income-goal";
 const DEFAULT_GOAL = 100_000;
 
 const RADIUS = 40;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 export function IncomeGoalCard({ currentIncome }: { currentIncome: number }) {
-  const [goal, setGoal] = useState(DEFAULT_GOAL);
+  const [goal, setGoal] = useSyncedSetting<number>("income-goal", DEFAULT_GOAL, isPositiveNumber);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(String(DEFAULT_GOAL));
   const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      const parsed = Number(stored);
-      if (!Number.isNaN(parsed) && parsed > 0) setGoal(parsed);
-    }
-  }, []);
 
   useEffect(() => {
     if (editing) inputRef.current?.focus();
@@ -31,10 +23,7 @@ export function IncomeGoalCard({ currentIncome }: { currentIncome: number }) {
 
   const commit = () => {
     const parsed = Number(draft.replace(/[^0-9.]/g, ""));
-    if (!Number.isNaN(parsed) && parsed > 0) {
-      setGoal(parsed);
-      window.localStorage.setItem(STORAGE_KEY, String(parsed));
-    }
+    if (!Number.isNaN(parsed) && parsed > 0) setGoal(parsed);
     setEditing(false);
   };
 
