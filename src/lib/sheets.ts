@@ -19,6 +19,15 @@ function getAuth() {
 
 export type SheetCell = string | number | boolean;
 
+/**
+ * Uncached read, used by the manual "Sync from Sheet" action. The cached
+ * wrapper below would happily serve a copy up to 60s old, which would make a
+ * button the user just pressed silently report stale data as fresh.
+ */
+export async function fetchIncomeExpenseRowsUncached(): Promise<SheetCell[][]> {
+  return fetchIncomeExpenseRows();
+}
+
 async function fetchIncomeExpenseRows(): Promise<SheetCell[][]> {
   const spreadsheetId = process.env.GOOGLE_SHEET_ID;
   if (!spreadsheetId) {
