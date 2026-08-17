@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, X } from "lucide-react";
 import { TOPICS } from "@/lib/topics";
@@ -49,7 +50,18 @@ function fontSizeFor(count: number): number {
   return 6.8;
 }
 
+/** Known in-app origins, so `?from=` can't be used to bounce anywhere arbitrary. */
+const BACK_TARGETS: Record<string, string> = {
+  "/tasks": "Daily Tasks",
+  "/": "Home",
+};
+
 export function TopicWheel() {
+  const searchParams = useSearchParams();
+  const from = searchParams.get("from");
+  const backHref = from && BACK_TARGETS[from] ? from : "/";
+  const backLabel = BACK_TARGETS[backHref];
+
   const [used, setUsed, loaded] = useSyncedSetting<number[]>("wheel-used-topics", [], isNumberArray);
   const [phase, setPhase] = useState<Phase>("idle");
   const [rotation, setRotation] = useState(0);
@@ -148,12 +160,12 @@ export function TopicWheel() {
     <div className="relative z-10 mx-auto flex min-h-screen max-w-3xl flex-col items-center px-6 py-8">
       <header className="flex w-full items-center justify-between">
         <Link
-          href="/"
+          href={backHref}
           onClick={() => playClick()}
           className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-white/60 hover:text-[var(--text-primary)]"
         >
           <ArrowLeft size={16} />
-          Home
+          {backLabel}
         </Link>
         <span className="rounded-full border border-[var(--border-hairline)] bg-white/70 px-3 py-1 text-xs font-medium tabular-nums text-[var(--text-secondary)] backdrop-blur">
           {used.length}/{TOPICS.length} topics used
