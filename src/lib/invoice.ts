@@ -115,7 +115,7 @@ export const DISCLAIMER =
 
 export const DEFAULT_RATE = 0;
 
-/** localStorage key for reusable settings (rate, from/to blocks, payment lines). */
+/** Settings key — now an app_settings row in Supabase, cached in localStorage. */
 export const INVOICE_SETTINGS_KEY = "invoice-settings";
 
 export interface InvoiceSettings {
@@ -126,34 +126,34 @@ export interface InvoiceSettings {
   paymentMethod: string;
 }
 
-export function loadInvoiceSettings(): InvoiceSettings {
-  const defaults: InvoiceSettings = {
-    rate: DEFAULT_RATE,
-    from: DEFAULT_FROM,
-    to: DEFAULT_TO,
-    paymentTerms: DEFAULT_PAYMENT_TERMS,
-    paymentMethod: DEFAULT_PAYMENT_METHOD,
-  };
-  try {
-    const raw = window.localStorage.getItem(INVOICE_SETTINGS_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<InvoiceSettings>;
-    return {
-      rate: typeof parsed.rate === "number" && parsed.rate > 0 ? parsed.rate : defaults.rate,
-      from: typeof parsed.from === "string" ? parsed.from : defaults.from,
-      to: typeof parsed.to === "string" ? parsed.to : defaults.to,
-      paymentTerms: typeof parsed.paymentTerms === "string" ? parsed.paymentTerms : defaults.paymentTerms,
-      paymentMethod: typeof parsed.paymentMethod === "string" ? parsed.paymentMethod : defaults.paymentMethod,
-    };
-  } catch {
-    return defaults;
-  }
+export const DEFAULT_INVOICE_SETTINGS: InvoiceSettings = {
+  rate: DEFAULT_RATE,
+  from: DEFAULT_FROM,
+  to: DEFAULT_TO,
+  paymentTerms: DEFAULT_PAYMENT_TERMS,
+  paymentMethod: DEFAULT_PAYMENT_METHOD,
+};
+
+/**
+ * Accepts a partially-shaped stored value and fills the gaps from defaults, so
+ * a row written before a field existed still loads. Used as the validator for
+ * the synced setting, hence the type predicate.
+ */
+export function isInvoiceSettings(value: unknown): value is InvoiceSettings {
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as Partial<InvoiceSettings>;
+  return typeof v.rate === "number" || typeof v.from === "string" || typeof v.to === "string";
 }
 
-export function saveInvoiceSettings(settings: InvoiceSettings): void {
-  try {
-    window.localStorage.setItem(INVOICE_SETTINGS_KEY, JSON.stringify(settings));
-  } catch {
-    // Storage full or unavailable — settings just won't persist.
-  }
+/** Normalizes a loosely-valid stored value into a complete settings object. */
+export function withInvoiceDefaults(value: InvoiceSettings): InvoiceSettings {
+  return {
+    rate: typeof value.rate === "number" && value.rate > 0 ? value.rate : DEFAULT_INVOICE_SETTINGS.rate,
+    from: typeof value.from === "string" ? value.from : DEFAULT_INVOICE_SETTINGS.from,
+    to: typeof value.to === "string" ? value.to : DEFAULT_INVOICE_SETTINGS.to,
+    paymentTerms:
+      typeof value.paymentTerms === "string" ? value.paymentTerms : DEFAULT_INVOICE_SETTINGS.paymentTerms,
+    paymentMethod:
+      typeof value.paymentMethod === "string" ? value.paymentMethod : DEFAULT_INVOICE_SETTINGS.paymentMethod,
+  };
 }

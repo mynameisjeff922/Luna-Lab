@@ -1,5 +1,6 @@
 import { AlertCircle, HandCoins, Percent, PiggyBank, ShoppingBag } from "lucide-react";
-import { getIncomeExpenseRows } from "@/lib/sheets";
+import { getTransactions } from "@/lib/transactions";
+import type { Transaction } from "@/lib/types";
 import {
   getAvailableMonths,
   getCategoryChanges,
@@ -18,7 +19,6 @@ import {
   getSavingsRate,
   getSavingsSeries,
   getSpendingByCategory,
-  parseTransactions,
   pctChange,
 } from "@/lib/finance";
 import { formatCurrency, formatMonthYearShort } from "@/lib/format";
@@ -39,7 +39,7 @@ function SetupNotice({ message }: { message: string }) {
       <CardContent className="flex items-start gap-3 pt-5">
         <AlertCircle size={18} className="mt-0.5 shrink-0 text-[var(--status-warning)]" />
         <div>
-          <p className="text-sm font-medium text-[var(--text-primary)]">Google Sheet not connected yet</p>
+          <p className="text-sm font-medium text-[var(--text-primary)]">Couldn&apos;t load transactions</p>
           <p className="mt-1 text-sm text-[var(--text-secondary)]">{message}</p>
         </div>
       </CardContent>
@@ -52,16 +52,14 @@ export default async function InsightsPage({
 }: {
   searchParams: Promise<{ month?: string; view?: string }>;
 }) {
-  let rows: Awaited<ReturnType<typeof getIncomeExpenseRows>> = [];
+  let transactions: Transaction[] = [];
   let loadError: string | null = null;
 
   try {
-    rows = await getIncomeExpenseRows();
+    transactions = await getTransactions();
   } catch (error) {
-    loadError = error instanceof Error ? error.message : "Failed to load the Google Sheet.";
+    loadError = error instanceof Error ? error.message : "Failed to load transactions.";
   }
-
-  const transactions = parseTransactions(rows);
 
   const now = new Date();
   const currentMonthValue = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;

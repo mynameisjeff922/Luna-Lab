@@ -6,9 +6,9 @@ import { ArrowLeft, X } from "lucide-react";
 import { TOPICS } from "@/lib/topics";
 import { CountdownRing } from "@/components/wheel/countdown-ring";
 import { useGameSounds } from "@/components/wheel/use-game-sounds";
+import { isNumberArray, useSyncedSetting } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 
-const STORAGE_KEY = "wheel-used-topics";
 const SPIN_MS = 5000;
 const READY_SECONDS = 5;
 const SPEAK_SECONDS = 60;
@@ -50,8 +50,7 @@ function fontSizeFor(count: number): number {
 }
 
 export function TopicWheel() {
-  const [loaded, setLoaded] = useState(false);
-  const [used, setUsed] = useState<number[]>([]);
+  const [used, setUsed, loaded] = useSyncedSetting<number[]>("wheel-used-topics", [], isNumberArray);
   const [phase, setPhase] = useState<Phase>("idle");
   const [rotation, setRotation] = useState(0);
   const [currentTopic, setCurrentTopic] = useState<string | null>(null);
@@ -66,33 +65,13 @@ export function TopicWheel() {
   const remaining = TOPICS.map((_, i) => i).filter((i) => !used.includes(i));
   const segmentAngle = remaining.length > 0 ? 360 / remaining.length : 360;
 
-  useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed: unknown = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          const valid = parsed.filter((n): n is number => typeof n === "number" && n >= 0 && n < TOPICS.length);
-          setUsed(valid.length >= TOPICS.length ? [] : valid);
-        }
-      }
-    } catch {
-      // Corrupt storage — start fresh.
-    }
-    setLoaded(true);
-  }, []);
-
-  useEffect(() => {
-    if (loaded) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(used));
-  }, [used, loaded]);
-
   // All topics used and we're back on the wheel: refill the pool.
   useEffect(() => {
     if (loaded && phase === "idle" && used.length >= TOPICS.length) {
       setUsed([]);
       setJustReset(true);
     }
-  }, [loaded, phase, used]);
+  }, [loaded, phase, used, setUsed]);
 
   // Drive the two countdowns off a wall-clock deadline (interval drift-proof).
   useEffect(() => {
@@ -144,13 +123,16 @@ export function TopicWheel() {
     spinTimeoutRef.current = setTimeout(() => {
       stopSpinTicks();
       playLand();
-      setUsed((prev) => [...prev, topicIndex]);
+      // `used` rather than a functional update: the synced setter takes a value,
+      // and this callback is already recreated whenever `used` changes (via
+      // `remaining`), so the captured array is current.
+      setUsed([...used, topicIndex]);
       setCurrentTopic(TOPICS[topicIndex]);
       deadlineRef.current = Date.now() + READY_SECONDS * 1000;
       setRemainingSec(READY_SECONDS);
       setPhase("ready");
     }, SPIN_MS + 60);
-  }, [phase, remaining, segmentAngle, rotation, playClick, playLand, startSpinTicks, stopSpinTicks]);
+  }, [phase, remaining, used, setUsed, segmentAngle, rotation, playClick, playLand, startSpinTicks, stopSpinTicks]);
 
   const cancel = useCallback(() => {
     playClick();
