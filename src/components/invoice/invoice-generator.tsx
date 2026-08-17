@@ -19,7 +19,7 @@ import {
   type BillingPeriod,
   type InvoiceSettings,
 } from "@/lib/invoice";
-import { INVOICE_LINK_BASE, upsertPayrollEntry, weekLabel } from "@/lib/payroll";
+import { INVOICE_LINK_BASE, weekLabel } from "@/lib/payroll";
 import { cn } from "@/lib/utils";
 
 /** yyyy-mm-dd for <input type="date">, in local time. */
@@ -61,6 +61,7 @@ export function InvoiceGenerator() {
   const [notesDirty, setNotesDirty] = useState(false);
   /** Post-download flow: ask whether to track the invoice on the PITC Payroll page. */
   const [payrollPrompt, setPayrollPrompt] = useState<"ask" | "added" | null>(null);
+  const [payrollError, setPayrollError] = useState<string | null>(null);
 
   // Initialize from today's computed billing period + persisted settings.
   useEffect(() => {
@@ -209,10 +210,10 @@ export function InvoiceGenerator() {
     setPayrollPrompt("ask");
   };
 
-  const addToPayroll = () => {
+  const addToPayroll = async () => {
     if (!period) return;
     const weekdays = countWeekdays(period.start, period.end);
-    upsertPayrollEntry({
+    const entry = {
       number: invoiceNumber,
       invoiceDate: periodEnd,
       week: weekLabel(period.start, period.end),
@@ -222,8 +223,30 @@ export function InvoiceGenerator() {
       // Actual hours ÷ actual weekdays, not the HOURS_PER_WEEKDAY default — this
       // stays correct even when hours was hand-edited away from the default.
       hoursPerDay: weekdays > 0 ? hours / weekdays : 0,
-    });
-    setPayrollPrompt("added");
+    };
+
+    // Upsert keyed on payroll week, resolved server-side against the UNIQUE
+    // constraint, so regenerating a week updates its row instead of duplicating.
+    try {
+      const res = await fetch("/api/payroll", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entry }),
+      });
+      if (res.status === 401) {
+        setPayrollError("Sign in to add this to the payroll tracker.");
+        return;
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setPayrollError(data?.error ?? "Couldn't add to the payroll tracker.");
+        return;
+      }
+      setPayrollError(null);
+      setPayrollPrompt("added");
+    } catch {
+      setPayrollError("Couldn't reach the server — not added to the payroll tracker.");
+    }
   };
 
   if (!loaded || !settings) return null;
@@ -446,6 +469,14 @@ export function InvoiceGenerator() {
                     Add to tracker
                   </button>
                 </div>
+                {payrollError && (
+                  <p className="mt-3 text-right text-sm font-medium text-[var(--status-critical)]">
+                    {payrollError}{" "}
+                    <Link href="/login?next=/invoice" className="underline underline-offset-2">
+                      Sign in
+                    </Link>
+                  </p>
+                )}
               </>
             ) : (
               <>

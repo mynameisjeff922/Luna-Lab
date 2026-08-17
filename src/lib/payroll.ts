@@ -21,34 +21,11 @@ export interface PayrollEntry {
   datePaid: string | null;
 }
 
-export const PAYROLL_KEY = "pitc-payroll";
+/** localStorage key used before Supabase — kept only for the one-time import. */
+export const LEGACY_PAYROLL_KEY = "pitc-payroll";
 
 /** Where invoice PDFs are archived; used to build the link for new entries. */
 export const INVOICE_LINK_BASE = "file:///C:/Users/Charlie%20Jeff/Desktop/ROMTech%20Files/Invoice/";
-
-const LINK = INVOICE_LINK_BASE;
-
-/**
- * Historical rate/hoursPerDay, per Charlie Jeff:
- * - Rate was $7.50/hr for every invoice except the last 2 (09, 10), which were $10/hr.
- * - Hours were 10/day for the first 5 invoices, then 8/day from invoice 06 on.
- *
- * NOTE: these fields are also editable directly in the PITC Payroll table (the
- * pencil icon in the Days Worked column) — this seed only matters for a fresh
- * install or after a reset. Your real, already-tracked invoices live in
- * localStorage and won't pick up a correction made here; fix those in the UI.
- */
-export const SEED_ENTRIES: PayrollEntry[] = [
-  { id: "seed-01", number: "01", invoiceDate: "2026-03-14", week: "Mar5-Mar14", link: `${LINK}Invoice_March05-14_CharlieJeffPlacido(paid).pdf`, amount: 750, rate: 7.5, hoursPerDay: 10, paid: true, datePaid: "2026-04-10" },
-  { id: "seed-02", number: "02", invoiceDate: "2026-03-30", week: "Mar15-Mar30", link: `${LINK}Invoice_March16-30_CharlieJeffPlacido(paid).pdf`, amount: 825, rate: 7.5, hoursPerDay: 10, paid: true, datePaid: "2026-04-19" },
-  { id: "seed-03", number: "03", invoiceDate: "2026-04-14", week: "Mar31-Apr14", link: `${LINK}Invoice_March31-April14_CharlieJeffPlacido(paid).pdf`, amount: 825, rate: 7.5, hoursPerDay: 10, paid: true, datePaid: "2026-05-20" },
-  { id: "seed-04", number: "04", invoiceDate: "2026-04-29", week: "Apr15-Apr29", link: `${LINK}Invoice_April15-April29_CharlieJeffPlacido(paid).pdf`, amount: 720, rate: 7.5, hoursPerDay: 10, paid: true, datePaid: "2026-06-05" },
-  { id: "seed-05", number: "05", invoiceDate: "2026-05-14", week: "Apr30-May14", link: `${LINK}Invoice_April30-May14_CharlieJeffPlacido(paid).pdf`, amount: 690, rate: 7.5, hoursPerDay: 10, paid: true, datePaid: "2026-06-26" },
-  { id: "seed-06", number: "06", invoiceDate: "2026-05-30", week: "May15-May30", link: `${LINK}Invoice_May15-May30_CharlieJeffPlacido.pdf`, amount: 660, rate: 7.5, hoursPerDay: 8, paid: true, datePaid: "2026-07-08" },
-  { id: "seed-07", number: "07", invoiceDate: "2026-06-14", week: "May31-Jun14", link: `${LINK}Invoice_May31-Jun14_CharlieJeffPlacido.pdf`, amount: 600, rate: 7.5, hoursPerDay: 8, paid: false, datePaid: null },
-  { id: "seed-08", number: "08", invoiceDate: "2026-06-29", week: "Jun15-Jun29", link: `${LINK}Invoice_Jun15-Jun29_CharlieJeffPlacido.pdf`, amount: 660, rate: 7.5, hoursPerDay: 8, paid: false, datePaid: null },
-  { id: "seed-09", number: "09", invoiceDate: "2026-07-14", week: "Jun30-Jul14", link: `${LINK}Invoice_Jun30-Jul14_CharlieJeffPlacido.pdf`, amount: 880, rate: 10, hoursPerDay: 8, paid: false, datePaid: null },
-];
 
 /** Parse yyyy-mm-dd as a local date (avoids UTC off-by-one). */
 export function parseIsoDate(value: string): Date {
@@ -113,7 +90,7 @@ export function weekLabel(start: Date, end: Date): string {
 }
 
 /** Checks the fields that predate `rate`/`hoursPerDay` — those two stay optional here. */
-function isValidEntry(value: unknown): value is Omit<PayrollEntry, "rate" | "hoursPerDay"> {
+export function isValidEntry(value: unknown): value is Omit<PayrollEntry, "rate" | "hoursPerDay"> {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
   return (
@@ -133,7 +110,9 @@ function isValidEntry(value: unknown): value is Omit<PayrollEntry, "rate" | "hou
  * 0 rather than getting dropped — `daysWorked` treats 0 as "unknown" and renders
  * "—" instead of a bogus number.
  */
-function withRateDefaults(entry: Omit<PayrollEntry, "rate" | "hoursPerDay"> & Partial<PayrollEntry>): PayrollEntry {
+export function withRateDefaults(
+  entry: Omit<PayrollEntry, "rate" | "hoursPerDay"> & Partial<PayrollEntry>,
+): PayrollEntry {
   return {
     ...entry,
     rate: typeof entry.rate === "number" ? entry.rate : 0,
@@ -141,41 +120,67 @@ function withRateDefaults(entry: Omit<PayrollEntry, "rate" | "hoursPerDay"> & Pa
   };
 }
 
-export function loadPayrollEntries(): PayrollEntry[] {
-  try {
-    const raw = window.localStorage.getItem(PAYROLL_KEY);
-    if (!raw) return SEED_ENTRIES;
-    const parsed: unknown = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed.filter(isValidEntry).map(withRateDefaults);
-    return SEED_ENTRIES;
-  } catch {
-    return SEED_ENTRIES;
-  }
+/** Shape as it comes back from Postgres. */
+export interface PayrollRow {
+  id: string;
+  number: string;
+  invoice_date: string;
+  week: string;
+  link: string;
+  amount: string | number;
+  rate: string | number;
+  hours_per_day: string | number;
+  paid: boolean;
+  date_paid: string | null;
 }
 
-export function savePayrollEntries(entries: PayrollEntry[]): void {
-  try {
-    window.localStorage.setItem(PAYROLL_KEY, JSON.stringify(entries));
-  } catch {
-    // Storage full or unavailable — the tracker just won't persist.
-  }
+export function rowToEntry(row: PayrollRow): PayrollEntry {
+  return {
+    id: row.id,
+    number: row.number,
+    // Postgres `date` returns "yyyy-mm-dd" — kept as a string so the UI parses
+    // it as a LOCAL date rather than going through UTC.
+    invoiceDate: row.invoice_date,
+    week: row.week,
+    link: row.link ?? "",
+    // numeric arrives as a string from PostgREST; coerce so the maths works.
+    amount: Number(row.amount),
+    rate: Number(row.rate),
+    hoursPerDay: Number(row.hours_per_day),
+    paid: row.paid,
+    datePaid: row.date_paid,
+  };
+}
+
+export function entryToRow(entry: PayrollEntry): PayrollRow {
+  return {
+    id: entry.id,
+    number: entry.number,
+    invoice_date: entry.invoiceDate,
+    week: entry.week,
+    link: entry.link,
+    amount: entry.amount,
+    rate: entry.rate,
+    hours_per_day: entry.hoursPerDay,
+    paid: entry.paid,
+    date_paid: entry.datePaid,
+  };
 }
 
 /**
- * Add an entry from the invoice generator. If an entry for the same payroll
- * week already exists (a regenerated invoice), it is updated instead of
- * duplicated. Returns the saved list.
+ * Payroll rows still in this browser's localStorage from before the Supabase
+ * move. Read only for the one-time import — the tracker itself no longer
+ * writes here, and there is deliberately NO seed fallback: an empty database
+ * must render an empty table, never fabricated invoices.
  */
-export function upsertPayrollEntry(entry: Omit<PayrollEntry, "id" | "paid" | "datePaid">): PayrollEntry[] {
-  const entries = loadPayrollEntries();
-  const existing = entries.find((e) => e.week === entry.week);
-  let next: PayrollEntry[];
-  if (existing) {
-    next = entries.map((e) => (e.week === entry.week ? { ...e, ...entry } : e));
-  } else {
-    next = [...entries, { ...entry, id: crypto.randomUUID(), paid: false, datePaid: null }];
+export function readLegacyEntries(): PayrollEntry[] {
+  try {
+    const raw = window.localStorage.getItem(LEGACY_PAYROLL_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isValidEntry).map(withRateDefaults);
+  } catch {
+    return [];
   }
-  next.sort((a, b) => a.invoiceDate.localeCompare(b.invoiceDate));
-  savePayrollEntries(next);
-  return next;
 }
