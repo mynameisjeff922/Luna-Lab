@@ -31,6 +31,7 @@ Single-user personal dashboard. Next.js 15 (App Router) + TypeScript + Tailwind 
 | `/games/wheel-of-topics` | Speaking practice wheel (Web Audio, no files) | `src/components/wheel/*` |
 | `/ideas` | Idea board kanban | `src/components/ideas/idea-board.tsx` |
 
+
 Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps.ts` (add an entry to add a card).
 
 ## Data layer
@@ -73,3 +74,4 @@ Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps
 ## Removed features
 
 - The Daily Digest (`/news`, `src/app/api/news`, GNews API, `.news-cache/`) was deleted 2026-07 — don't resurrect references to it. `.env.example` had its `GNEWS_API_KEY`/`ANTHROPIC_API_KEY` section removed as part of this; if `GNEWS_API_KEY` is still set in your own `.env.local`, it's unused and safe to delete.
+- The Developer Roadmap (`/roadmap`, `src/components/roadmap/*`, `src/lib/roadmap/*`, hub card in `src/lib/apps.ts`) was deleted 2026-08 — the user no longer wants it in the app. Don't resurrect references to it. The `developer-roadmap` localStorage key is now unused and safe to ignore/clear.
