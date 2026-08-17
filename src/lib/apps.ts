@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Disc3, LayoutDashboard, Lightbulb, ReceiptText } from "lucide-react";
+import { CheckSquare, LayoutDashboard, Lightbulb, ReceiptText } from "lucide-react";
 
 export interface AppCard {
   title: string;
@@ -20,10 +20,12 @@ export const APPS: AppCard[] = [
     gradient: "linear-gradient(135deg, #1e56c8 0%, #123a8f 45%, #0b1a4a 100%)",
   },
   {
-    title: "Speaking Practice Wheel",
-    description: "Spin for a random topic, then talk about it for one minute.",
-    href: "/games/wheel-of-topics",
-    icon: Disc3,
+    // Replaces the Speaking Practice Wheel card — the wheel lives on as a daily
+    // task that links to its page, rather than as a separate hub entry.
+    title: "Daily Tasks",
+    description: "Daily, weekly and monthly habits — check them off and track your consistency.",
+    href: "/tasks",
+    icon: CheckSquare,
     gradient: "linear-gradient(135deg, #7c4dff 0%, #6a2fd0 50%, #4a148c 100%)",
   },
   {
