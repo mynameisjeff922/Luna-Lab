@@ -4,6 +4,7 @@ import { getTransactions } from "@/lib/transactions";
 import type { Transaction } from "@/lib/types";
 import { Card, CardContent } from "@/components/ui/card";
 import { TransactionsTable } from "@/components/dashboard/transactions-table";
+import { SyncTransactionsButton } from "@/components/dashboard/sync-transactions-button";
 
 export const metadata: Metadata = {
   title: "Transactions",
@@ -24,11 +25,14 @@ export default async function TransactionsPage() {
 
   return (
     <div className="mx-auto flex h-screen max-w-[1440px] flex-col px-5 py-4 sm:px-7">
-      <header className="mb-4 shrink-0">
-        <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text-primary)]">Transactions</h1>
-        <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
-          View all your income, expenses, and transfers.
-        </p>
+      <header className="mb-4 flex shrink-0 flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text-primary)]">Transactions</h1>
+          <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
+            View all your income, expenses, and transfers — entered in your Google Sheet, synced here.
+          </p>
+        </div>
+        <SyncTransactionsButton />
       </header>
 
       {loadError ? (
