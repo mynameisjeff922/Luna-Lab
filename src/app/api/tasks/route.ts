@@ -1,6 +1,15 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
-import { isCadence, rowToCompletion, rowToTask, type CompletionRow, type TaskRow } from "@/lib/tasks";
+import {
+  isCadence,
+  periodStartFor,
+  rowToCompletion,
+  rowToTask,
+  todayInAppZone,
+  type Cadence,
+  type CompletionRow,
+  type TaskRow,
+} from "@/lib/tasks";
 
 /**
  * Task definitions. GET returns tasks plus their completion history in one
@@ -74,9 +83,51 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "No updatable fields in patch." }, { status: 400 });
   }
 
-  const { error } = await getSupabase().from("tasks").update(update).eq("id", id);
+  const supabase = getSupabase();
+
+  // A cadence change reinterprets every existing completion: a daily task done
+  // on a Tuesday is keyed to that date, but as a weekly task the lookup asks
+  // for that week's Monday and would silently find nothing. Re-key the history
+  // to the new cadence so it keeps counting.
+  let rekeyed = 0;
+  if (typeof update.cadence === "string") {
+    const current = await supabase.from("tasks").select("cadence").eq("id", id).maybeSingle();
+    if (current.error) return NextResponse.json({ error: current.error.message }, { status: 500 });
+
+    if (current.data && current.data.cadence !== update.cadence) {
+      const nextCadence = update.cadence as Cadence;
+      const existing = await supabase
+        .from("task_completions")
+        .select("period_start, completed_at")
+        .eq("task_id", id);
+      if (existing.error) return NextResponse.json({ error: existing.error.message }, { status: 500 });
+
+      const rows = (existing.data ?? []) as { period_start: string; completed_at: string | null }[];
+      if (rows.length > 0) {
+        // Re-bucket on when it was actually done, then dedupe: several daily
+        // ticks inside one week legitimately collapse to a single weekly tick.
+        const periods = new Set<string>();
+        for (const row of rows) {
+          const when = row.completed_at ? new Date(row.completed_at) : null;
+          const day = when && !Number.isNaN(when.getTime()) ? todayInAppZone(when) : null;
+          periods.add(day ? periodStartFor(nextCadence, day) : row.period_start);
+        }
+
+        const del = await supabase.from("task_completions").delete().eq("task_id", id);
+        if (del.error) return NextResponse.json({ error: del.error.message }, { status: 500 });
+
+        const ins = await supabase
+          .from("task_completions")
+          .insert(Array.from(periods).map((period_start) => ({ task_id: id, period_start })));
+        if (ins.error) return NextResponse.json({ error: ins.error.message }, { status: 500 });
+        rekeyed = periods.size;
+      }
+    }
+  }
+
+  const { error } = await supabase.from("tasks").update(update).eq("id", id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, rekeyed });
 }
 
 /**
