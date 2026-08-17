@@ -160,6 +160,25 @@ export function TaskBoard() {
   };
 
   /**
+   * Change how often a task recurs. The server re-keys existing completions to
+   * the new cadence, so history keeps counting rather than silently detaching;
+   * refresh afterwards to pick up the re-keyed rows.
+   */
+  const changeCadence = async (task: Task, cadence: Cadence) => {
+    if (cadence === task.cadence) return;
+    setEditingId(null);
+    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, cadence } : t)));
+    const ok = await write(() =>
+      fetch("/api/tasks", {
+        method: "PATCH",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ id: task.id, patch: { cadence } }),
+      }),
+    );
+    if (ok) await refresh();
+  };
+
+  /**
    * Archive rather than delete. Retiring a task from the routine must not
    * touch its completion history — deleting the row would cascade the
    * completions away and silently rewrite past consistency figures.
@@ -296,21 +315,38 @@ export function TaskBoard() {
                       </button>
 
                       {editingId === task.id ? (
-                        <input
-                          autoFocus
-                          defaultValue={task.title}
-                          // Select the existing title so typing replaces it —
-                          // renaming usually means a new name, not an edit
-                          // appended to the end of the old one.
-                          onFocus={(e) => e.target.select()}
-                          onBlur={(e) => renameTask(task, e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") e.currentTarget.blur();
-                            if (e.key === "Escape") setEditingId(null);
-                          }}
-                          aria-label={`Rename ${task.title}`}
-                          className="min-w-0 flex-1 rounded-md border border-[var(--series-1)] bg-[var(--surface-page)] px-2 py-1 text-sm font-medium text-[var(--text-primary)] outline-none"
-                        />
+                        <>
+                          <input
+                            autoFocus
+                            defaultValue={task.title}
+                            // Select the existing title so typing replaces it —
+                            // renaming usually means a new name, not an edit
+                            // appended to the end of the old one.
+                            onFocus={(e) => e.target.select()}
+                            onBlur={(e) => renameTask(task, e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") e.currentTarget.blur();
+                              if (e.key === "Escape") setEditingId(null);
+                            }}
+                            aria-label={`Rename ${task.title}`}
+                            className="min-w-0 flex-1 rounded-md border border-[var(--series-1)] bg-[var(--surface-page)] px-2 py-1 text-sm font-medium text-[var(--text-primary)] outline-none"
+                          />
+                          <select
+                            value={task.cadence}
+                            // onMouseDown stops the title input's blur from
+                            // closing the editor before the select registers.
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onChange={(e) => changeCadence(task, e.target.value as Cadence)}
+                            aria-label={`Change how often ${task.title} repeats`}
+                            className="h-7 shrink-0 rounded-md border border-[var(--border-hairline-strong)] bg-white px-1.5 text-xs text-[var(--text-secondary)] outline-none focus:border-[var(--series-1)]"
+                          >
+                            {CADENCES.map((c) => (
+                              <option key={c} value={c}>
+                                {CADENCE_META[c].label}
+                              </option>
+                            ))}
+                          </select>
+                        </>
                       ) : (
                         <button
                           onClick={() => setEditingId(task.id)}
