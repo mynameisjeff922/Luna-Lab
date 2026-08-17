@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Disc3, LayoutDashboard, Lightbulb, ReceiptText, Route } from "lucide-react";
+import { Disc3, LayoutDashboard, Lightbulb, ReceiptText } from "lucide-react";
 
 export interface AppCard {
   title: string;
@@ -39,12 +39,5 @@ export const APPS: AppCard[] = [
     href: "/invoice",
     icon: ReceiptText,
     gradient: "linear-gradient(135deg, #e8a33d 0%, #c97b1f 50%, #8a4d0f 100%)",
-  },
-  {
-    title: "Developer Roadmap",
-    description: "Skill progression tracker — XP, levels, and your software engineering journey.",
-    href: "/roadmap",
-    icon: Route,
-    gradient: "linear-gradient(135deg, #4f46e5 0%, #3730a3 50%, #1e1b4b 100%)",
   },
 ];
