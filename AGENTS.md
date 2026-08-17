@@ -36,7 +36,11 @@ Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps
 
 ## Data layer
 
-- `src/lib/sheets.ts` — Google Sheets fetch (service account `credentials.json`), server-side, 60s TTL cache.
+- `src/lib/supabase.ts` — **server-only** Supabase client using the service-role key (bypasses RLS). Never import from a `"use client"` component. Reads happen in server components / GET routes; writes go through `/api/*` routes gated by `src/middleware.ts`.
+- `src/lib/session.ts` — shared-password gate for writes (`DASHBOARD_PASSWORD` + HMAC-signed cookie). Reads are open app-wide; `src/middleware.ts` requires a session for any non-GET/HEAD `/api/*` request. Sign in at `/login`.
+- `supabase/migrations/*.sql` — schema, version-controlled. Run in the Supabase SQL editor (the service-role key can't do DDL).
+- `src/lib/ideas.ts` — Idea Board domain types + Postgres row mapping (first feature migrated off localStorage).
+- `src/lib/sheets.ts` — Google Sheets fetch (service account `credentials.json`), server-side, 60s TTL cache. Being migrated to Supabase; still the source of truth for transactions until that step lands.
 - `src/lib/finance.ts` — domain logic: `parseTransactions`, `getNetWorth`, `getSpendingByCategory` (with subcategory `subs`), `getIncomeByCategory`, `getNetWorthOverTime`, etc.
 - `src/lib/format.ts` — PHP currency formatters (`formatCurrency` = ₱, no decimals; `formatCurrencyPrecise` = ₱ with 2 decimals for individual transaction amounts).
 - `src/lib/invoice.ts` — invoice domain: billing periods, weekday hours, USD formatters, PDF filename, settings persistence. PDF rendering uses `jspdf` (client-side, dynamically imported in the generator).
@@ -44,7 +48,9 @@ Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps
 
 ## Key patterns
 
-- **All client state → localStorage**, loaded in a `useEffect` with a `loaded` flag, validated before use, saved in a second `useEffect`. Keys in use: `land-paid`, `land-expenses`, `idea-board-items`, `idea-board-tags`, `invoice-settings`, `pitc-payroll`, `wheel-used-topics`, `income-goal`, `hide-amounts` (privacy toggle), `sidebar-collapsed`.
+- **Client state is migrating from localStorage → Supabase** (all of it, so it syncs across devices). Not-yet-migrated features still use the old pattern: loaded in a `useEffect` with a `loaded` flag, validated before use, saved in a second `useEffect`. Remaining keys: `land-paid`, `land-expenses`, `invoice-settings`, `pitc-payroll`, `wheel-used-topics`, `income-goal`, `hide-amounts` (privacy toggle), `sidebar-collapsed`.
+- **Migrated features** (Idea Board so far) fetch from `/api/*` on mount, update optimistically, and re-sync from the server on any failed write so the UI can't drift. Text inputs debounce their PATCH (~600ms) instead of firing per keystroke. A 401 surfaces a "Sign in" link rather than failing silently.
+- **Migration safety:** when a feature moves, its old localStorage data is offered as an explicit one-time import (only when the server side is empty, so it can't duplicate) and the localStorage copy is **left in place** as a fallback. Don't auto-migrate, and don't clear the old key.
 - **Client components** carry `"use client"`; pages are server components exporting `metadata`.
 - **Dates:** always parse `yyyy-mm-dd` as LOCAL dates (`new Date(y, m-1, d)`), never `new Date(string)` — avoids UTC off-by-one. Helpers exist in `src/lib/payroll.ts` (`parseIsoDate`/`toIsoDate`).
 - **Recharts in small containers:** tooltips need `allowEscapeViewBox={{ x: true, y: true }}` and `wrapperStyle={{ zIndex: 30 }}` or they clamp/underlap absolutely-positioned overlays.

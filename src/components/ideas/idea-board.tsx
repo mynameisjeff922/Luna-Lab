@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -13,15 +13,21 @@ import {
   Search,
   Timer,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
+import {
+  DEFAULT_TAGS,
+  LEGACY_ITEMS_KEY,
+  LEGACY_TAGS_KEY,
+  STATUS_ORDER,
+  isValidItem,
+  newItem,
+  type IdeaItem,
+  type IdeaPriority,
+  type IdeaStatus,
+} from "@/lib/ideas";
 import { cn } from "@/lib/utils";
-
-const STORAGE_KEY = "idea-board-items";
-const TAGS_STORAGE_KEY = "idea-board-tags";
-
-/** Tags always offered in the dropdown; custom ones are added alongside. */
-const DEFAULT_TAGS = ["app", "personal"];
 
 /** Deterministic chip color per tag so the same tag always looks the same. */
 const TAG_COLORS = [
@@ -38,94 +44,221 @@ function tagColor(tag: string) {
   return TAG_COLORS[Math.abs(hash) % TAG_COLORS.length];
 }
 
-type Status = "idea" | "planned" | "done";
-type Priority = "high" | "medium" | "low";
-
-interface IdeaItem {
-  id: string;
-  title: string;
-  notes: string;
-  tags: string[];
-  priority: Priority;
-  status: Status;
-  createdAt: number;
-}
-
-const COLUMNS: { status: Status; label: string; icon: typeof Lightbulb; accent: string }[] = [
+const COLUMNS: { status: IdeaStatus; label: string; icon: typeof Lightbulb; accent: string }[] = [
   { status: "idea", label: "Ideas", icon: Lightbulb, accent: "#2a78d6" },
   { status: "planned", label: "In Progress", icon: Timer, accent: "#eda100" },
   { status: "done", label: "Done", icon: CheckCircle2, accent: "#0ca30c" },
 ];
 
-const PRIORITY_META: Record<Priority, { label: string; color: string; rank: number }> = {
+const PRIORITY_META: Record<IdeaPriority, { label: string; color: string; rank: number }> = {
   high: { label: "High", color: "#d03b3b", rank: 0 },
   medium: { label: "Medium", color: "#eda100", rank: 1 },
   low: { label: "Low", color: "#98a2b3", rank: 2 },
 };
 
-function newItem(title: string): IdeaItem {
-  return {
-    id: crypto.randomUUID(),
-    title,
-    notes: "",
-    tags: [],
-    priority: "medium",
-    status: "idea",
-    createdAt: Date.now(),
-  };
-}
+/** How long to wait after the last keystroke before persisting title/notes edits. */
+const TEXT_SAVE_DEBOUNCE_MS = 600;
 
-function isValidItem(value: unknown): value is IdeaItem {
-  if (typeof value !== "object" || value === null) return false;
-  const v = value as Record<string, unknown>;
-  return (
-    typeof v.id === "string" &&
-    typeof v.title === "string" &&
-    typeof v.notes === "string" &&
-    Array.isArray(v.tags) &&
-    (v.priority === "high" || v.priority === "medium" || v.priority === "low") &&
-    (v.status === "idea" || v.status === "planned" || v.status === "done") &&
-    typeof v.createdAt === "number"
-  );
+const JSON_HEADERS = { "Content-Type": "application/json" };
+
+/** Ideas still sitting in this browser's localStorage from before the Supabase move. */
+function readLegacyData(): { items: IdeaItem[]; tags: string[] } | null {
+  try {
+    const rawItems = window.localStorage.getItem(LEGACY_ITEMS_KEY);
+    if (!rawItems) return null;
+    const parsed: unknown = JSON.parse(rawItems);
+    if (!Array.isArray(parsed)) return null;
+    const items = parsed.filter(isValidItem);
+    if (items.length === 0) return null;
+
+    let tags: string[] = [];
+    const rawTags = window.localStorage.getItem(LEGACY_TAGS_KEY);
+    if (rawTags) {
+      const parsedTags: unknown = JSON.parse(rawTags);
+      if (Array.isArray(parsedTags)) tags = parsedTags.filter((t): t is string => typeof t === "string");
+    }
+    return { items, tags };
+  } catch {
+    return null;
+  }
 }
 
 export function IdeaBoard() {
   const [loaded, setLoaded] = useState(false);
   const [items, setItems] = useState<IdeaItem[]>([]);
+  const [customTags, setCustomTags] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [needsAuth, setNeedsAuth] = useState(false);
+  const [legacy, setLegacy] = useState<{ items: IdeaItem[]; tags: string[] } | null>(null);
+  const [importing, setImporting] = useState(false);
+
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [tagDraft, setTagDraft] = useState("");
   const [creatingTagFor, setCreatingTagFor] = useState<string | null>(null);
-  const [customTags, setCustomTags] = useState<string[]>([]);
-  const [dragOver, setDragOver] = useState<Status | null>(null);
+  const [dragOver, setDragOver] = useState<IdeaStatus | null>(null);
 
-  useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed: unknown = JSON.parse(stored);
-        if (Array.isArray(parsed)) setItems(parsed.filter(isValidItem));
-      }
-      const storedTags = window.localStorage.getItem(TAGS_STORAGE_KEY);
-      if (storedTags) {
-        const parsedTags: unknown = JSON.parse(storedTags);
-        if (Array.isArray(parsedTags)) setCustomTags(parsedTags.filter((t): t is string => typeof t === "string"));
-      }
-    } catch {
-      // Corrupt storage — start fresh.
+  const textTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  const refresh = useCallback(async () => {
+    const res = await fetch("/api/ideas");
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      setError(data?.error ?? "Couldn't load ideas.");
+      return null;
     }
-    setLoaded(true);
+    const data = (await res.json()) as { items: IdeaItem[]; tags: string[] };
+    setItems(data.items);
+    setCustomTags(data.tags);
+    return data;
   }, []);
 
   useEffect(() => {
-    if (loaded) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-  }, [items, loaded]);
+    (async () => {
+      const data = await refresh();
+      // Only offer the import when the board is empty — never risk duplicating
+      // ideas that are already saved server-side.
+      if (data && data.items.length === 0) setLegacy(readLegacyData());
+      setLoaded(true);
+    })();
+  }, [refresh]);
 
   useEffect(() => {
-    if (loaded) window.localStorage.setItem(TAGS_STORAGE_KEY, JSON.stringify(customTags));
-  }, [customTags, loaded]);
+    const timers = textTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+    };
+  }, []);
+
+  /** Runs a write, and on any failure re-syncs from the server so the UI can't drift. */
+  const write = useCallback(
+    async (request: () => Promise<Response>) => {
+      try {
+        const res = await request();
+        if (res.status === 401) {
+          setNeedsAuth(true);
+          setError("Sign in to save changes.");
+          await refresh();
+          return false;
+        }
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          setError(data?.error ?? "Couldn't save that change.");
+          await refresh();
+          return false;
+        }
+        setNeedsAuth(false);
+        setError(null);
+        return true;
+      } catch {
+        setError("Couldn't reach the server — your change wasn't saved.");
+        await refresh();
+        return false;
+      }
+    },
+    [refresh],
+  );
+
+  const patchItem = useCallback(
+    (id: string, patch: Partial<IdeaItem>) =>
+      write(() =>
+        fetch("/api/ideas", { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify({ id, patch }) }),
+      ),
+    [write],
+  );
+
+  /** Optimistic local edit + immediate persist. */
+  const update = useCallback(
+    (id: string, patch: Partial<IdeaItem>) => {
+      setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+      void patchItem(id, patch);
+    },
+    [patchItem],
+  );
+
+  /** Same, but debounced — title/notes fire on every keystroke. */
+  const updateText = useCallback(
+    (id: string, patch: Partial<IdeaItem>) => {
+      setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+      const existing = textTimers.current.get(id);
+      if (existing) clearTimeout(existing);
+      textTimers.current.set(
+        id,
+        setTimeout(() => {
+          textTimers.current.delete(id);
+          void patchItem(id, patch);
+        }, TEXT_SAVE_DEBOUNCE_MS),
+      );
+    },
+    [patchItem],
+  );
+
+  const addItem = () => {
+    const title = draft.trim();
+    if (!title) return;
+    const item = newItem(title);
+    setItems((prev) => [item, ...prev]);
+    setDraft("");
+    void write(() =>
+      fetch("/api/ideas", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ item }) }),
+    );
+  };
+
+  const remove = (id: string) => {
+    setItems((prev) => prev.filter((item) => item.id !== id));
+    if (expandedId === id) setExpandedId(null);
+    void write(() =>
+      fetch("/api/ideas", { method: "DELETE", headers: JSON_HEADERS, body: JSON.stringify({ id }) }),
+    );
+  };
+
+  const move = (id: string, dir: -1 | 1) => {
+    const item = items.find((i) => i.id === id);
+    if (!item) return;
+    const next = STATUS_ORDER[STATUS_ORDER.indexOf(item.status) + dir];
+    if (next) update(id, { status: next });
+  };
+
+  const addTagToItem = (id: string, tag: string) => {
+    const item = items.find((i) => i.id === id);
+    if (!item || item.tags.includes(tag)) return;
+    update(id, { tags: [...item.tags, tag] });
+  };
+
+  const createTag = (id: string) => {
+    const tag = tagDraft.trim().toLowerCase();
+    setTagDraft("");
+    setCreatingTagFor(null);
+    if (!tag) return;
+    if (!DEFAULT_TAGS.includes(tag) && !customTags.includes(tag)) {
+      setCustomTags((prev) => [...prev, tag]);
+      void write(() =>
+        fetch("/api/ideas/tags", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ tag }) }),
+      );
+    }
+    addTagToItem(id, tag);
+  };
+
+  const importLegacy = async () => {
+    if (!legacy || importing) return;
+    setImporting(true);
+    const ok = await write(() =>
+      fetch("/api/ideas", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ items: legacy.items }) }),
+    );
+    if (ok && legacy.tags.length > 0) {
+      await write(() =>
+        fetch("/api/ideas/tags", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ tags: legacy.tags }) }),
+      );
+    }
+    if (ok) {
+      await refresh();
+      // localStorage is deliberately left untouched as a fallback copy.
+      setLegacy(null);
+    }
+    setImporting(false);
+  };
 
   const allTags = useMemo(() => {
     const tags = new Set<string>(DEFAULT_TAGS);
@@ -142,50 +275,6 @@ export function IdeaBoard() {
       return true;
     });
   }, [items, search, activeTag]);
-
-  const addItem = () => {
-    const title = draft.trim();
-    if (!title) return;
-    setItems((prev) => [newItem(title), ...prev]);
-    setDraft("");
-  };
-
-  const update = (id: string, patch: Partial<IdeaItem>) => {
-    setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
-  };
-
-  const remove = (id: string) => {
-    setItems((prev) => prev.filter((item) => item.id !== id));
-    if (expandedId === id) setExpandedId(null);
-  };
-
-  const move = (id: string, dir: -1 | 1) => {
-    const order: Status[] = ["idea", "planned", "done"];
-    setItems((prev) =>
-      prev.map((item) => {
-        if (item.id !== id) return item;
-        const next = order[order.indexOf(item.status) + dir];
-        return next ? { ...item, status: next } : item;
-      }),
-    );
-  };
-
-  const addTagToItem = (id: string, tag: string) => {
-    setItems((prev) =>
-      prev.map((item) => (item.id === id && !item.tags.includes(tag) ? { ...item, tags: [...item.tags, tag] } : item)),
-    );
-  };
-
-  const createTag = (id: string) => {
-    const tag = tagDraft.trim().toLowerCase();
-    if (!tag) return;
-    if (!DEFAULT_TAGS.includes(tag) && !customTags.includes(tag)) {
-      setCustomTags((prev) => [...prev, tag]);
-    }
-    addTagToItem(id, tag);
-    setTagDraft("");
-    setCreatingTagFor(null);
-  };
 
   return (
     <div className="relative z-10 mx-auto flex min-h-screen max-w-6xl flex-col px-5 py-8 sm:px-8">
@@ -211,6 +300,40 @@ export function IdeaBoard() {
           />
         </div>
       </header>
+
+      {error && (
+        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--status-critical)_30%,transparent)] bg-[color-mix(in_srgb,var(--status-critical)_8%,white)] px-4 py-2.5 text-sm text-[var(--status-critical)]">
+          <span>{error}</span>
+          {needsAuth && (
+            <Link href="/login?next=/ideas" className="font-semibold underline underline-offset-2">
+              Sign in
+            </Link>
+          )}
+        </div>
+      )}
+
+      {legacy && (
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-white/80 px-4 py-3 backdrop-blur">
+          <Upload size={16} className="text-[var(--series-1)]" />
+          <p className="min-w-0 flex-1 text-sm text-[var(--text-secondary)]">
+            Found <span className="font-semibold text-[var(--text-primary)]">{legacy.items.length}</span> idea
+            {legacy.items.length === 1 ? "" : "s"} saved in this browser. Import them so they sync across devices?
+          </p>
+          <button
+            onClick={importLegacy}
+            disabled={importing}
+            className="rounded-lg bg-[var(--series-1)] px-3.5 py-2 text-sm font-semibold text-white transition-transform hover:scale-105 active:scale-95 disabled:opacity-60"
+          >
+            {importing ? "Importing…" : "Import"}
+          </button>
+          <button
+            onClick={() => setLegacy(null)}
+            className="rounded-lg px-2.5 py-2 text-sm font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+          >
+            Not now
+          </button>
+        </div>
+      )}
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <input
@@ -294,7 +417,7 @@ export function IdeaBoard() {
               </div>
 
               <div className="flex flex-1 flex-col gap-2">
-                {colItems.length === 0 && (
+                {loaded && colItems.length === 0 && (
                   <p className="mt-8 text-center text-xs text-[var(--text-muted)]">
                     {col.status === "idea" ? "Add your first idea above." : "Nothing here yet."}
                   </p>
@@ -371,12 +494,12 @@ export function IdeaBoard() {
                           </label>
                           <input
                             value={item.title}
-                            onChange={(e) => update(item.id, { title: e.target.value })}
+                            onChange={(e) => updateText(item.id, { title: e.target.value })}
                             className="mb-2 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-page)] px-2.5 py-1.5 text-sm font-medium text-[var(--text-primary)] outline-none focus:border-[var(--series-1)]"
                           />
                           <textarea
                             value={item.notes}
-                            onChange={(e) => update(item.id, { notes: e.target.value })}
+                            onChange={(e) => updateText(item.id, { notes: e.target.value })}
                             placeholder="Notes, details, steps…"
                             rows={3}
                             className="w-full resize-y rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-page)] px-2.5 py-2 text-xs text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--series-1)]"
@@ -441,7 +564,7 @@ export function IdeaBoard() {
 
                           <div className="mt-2 flex items-center justify-between">
                             <div className="flex gap-1">
-                              {(Object.keys(PRIORITY_META) as Priority[]).map((p) => (
+                              {(Object.keys(PRIORITY_META) as IdeaPriority[]).map((p) => (
                                 <button
                                   key={p}
                                   onClick={() => update(item.id, { priority: p })}
