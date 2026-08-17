@@ -1,28 +1,14 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { Sidebar, COLLAPSED_WIDTH, EXPANDED_WIDTH } from "@/components/layout/sidebar";
+import { isBoolean, useSyncedSetting } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 
-const STORAGE_KEY = "sidebar-collapsed";
-
 export function DashboardShell({ children }: { children: ReactNode }) {
-  const [collapsed, setCollapsed] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  const [collapsed, setCollapsed, mounted] = useSyncedSetting<boolean>("sidebar-collapsed", false, isBoolean);
 
-  useEffect(() => {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    if (stored === "true") setCollapsed(true);
-    setMounted(true);
-  }, []);
-
-  const toggle = () => {
-    setCollapsed((prev) => {
-      const next = !prev;
-      window.localStorage.setItem(STORAGE_KEY, String(next));
-      return next;
-    });
-  };
+  const toggle = () => setCollapsed(!collapsed);
 
   return (
     <div className="min-h-screen">

@@ -14,12 +14,14 @@ import {
   formatUsd,
   getBillingPeriod,
   invoiceFileName,
-  loadInvoiceSettings,
-  saveInvoiceSettings,
+  DEFAULT_INVOICE_SETTINGS,
+  isInvoiceSettings,
+  withInvoiceDefaults,
   type BillingPeriod,
   type InvoiceSettings,
 } from "@/lib/invoice";
 import { INVOICE_LINK_BASE, weekLabel } from "@/lib/payroll";
+import { useSyncedSetting } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 
 /** yyyy-mm-dd for <input type="date">, in local time. */
@@ -47,7 +49,11 @@ function Field({ label, children, className }: { label: string; children: React.
 
 export function InvoiceGenerator() {
   const [loaded, setLoaded] = useState(false);
-  const [settings, setSettings] = useState<InvoiceSettings | null>(null);
+  const [settings, setSettings, settingsLoaded] = useSyncedSetting<InvoiceSettings>(
+    "invoice-settings",
+    DEFAULT_INVOICE_SETTINGS,
+    isInvoiceSettings,
+  );
 
   const [invoiceNumber, setInvoiceNumber] = useState("");
   const [invoiceDate, setInvoiceDate] = useState("");
@@ -63,12 +69,14 @@ export function InvoiceGenerator() {
   const [payrollPrompt, setPayrollPrompt] = useState<"ask" | "added" | null>(null);
   const [payrollError, setPayrollError] = useState<string | null>(null);
 
-  // Initialize from today's computed billing period + persisted settings.
+  // Initialize from today's computed billing period + persisted settings. Waits
+  // for the cached settings read so the rate prefill isn't seeded from defaults
+  // and then silently overwritten a tick later.
   useEffect(() => {
-    const stored = loadInvoiceSettings();
+    if (!settingsLoaded || loaded) return;
+    const stored = withInvoiceDefaults(settings);
     const period = getBillingPeriod();
     const h = defaultHours(period);
-    setSettings(stored);
     setRate(stored.rate);
     setPeriodStart(toInputDate(period.start));
     setPeriodEnd(toInputDate(period.end));
@@ -77,7 +85,7 @@ export function InvoiceGenerator() {
     setDescription(defaultDescription(period));
     setNotes(defaultNotes(period, h, stored.rate));
     setLoaded(true);
-  }, []);
+  }, [settingsLoaded, loaded, settings]);
 
   const period: BillingPeriod | null = useMemo(() => {
     if (!periodStart || !periodEnd) return null;
@@ -115,7 +123,7 @@ export function InvoiceGenerator() {
   };
 
   const download = async () => {
-    if (!settings || !period) return;
+    if (!period) return;
     const { jsPDF } = await import("jspdf");
     const doc = new jsPDF({ unit: "pt", format: "letter" });
 
@@ -203,9 +211,7 @@ export function InvoiceGenerator() {
     doc.save(invoiceFileName(period));
 
     // Persist the reusable pieces so the next invoice starts from them.
-    const next = { ...settings, rate };
-    setSettings(next);
-    saveInvoiceSettings(next);
+    setSettings({ ...settings, rate });
 
     setPayrollPrompt("ask");
   };
@@ -249,7 +255,7 @@ export function InvoiceGenerator() {
     }
   };
 
-  if (!loaded || !settings) return null;
+  if (!loaded) return null;
 
   return (
     <div className="relative z-10 mx-auto flex min-h-screen max-w-6xl flex-col px-5 py-8 sm:px-8">
