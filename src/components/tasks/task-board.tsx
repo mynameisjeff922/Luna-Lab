@@ -33,6 +33,7 @@ export function TaskBoard() {
 
   const [draft, setDraft] = useState("");
   const [draftCadence, setDraftCadence] = useState<Cadence>("daily");
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     const res = await fetch("/api/tasks");
@@ -134,6 +135,44 @@ export function TaskBoard() {
         method: "POST",
         headers: JSON_HEADERS,
         body: JSON.stringify({ id, title, cadence: draftCadence, sortOrder }),
+      }),
+    );
+    if (ok) await refresh();
+  };
+
+  /**
+   * Rename in place. The task id is unchanged, so its completion history — and
+   * therefore its streak — survives the rename. (Archiving one task and adding
+   * a replacement would start the streak over, which is why this exists.)
+   */
+  const renameTask = (task: Task, next: string) => {
+    setEditingId(null);
+    const title = next.trim();
+    if (!title || title === task.title) return;
+    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, title } : t)));
+    void write(() =>
+      fetch("/api/tasks", {
+        method: "PATCH",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ id: task.id, patch: { title } }),
+      }),
+    );
+  };
+
+  /**
+   * Change how often a task recurs. The server re-keys existing completions to
+   * the new cadence, so history keeps counting rather than silently detaching;
+   * refresh afterwards to pick up the re-keyed rows.
+   */
+  const changeCadence = async (task: Task, cadence: Cadence) => {
+    if (cadence === task.cadence) return;
+    setEditingId(null);
+    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, cadence } : t)));
+    const ok = await write(() =>
+      fetch("/api/tasks", {
+        method: "PATCH",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ id: task.id, patch: { cadence } }),
       }),
     );
     if (ok) await refresh();
@@ -275,14 +314,51 @@ export function TaskBoard() {
                         {done && <Check size={13} strokeWidth={3} />}
                       </button>
 
-                      <span
-                        className={cn(
-                          "min-w-0 flex-1 text-sm font-medium",
-                          done ? "text-[var(--text-muted)] line-through" : "text-[var(--text-primary)]",
-                        )}
-                      >
-                        {task.title}
-                      </span>
+                      {editingId === task.id ? (
+                        <>
+                          <input
+                            autoFocus
+                            defaultValue={task.title}
+                            // Select the existing title so typing replaces it —
+                            // renaming usually means a new name, not an edit
+                            // appended to the end of the old one.
+                            onFocus={(e) => e.target.select()}
+                            onBlur={(e) => renameTask(task, e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") e.currentTarget.blur();
+                              if (e.key === "Escape") setEditingId(null);
+                            }}
+                            aria-label={`Rename ${task.title}`}
+                            className="min-w-0 flex-1 rounded-md border border-[var(--series-1)] bg-[var(--surface-page)] px-2 py-1 text-sm font-medium text-[var(--text-primary)] outline-none"
+                          />
+                          <select
+                            value={task.cadence}
+                            // onMouseDown stops the title input's blur from
+                            // closing the editor before the select registers.
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onChange={(e) => changeCadence(task, e.target.value as Cadence)}
+                            aria-label={`Change how often ${task.title} repeats`}
+                            className="h-7 shrink-0 rounded-md border border-[var(--border-hairline-strong)] bg-white px-1.5 text-xs text-[var(--text-secondary)] outline-none focus:border-[var(--series-1)]"
+                          >
+                            {CADENCES.map((c) => (
+                              <option key={c} value={c}>
+                                {CADENCE_META[c].label}
+                              </option>
+                            ))}
+                          </select>
+                        </>
+                      ) : (
+                        <button
+                          onClick={() => setEditingId(task.id)}
+                          title="Click to rename — keeps its streak"
+                          className={cn(
+                            "min-w-0 flex-1 truncate rounded px-1 py-0.5 text-left text-sm font-medium transition-colors hover:bg-[var(--surface-page)]",
+                            done ? "text-[var(--text-muted)] line-through" : "text-[var(--text-primary)]",
+                          )}
+                        >
+                          {task.title}
+                        </button>
+                      )}
 
                       {streak > 1 && (
                         <span
@@ -296,7 +372,10 @@ export function TaskBoard() {
 
                       {task.link && (
                         <Link
-                          href={task.link}
+                          // `from` tells the destination where to send the user
+                          // back to, so a standalone page like the wheel
+                          // returns here instead of dead-ending at the hub.
+                          href={`${task.link}${task.link.includes("?") ? "&" : "?"}from=${encodeURIComponent("/tasks")}`}
                           title={`Open ${task.link}`}
                           className="shrink-0 rounded-md p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-page)] hover:text-[var(--series-1)]"
                         >
