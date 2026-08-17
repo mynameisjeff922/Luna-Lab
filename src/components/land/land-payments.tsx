@@ -1,52 +1,49 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Banknote, CalendarDays, Check, FileText, Plus, ReceiptText, Trash2, Wallet } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Banknote, CalendarDays, Check, FileText, Plus, ReceiptText, Trash2, Upload, Wallet } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DEFAULT_PAID,
+  LEGACY_EXPENSES_KEY,
+  LEGACY_PAID_KEY,
+  PAYABLE_TOTAL,
+  SCHEDULE,
+  SEED_EXPENSES,
+  isValidExpense,
+  isValidPaidMap,
+  type OtherExpense,
+} from "@/lib/land";
+import { parseIsoDate } from "@/lib/payroll";
 import { cn } from "@/lib/utils";
 
-const PAID_KEY = "land-paid";
-const EXPENSES_KEY = "land-expenses";
+const JSON_HEADERS = { "Content-Type": "application/json" };
 
-interface ScheduledPayment {
-  id: string;
-  date: Date;
-  description: string;
-  amount: number;
+/** Land data still in this browser's localStorage from before the Supabase move. */
+function readLegacyData(): { paid: Record<string, boolean> | null; expenses: OtherExpense[] } | null {
+  try {
+    let paid: Record<string, boolean> | null = null;
+    const rawPaid = window.localStorage.getItem(LEGACY_PAID_KEY);
+    if (rawPaid) {
+      const parsed: unknown = JSON.parse(rawPaid);
+      if (isValidPaidMap(parsed)) paid = parsed;
+    }
+
+    let expenses: OtherExpense[] = [];
+    const rawExp = window.localStorage.getItem(LEGACY_EXPENSES_KEY);
+    if (rawExp) {
+      const parsed: unknown = JSON.parse(rawExp);
+      if (Array.isArray(parsed)) expenses = parsed.filter(isValidExpense);
+    }
+
+    if (!paid && expenses.length === 0) return null;
+    return { paid, expenses };
+  } catch {
+    return null;
+  }
 }
-
-/** Fixed schedule: ₱300k downpayment + 16 monthly installments of ₱50k (₱1.1M total). */
-const SCHEDULE: ScheduledPayment[] = [
-  { id: "down", date: new Date(2025, 3, 28), description: "Downpayment", amount: 300_000 },
-  ...Array.from({ length: 16 }, (_, i) => {
-    const date = new Date(2025, 4 + i, 25);
-    return {
-      id: `inst-${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`,
-      date,
-      description: "Installment",
-      amount: 50_000,
-    };
-  }),
-];
-
-const PAYABLE_TOTAL = SCHEDULE.reduce((sum, p) => sum + p.amount, 0);
-
-/** Default state: everything paid except the last two installments. */
-const DEFAULT_PAID: Record<string, boolean> = Object.fromEntries(
-  SCHEDULE.slice(0, -2).map((p) => [p.id, true]),
-);
-
-interface OtherExpense {
-  id: string;
-  date: string;
-  description: string;
-  amount: number;
-}
-
-const SEED_EXPENSES: OtherExpense[] = [
-  { id: "seed-notary", date: "2025-06-25", description: "Notary Fee", amount: 2050 },
-];
 
 function daysUntil(due: Date): number {
   const today = new Date();
@@ -105,30 +102,95 @@ function ProgressRing({ pct }: { pct: number }) {
 }
 
 export function LandPayments() {
-  const [loaded, setLoaded] = useState(false);
   const [paid, setPaid] = useState<Record<string, boolean>>(DEFAULT_PAID);
-  const [expenses, setExpenses] = useState<OtherExpense[]>(SEED_EXPENSES);
+  const [expenses, setExpenses] = useState<OtherExpense[]>([]);
   const [draft, setDraft] = useState({ date: "", description: "", amount: "" });
+  const [error, setError] = useState<string | null>(null);
+  const [needsAuth, setNeedsAuth] = useState(false);
+  const [legacy, setLegacy] = useState<{ paid: Record<string, boolean> | null; expenses: OtherExpense[] } | null>(null);
+  const [importing, setImporting] = useState(false);
 
-  useEffect(() => {
-    try {
-      const rawPaid = window.localStorage.getItem(PAID_KEY);
-      if (rawPaid) setPaid(JSON.parse(rawPaid) as Record<string, boolean>);
-      const rawExp = window.localStorage.getItem(EXPENSES_KEY);
-      if (rawExp) setExpenses(JSON.parse(rawExp) as OtherExpense[]);
-    } catch {
-      // Corrupt storage — keep defaults.
+  const refresh = useCallback(async () => {
+    const res = await fetch("/api/land");
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      setError(data?.error ?? "Couldn't load land payments.");
+      return null;
     }
-    setLoaded(true);
+    const data = (await res.json()) as { paid: Record<string, boolean>; expenses: OtherExpense[] };
+    // Nothing saved server-side yet: show the default schedule state rather
+    // than an all-unpaid board. The first toggle persists the whole map.
+    setPaid(Object.keys(data.paid).length > 0 ? data.paid : DEFAULT_PAID);
+    setExpenses(data.expenses);
+    return data;
   }, []);
 
   useEffect(() => {
-    if (loaded) window.localStorage.setItem(PAID_KEY, JSON.stringify(paid));
-  }, [paid, loaded]);
+    (async () => {
+      const data = await refresh();
+      if (data && Object.keys(data.paid).length === 0 && data.expenses.length === 0) {
+        setLegacy(readLegacyData() ?? { paid: null, expenses: SEED_EXPENSES });
+      }
+    })();
+  }, [refresh]);
 
-  useEffect(() => {
-    if (loaded) window.localStorage.setItem(EXPENSES_KEY, JSON.stringify(expenses));
-  }, [expenses, loaded]);
+  /** Runs a write, re-syncing from the server on any failure so the UI can't drift. */
+  const write = useCallback(
+    async (request: () => Promise<Response>) => {
+      try {
+        const res = await request();
+        if (res.status === 401) {
+          setNeedsAuth(true);
+          setError("Sign in to save changes.");
+          await refresh();
+          return false;
+        }
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          setError(data?.error ?? "Couldn't save that change.");
+          await refresh();
+          return false;
+        }
+        setNeedsAuth(false);
+        setError(null);
+        return true;
+      } catch {
+        setError("Couldn't reach the server — your change wasn't saved.");
+        await refresh();
+        return false;
+      }
+    },
+    [refresh],
+  );
+
+  const togglePaid = (id: string) => {
+    // Persist the whole map so the first-ever toggle also writes the defaults.
+    const next = { ...paid, [id]: !paid[id] };
+    setPaid(next);
+    void write(() => fetch("/api/land", { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify({ paid: next }) }));
+  };
+
+  const importLegacy = async () => {
+    if (!legacy || importing) return;
+    setImporting(true);
+    let ok = true;
+    if (legacy.paid) {
+      ok = await write(() =>
+        fetch("/api/land", { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify({ paid: legacy.paid }) }),
+      );
+    }
+    if (ok && legacy.expenses.length > 0) {
+      ok = await write(() =>
+        fetch("/api/land", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ expenses: legacy.expenses }) }),
+      );
+    }
+    if (ok) {
+      await refresh();
+      // localStorage is deliberately left untouched as a fallback copy.
+      setLegacy(null);
+    }
+    setImporting(false);
+  };
 
   const totals = useMemo(() => {
     const totalPaid = SCHEDULE.filter((p) => paid[p.id]).reduce((sum, p) => sum + p.amount, 0);
@@ -145,20 +207,59 @@ export function LandPayments() {
   const addExpense = () => {
     const amount = parseFloat(draft.amount);
     if (!draft.description.trim() || Number.isNaN(amount) || amount <= 0) return;
-    setExpenses((prev) => [
-      ...prev,
-      {
-        id: crypto.randomUUID(),
-        date: draft.date || new Date().toISOString().slice(0, 10),
-        description: draft.description.trim(),
-        amount,
-      },
-    ]);
+    const expense: OtherExpense = {
+      id: crypto.randomUUID(),
+      date: draft.date || new Date().toISOString().slice(0, 10),
+      description: draft.description.trim(),
+      amount,
+    };
+    setExpenses((prev) => [...prev, expense]);
     setDraft({ date: "", description: "", amount: "" });
+    void write(() => fetch("/api/land", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ expense }) }));
+  };
+
+  const removeExpense = (id: string) => {
+    setExpenses((prev) => prev.filter((x) => x.id !== id));
+    void write(() => fetch("/api/land", { method: "DELETE", headers: JSON_HEADERS, body: JSON.stringify({ id }) }));
   };
 
   return (
     <div className="flex flex-col gap-4">
+      {error && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--status-critical)_30%,transparent)] bg-[color-mix(in_srgb,var(--status-critical)_8%,white)] px-4 py-2.5 text-sm text-[var(--status-critical)]">
+          <span>{error}</span>
+          {needsAuth && (
+            <Link href="/login?next=/dashboard/land" className="font-semibold underline underline-offset-2">
+              Sign in
+            </Link>
+          )}
+        </div>
+      )}
+
+      {legacy && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-white/80 px-4 py-3 backdrop-blur">
+          <Upload size={16} className="text-emerald-600" />
+          <p className="min-w-0 flex-1 text-sm text-[var(--text-secondary)]">
+            Found land payment data saved in this browser
+            {legacy.expenses.length > 0 && ` (${legacy.expenses.length} expense${legacy.expenses.length === 1 ? "" : "s"})`}.
+            Import it so it syncs across devices?
+          </p>
+          <button
+            onClick={importLegacy}
+            disabled={importing}
+            className="rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white transition-transform hover:scale-105 active:scale-95 disabled:opacity-60"
+          >
+            {importing ? "Importing…" : "Import"}
+          </button>
+          <button
+            onClick={() => setLegacy(null)}
+            className="rounded-lg px-2.5 py-2 text-sm font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+          >
+            Not now
+          </button>
+        </div>
+      )}
+
       {/* Stat cards */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <div className="rounded-2xl p-5 text-white shadow-[0_12px_24px_-10px_rgba(4,120,87,0.5)] [background:linear-gradient(135deg,#10b981,#047857)]">
@@ -246,7 +347,7 @@ export function LandPayments() {
                     <tr key={p.id} className="border-b border-[var(--border-hairline)] last:border-b-0">
                       <td className="py-1 pr-2">
                         <button
-                          onClick={() => setPaid((prev) => ({ ...prev, [p.id]: !prev[p.id] }))}
+                          onClick={() => togglePaid(p.id)}
                           aria-label={isPaid ? `Mark ${p.description} unpaid` : `Mark ${p.description} paid`}
                           className={cn(
                             "flex h-4 w-4 items-center justify-center rounded border transition-colors",
@@ -345,7 +446,7 @@ export function LandPayments() {
                   {expenses.map((e) => (
                     <tr key={e.id} className="group border-b border-[var(--border-hairline)] last:border-b-0">
                       <td className="py-2 pr-2 tabular-nums text-[var(--text-secondary)]">
-                        {new Date(e.date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                        {parseIsoDate(e.date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
                       </td>
                       <td className="py-2 pr-2 font-medium text-[var(--text-primary)]">{e.description}</td>
                       <td className="py-2 pr-2 text-right tabular-nums text-[var(--text-primary)]">
@@ -353,7 +454,7 @@ export function LandPayments() {
                       </td>
                       <td className="py-2 text-right">
                         <button
-                          onClick={() => setExpenses((prev) => prev.filter((x) => x.id !== e.id))}
+                          onClick={() => removeExpense(e.id)}
                           aria-label={`Delete ${e.description}`}
                           className="rounded p-1 text-[var(--text-muted)] opacity-0 transition-all hover:text-red-600 group-hover:opacity-100"
                         >
