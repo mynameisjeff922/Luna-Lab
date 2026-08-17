@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { Banknote, Check, Copy, Hourglass, Pencil, ReceiptText, Timer, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Banknote, Check, Copy, Hourglass, Pencil, ReceiptText, Timer, Trash2, Upload } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatUsdWhole } from "@/lib/invoice";
 import {
@@ -10,13 +11,14 @@ import {
   daysWorked,
   estimatedPayDate,
   formatDays,
-  loadPayrollEntries,
   parseIsoDate,
-  savePayrollEntries,
+  readLegacyEntries,
   toIsoDate,
   type PayrollEntry,
 } from "@/lib/payroll";
 import { cn } from "@/lib/utils";
+
+const JSON_HEADERS = { "Content-Type": "application/json" };
 
 function formatShortDate(iso: string): string {
   return parseIsoDate(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -37,15 +39,88 @@ export function PayrollTracker() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [editingLinkId, setEditingLinkId] = useState<string | null>(null);
   const [editingRateId, setEditingRateId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [needsAuth, setNeedsAuth] = useState(false);
+  const [legacy, setLegacy] = useState<PayrollEntry[] | null>(null);
+  const [importing, setImporting] = useState(false);
 
-  useEffect(() => {
-    setEntries(loadPayrollEntries());
-    setLoaded(true);
+  const refresh = useCallback(async () => {
+    const res = await fetch("/api/payroll");
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      setError(data?.error ?? "Couldn't load payroll entries.");
+      return null;
+    }
+    const data = (await res.json()) as { entries: PayrollEntry[] };
+    setEntries(data.entries);
+    return data;
   }, []);
 
   useEffect(() => {
-    if (loaded) savePayrollEntries(entries);
-  }, [entries, loaded]);
+    (async () => {
+      const data = await refresh();
+      // Offer the import only when the table is empty, so it can't duplicate.
+      if (data && data.entries.length === 0) {
+        const found = readLegacyEntries();
+        if (found.length > 0) setLegacy(found);
+      }
+      setLoaded(true);
+    })();
+  }, [refresh]);
+
+  /** Runs a write, re-syncing from the server on failure so the UI can't drift. */
+  const write = useCallback(
+    async (request: () => Promise<Response>) => {
+      try {
+        const res = await request();
+        if (res.status === 401) {
+          setNeedsAuth(true);
+          setError("Sign in to save changes.");
+          await refresh();
+          return false;
+        }
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          setError(data?.error ?? "Couldn't save that change.");
+          await refresh();
+          return false;
+        }
+        setNeedsAuth(false);
+        setError(null);
+        return true;
+      } catch {
+        setError("Couldn't reach the server — your change wasn't saved.");
+        await refresh();
+        return false;
+      }
+    },
+    [refresh],
+  );
+
+  /** Optimistic local edit + persist. */
+  const patchEntry = useCallback(
+    (id: string, patch: Partial<PayrollEntry>) => {
+      setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, ...patch } : e)));
+      void write(() =>
+        fetch("/api/payroll", { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify({ id, patch }) }),
+      );
+    },
+    [write],
+  );
+
+  const importLegacy = async () => {
+    if (!legacy || importing) return;
+    setImporting(true);
+    const ok = await write(() =>
+      fetch("/api/payroll", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ entries: legacy }) }),
+    );
+    if (ok) {
+      await refresh();
+      // localStorage is deliberately left untouched as a fallback copy.
+      setLegacy(null);
+    }
+    setImporting(false);
+  };
 
   const avgDays = useMemo(() => averageDaysToPay(entries), [entries]);
 
@@ -56,35 +131,27 @@ export function PayrollTracker() {
   }, [entries]);
 
   const togglePaid = (id: string) => {
-    setEntries((prev) =>
-      prev.map((e) =>
-        e.id === id
-          ? e.paid
-            ? { ...e, paid: false, datePaid: null }
-            : { ...e, paid: true, datePaid: toIsoDate(new Date()) }
-          : e,
-      ),
+    const entry = entries.find((e) => e.id === id);
+    if (!entry) return;
+    patchEntry(
+      id,
+      entry.paid ? { paid: false, datePaid: null } : { paid: true, datePaid: toIsoDate(new Date()) },
     );
   };
 
-  const setDatePaid = (id: string, value: string) => {
-    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, datePaid: value || null } : e)));
-  };
+  const setDatePaid = (id: string, value: string) => patchEntry(id, { datePaid: value || null });
 
-  const setLink = (id: string, value: string) => {
-    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, link: value } : e)));
-  };
+  const setLink = (id: string, value: string) => patchEntry(id, { link: value });
 
-  const setRate = (id: string, value: number) => {
-    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, rate: value } : e)));
-  };
+  const setRate = (id: string, value: number) => patchEntry(id, { rate: value });
 
-  const setHoursPerDay = (id: string, value: number) => {
-    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, hoursPerDay: value } : e)));
-  };
+  const setHoursPerDay = (id: string, value: number) => patchEntry(id, { hoursPerDay: value });
 
   const removeEntry = (id: string) => {
     setEntries((prev) => prev.filter((e) => e.id !== id));
+    void write(() =>
+      fetch("/api/payroll", { method: "DELETE", headers: JSON_HEADERS, body: JSON.stringify({ id }) }),
+    );
   };
 
   const copyLink = async (entry: PayrollEntry) => {
@@ -101,6 +168,42 @@ export function PayrollTracker() {
 
   return (
     <div className="flex flex-col gap-4">
+      {error && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--status-critical)_30%,transparent)] bg-[color-mix(in_srgb,var(--status-critical)_8%,white)] px-4 py-2.5 text-sm text-[var(--status-critical)]">
+          <span>{error}</span>
+          {needsAuth && (
+            <Link href="/login?next=/dashboard/pitc-payroll" className="font-semibold underline underline-offset-2">
+              Sign in
+            </Link>
+          )}
+        </div>
+      )}
+
+      {legacy && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-white/80 px-4 py-3 backdrop-blur">
+          <Upload size={16} className="text-[var(--series-1)]" />
+          <p className="min-w-0 flex-1 text-sm text-[var(--text-secondary)]">
+            Found <span className="font-semibold text-[var(--text-primary)]">{legacy.length}</span> invoice
+            {legacy.length === 1 ? "" : "s"} saved in this browser
+            {legacy.filter((e) => e.paid).length > 0 && ` (${legacy.filter((e) => e.paid).length} paid)`}. Import them
+            so they sync across devices?
+          </p>
+          <button
+            onClick={importLegacy}
+            disabled={importing}
+            className="rounded-lg bg-[var(--series-1)] px-3.5 py-2 text-sm font-semibold text-white transition-transform hover:scale-105 active:scale-95 disabled:opacity-60"
+          >
+            {importing ? "Importing…" : "Import"}
+          </button>
+          <button
+            onClick={() => setLegacy(null)}
+            className="rounded-lg px-2.5 py-2 text-sm font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+          >
+            Not now
+          </button>
+        </div>
+      )}
+
       {/* Stat cards */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl p-5 text-white shadow-[0_12px_24px_-10px_rgba(4,120,87,0.5)] [background:linear-gradient(135deg,#10b981,#047857)]">
