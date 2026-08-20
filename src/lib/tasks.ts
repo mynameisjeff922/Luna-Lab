@@ -50,6 +50,12 @@ export interface Task {
   link: string | null;
   sortOrder: number;
   archived: boolean;
+  /**
+   * yyyy-mm-dd (Manila) the task was created. Periods before this are not
+   * misses - the task did not exist yet - so the grid excludes them from its
+   * done/missed counts and percentage.
+   */
+  createdAt: string | null;
 }
 
 export interface TaskRow {
@@ -59,6 +65,7 @@ export interface TaskRow {
   link: string | null;
   sort_order: number;
   archived: boolean;
+  created_at: string | null;
 }
 
 export const rowToTask = (r: TaskRow): Task => ({
@@ -68,6 +75,7 @@ export const rowToTask = (r: TaskRow): Task => ({
   link: r.link,
   sortOrder: r.sort_order,
   archived: r.archived,
+  createdAt: r.created_at ? isoDateInAppZone(r.created_at) : null,
 });
 
 /** A completion, keyed by the period it belongs to (yyyy-mm-dd). */
@@ -250,4 +258,146 @@ export function dailyActivity(
 /** "Mon 18" — short label for the activity strip. */
 export function shortDayLabel(iso: string): string {
   return parseIsoDate(iso).toLocaleDateString("en-US", { weekday: "short", day: "numeric" });
+}
+
+// ── Month grid ──────────────────────────────────────────────────────────────
+//
+// The board renders a habit-tracker matrix: one row per task, one column per
+// day (or per week) of the month being viewed. Everything below turns a month
+// anchor into the period keys that grid needs.
+
+/** First of the month containing `date`. */
+export function startOfMonth(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), 1);
+}
+
+/** Every calendar day of the anchor's month, in order. */
+export function daysInMonth(monthAnchor: Date): Date[] {
+  const year = monthAnchor.getFullYear();
+  const month = monthAnchor.getMonth();
+  const last = new Date(year, month + 1, 0).getDate();
+  return Array.from({ length: last }, (_, i) => new Date(year, month, i + 1));
+}
+
+/**
+ * The month's days grouped into Mon–Sun weeks. The first and last groups are
+ * partial whenever the month doesn't start on a Monday, which is why this
+ * returns the actual days rather than a fixed 7-wide grid.
+ */
+export function weeksInMonth(monthAnchor: Date): Date[][] {
+  const weeks: Date[][] = [];
+  let current: Date[] = [];
+  for (const day of daysInMonth(monthAnchor)) {
+    // Start a new group on Monday, unless we haven't opened one yet.
+    if (day.getDay() === 1 && current.length > 0) {
+      weeks.push(current);
+      current = [];
+    }
+    current.push(day);
+  }
+  if (current.length > 0) weeks.push(current);
+  return weeks;
+}
+
+/** Monday key for each week group of the month — the weekly grid's columns. */
+export function weekStartsInMonth(monthAnchor: Date): string[] {
+  return weeksInMonth(monthAnchor).map((week) => toIsoDate(startOfWeek(week[0])));
+}
+
+/** "Aug 3 – Aug 9" for a week group. */
+export function weekRangeLabel(week: Date[]): string {
+  const fmt = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return week.length === 1 ? fmt(week[0]) : `${fmt(week[0])} – ${fmt(week[week.length - 1])}`;
+}
+
+export function monthLabel(monthAnchor: Date): string {
+  return monthAnchor.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+}
+
+/** Same calendar month? */
+export function isSameMonth(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
+}
+
+/**
+ * Whether a blank in this period should count against the task: not in the
+ * future, and not before the task existed. A task added mid-month must not
+ * read as having missed the first half of it.
+ *
+ * This governs the STATS only - see isFuturePeriod for what is clickable.
+ * Past days before creation stay tickable so history can be backfilled.
+ */
+export function isEligiblePeriod(task: Task, periodKey: string, currentPeriodKey: string): boolean {
+  if (periodKey > currentPeriodKey) return false;
+  if (!task.createdAt) return true;
+  // Compare against the created day's own period so a weekly task created
+  // mid-week still counts that week.
+  const createdPeriod = periodStartFor(task.cadence, parseIsoDate(task.createdAt));
+  return periodKey >= createdPeriod;
+}
+
+/** Cells after the current period are inert - you cannot pre-tick tomorrow. */
+export function isFuturePeriod(periodKey: string, currentPeriodKey: string): boolean {
+  return periodKey > currentPeriodKey;
+}
+
+export interface PeriodStats {
+  done: number;
+  missed: number;
+  /** null when no period was eligible yet — "—" rather than a misleading 0%. */
+  pct: number | null;
+}
+
+/** Done/missed across the supplied period keys, ignoring ineligible ones. */
+export function statsForPeriods(
+  task: Task,
+  completions: Completion[],
+  periodKeys: string[],
+  currentPeriodKey: string,
+): PeriodStats {
+  const periods = new Set(completions.filter((c) => c.taskId === task.id).map((c) => c.periodStart));
+  let done = 0;
+  let missed = 0;
+  for (const key of periodKeys) {
+    // The future is not knowable, so it is neither done nor missed.
+    if (key > currentPeriodKey) continue;
+    // A tick counts wherever it lands, including a day backfilled from before
+    // the task was created - you did the thing, the app just did not exist yet.
+    if (periods.has(key)) {
+      done++;
+      continue;
+    }
+    // A blank only counts against you once the task actually existed.
+    if (isEligiblePeriod(task, key, currentPeriodKey)) missed++;
+  }
+  const total = done + missed;
+  return { done, missed, pct: total === 0 ? null : Math.round((done / total) * 100) };
+}
+
+/** Completions per day of the month, keyed yyyy-mm-dd — drives "best day". */
+export function completionsByDay(completions: Completion[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const c of completions) {
+    const day = c.completedAt ? isoDateInAppZone(c.completedAt) : c.periodStart;
+    if (day) counts.set(day, (counts.get(day) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Consecutive days ending today (or yesterday, if nothing is done yet today)
+ * on which at least one task was completed. The headline "current streak".
+ */
+export function activeDayStreak(completions: Completion[], today: Date): number {
+  const byDay = completionsByDay(completions);
+  const has = (offset: number) => {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset);
+    return (byDay.get(toIsoDate(d)) ?? 0) > 0;
+  };
+  let streak = 0;
+  for (let offset = has(0) ? 0 : 1; offset < 3650; offset++) {
+    if (!has(offset)) break;
+    streak++;
+  }
+  return streak;
 }
