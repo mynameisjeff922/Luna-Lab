@@ -21,8 +21,11 @@ import {
 
 export const dynamic = "force-dynamic";
 
-/** Completions older than this aren't needed: the widest stat window is 30 months. */
-const HISTORY_DAYS = 400;
+/**
+ * Covers the widest stat window: 30 monthly periods is ~30 months, so 400 days
+ * silently capped monthly consistency at roughly 13 of 30 periods.
+ */
+const HISTORY_DAYS = 1000;
 
 export async function GET() {
   const supabase = getSupabase();
@@ -30,17 +33,33 @@ export async function GET() {
   since.setDate(since.getDate() - HISTORY_DAYS);
   const sinceIso = `${since.getFullYear()}-${String(since.getMonth() + 1).padStart(2, "0")}-${String(since.getDate()).padStart(2, "0")}`;
 
-  const [tasks, completions] = await Promise.all([
-    supabase.from("tasks").select("id, title, cadence, link, sort_order, archived").order("sort_order"),
-    supabase.from("task_completions").select("task_id, period_start, completed_at").gte("period_start", sinceIso),
-  ]);
-
+  const tasks = await supabase
+    .from("tasks")
+    .select("id, title, cadence, link, sort_order, archived, created_at")
+    .order("sort_order");
   if (tasks.error) return NextResponse.json({ error: tasks.error.message }, { status: 500 });
-  if (completions.error) return NextResponse.json({ error: completions.error.message }, { status: 500 });
+
+  // PostgREST caps a single response at 1000 rows, so this must page or the
+  // history silently truncates once enough completions accumulate - which
+  // would quietly corrupt every streak and percentage on the board.
+  const PAGE = 1000;
+  const completionRows: CompletionRow[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const page = await supabase
+      .from("task_completions")
+      .select("task_id, period_start, completed_at")
+      .gte("period_start", sinceIso)
+      .order("period_start")
+      .range(from, from + PAGE - 1);
+    if (page.error) return NextResponse.json({ error: page.error.message }, { status: 500 });
+    const rows = (page.data ?? []) as CompletionRow[];
+    completionRows.push(...rows);
+    if (rows.length < PAGE) break;
+  }
 
   return NextResponse.json({
     tasks: (tasks.data as TaskRow[]).map(rowToTask),
-    completions: (completions.data as CompletionRow[]).map(rowToCompletion),
+    completions: completionRows.map(rowToCompletion),
   });
 }
 
@@ -106,11 +125,17 @@ export async function PATCH(req: Request) {
       if (rows.length > 0) {
         // Re-bucket on when it was actually done, then dedupe: several daily
         // ticks inside one week legitimately collapse to a single weekly tick.
-        const periods = new Set<string>();
+        const periods = new Map<string, string | null>();
         for (const row of rows) {
           const when = row.completed_at ? new Date(row.completed_at) : null;
           const day = when && !Number.isNaN(when.getTime()) ? todayInAppZone(when) : null;
-          periods.add(day ? periodStartFor(nextCadence, day) : row.period_start);
+          const key = day ? periodStartFor(nextCadence, day) : row.period_start;
+          // Keep the earliest tick when several collapse into one bucket, so
+          // completed_at still points at when the work actually happened.
+          const prev = periods.get(key);
+          if (prev === undefined || (row.completed_at && prev && row.completed_at < prev)) {
+            periods.set(key, row.completed_at);
+          }
         }
 
         const del = await supabase.from("task_completions").delete().eq("task_id", id);
@@ -118,7 +143,13 @@ export async function PATCH(req: Request) {
 
         const ins = await supabase
           .from("task_completions")
-          .insert(Array.from(periods).map((period_start) => ({ task_id: id, period_start })));
+          .insert(
+            Array.from(periods, ([period_start, completed_at]) => ({
+              task_id: id,
+              period_start,
+              ...(completed_at ? { completed_at } : {}),
+            })),
+          );
         if (ins.error) return NextResponse.json({ error: ins.error.message }, { status: 500 });
         rekeyed = periods.size;
       }

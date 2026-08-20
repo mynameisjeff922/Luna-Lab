@@ -2,29 +2,37 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Archive, ArrowLeft, ArrowUpRight, Check, Flame, Plus, RotateCcw } from "lucide-react";
+import { Archive, ArrowLeft, ChevronLeft, ChevronRight, Plus, RotateCcw } from "lucide-react";
 import {
   CADENCES,
   CADENCE_META,
-  getStreak,
-  isDone,
+  daysInMonth,
+  isSameMonth,
+  monthLabel,
   periodStartFor,
-  progressFor,
+  startOfMonth,
+  weekRangeLabel,
+  weeksInMonth,
   todayInAppZone,
   type Cadence,
   type Completion,
   type Task,
 } from "@/lib/tasks";
-import { TaskAnalytics } from "@/components/tasks/task-analytics";
+import { toIsoDate } from "@/lib/payroll";
+import { TaskGrid, type GridColumn, type GridGroup } from "@/components/tasks/task-grid";
+import { TaskOverview } from "@/components/tasks/task-overview";
 import { cn } from "@/lib/utils";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
+const WEEKDAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 
 export function TaskBoard() {
-  // Philippine calendar day, not the device's. Held in state and re-checked
-  // below so a tab left open overnight rolls over instead of showing yesterday.
+  // Philippine calendar day, not the device's. Re-checked below so a tab left
+  // open overnight rolls over instead of showing yesterday.
   const [today, setToday] = useState(() => todayInAppZone());
+  const [monthAnchor, setMonthAnchor] = useState(() => startOfMonth(todayInAppZone()));
   const [showArchived, setShowArchived] = useState(false);
+
   const [tasks, setTasks] = useState<Task[]>([]);
   const [completions, setCompletions] = useState<Completion[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -54,7 +62,6 @@ export function TaskBoard() {
     })();
   }, [refresh]);
 
-  // Roll the checklist over at Manila midnight without needing a reload.
   useEffect(() => {
     const id = setInterval(() => {
       const now = todayInAppZone();
@@ -91,33 +98,32 @@ export function TaskBoard() {
     [refresh],
   );
 
-  const toggle = (task: Task) => {
-    const done = isDone(task, completions, today);
-    const periodStart = periodStartFor(task.cadence, today);
+  /**
+   * Tick or un-tick one cell. The grid lets you fill in a day you forgot, so
+   * the period is whichever cell was clicked rather than always "now".
+   */
+  const toggleCell = (task: Task, periodKey: string) => {
+    const done = completions.some((c) => c.taskId === task.id && c.periodStart === periodKey);
 
     if (done) {
-      // A one-off's row may carry any past date, so clear every row for it.
-      const clearAll = task.cadence === "once";
-      setCompletions((prev) =>
-        prev.filter((c) => c.taskId !== task.id || (!clearAll && c.periodStart !== periodStart)),
-      );
+      setCompletions((prev) => prev.filter((c) => !(c.taskId === task.id && c.periodStart === periodKey)));
       void write(() =>
         fetch("/api/tasks/completions", {
           method: "DELETE",
           headers: JSON_HEADERS,
-          body: JSON.stringify(clearAll ? { taskId: task.id } : { taskId: task.id, periodStart }),
+          body: JSON.stringify({ taskId: task.id, periodStart: periodKey }),
         }),
       );
     } else {
       setCompletions((prev) => [
         ...prev,
-        { taskId: task.id, periodStart, completedAt: new Date().toISOString() },
+        { taskId: task.id, periodStart: periodKey, completedAt: new Date().toISOString() },
       ]);
       void write(() =>
         fetch("/api/tasks/completions", {
           method: "POST",
           headers: JSON_HEADERS,
-          body: JSON.stringify({ taskId: task.id, periodStart }),
+          body: JSON.stringify({ taskId: task.id, periodStart: periodKey }),
         }),
       );
     }
@@ -128,7 +134,10 @@ export function TaskBoard() {
     if (!title) return;
     const id = crypto.randomUUID();
     const sortOrder = Math.max(0, ...tasks.map((t) => t.sortOrder)) + 10;
-    setTasks((prev) => [...prev, { id, title, cadence: draftCadence, link: null, sortOrder, archived: false }]);
+    setTasks((prev) => [
+      ...prev,
+      { id, title, cadence: draftCadence, link: null, sortOrder, archived: false, createdAt: toIsoDate(today) },
+    ]);
     setDraft("");
     const ok = await write(() =>
       fetch("/api/tasks", {
@@ -140,11 +149,7 @@ export function TaskBoard() {
     if (ok) await refresh();
   };
 
-  /**
-   * Rename in place. The task id is unchanged, so its completion history — and
-   * therefore its streak — survives the rename. (Archiving one task and adding
-   * a replacement would start the streak over, which is why this exists.)
-   */
+  /** Renaming keeps the task id, so its history and streak survive. */
   const renameTask = (task: Task, next: string) => {
     setEditingId(null);
     const title = next.trim();
@@ -159,11 +164,7 @@ export function TaskBoard() {
     );
   };
 
-  /**
-   * Change how often a task recurs. The server re-keys existing completions to
-   * the new cadence, so history keeps counting rather than silently detaching;
-   * refresh afterwards to pick up the re-keyed rows.
-   */
+  /** The server re-keys existing completions to the new cadence. */
   const changeCadence = async (task: Task, cadence: Cadence) => {
     if (cadence === task.cadence) return;
     setEditingId(null);
@@ -178,11 +179,7 @@ export function TaskBoard() {
     if (ok) await refresh();
   };
 
-  /**
-   * Archive rather than delete. Retiring a task from the routine must not
-   * touch its completion history — deleting the row would cascade the
-   * completions away and silently rewrite past consistency figures.
-   */
+  /** Archive, never delete — deleting would cascade the history away. */
   const setArchived = (task: Task, archived: boolean) => {
     setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, archived } : t)));
     void write(() =>
@@ -196,15 +193,68 @@ export function TaskBoard() {
 
   const active = useMemo(() => tasks.filter((t) => !t.archived), [tasks]);
   const archived = useMemo(() => tasks.filter((t) => t.archived), [tasks]);
+  const byCadence = (c: Cadence) => active.filter((t) => t.cadence === c);
 
-  const overall = useMemo(() => {
-    const due = active.filter((t) => t.cadence !== "once");
-    const done = due.filter((t) => isDone(t, completions, today)).length;
-    return { done, total: due.length };
-  }, [active, completions, today]);
+  const todayKey = toIsoDate(today);
+  const currentWeekKey = periodStartFor("weekly", today);
+  const currentMonthKey = periodStartFor("monthly", today);
+
+  // ── Daily columns: every day of the month, grouped into Mon–Sun weeks ──────
+  const { dailyColumns, dailyGroups } = useMemo(() => {
+    const weeks = weeksInMonth(monthAnchor);
+    const cols: GridColumn[] = [];
+    const groups: GridGroup[] = [];
+    weeks.forEach((week, i) => {
+      groups.push({ label: `Week ${i + 1}`, span: week.length });
+      for (const day of week) {
+        const key = toIsoDate(day);
+        cols.push({
+          key,
+          label: WEEKDAY_LETTERS[day.getDay()],
+          sub: String(day.getDate()),
+          isToday: key === todayKey,
+          isWeekend: day.getDay() === 0 || day.getDay() === 6,
+        });
+      }
+    });
+    return { dailyColumns: cols, dailyGroups: groups };
+  }, [monthAnchor, todayKey]);
+
+  // ── Weekly columns: one per week group of the month ───────────────────────
+  const weeklyColumns = useMemo<GridColumn[]>(
+    () =>
+      weeksInMonth(monthAnchor).map((week, i) => {
+        const key = periodStartFor("weekly", week[0]);
+        return { key, label: `W${i + 1}`, sub: weekRangeLabel(week), isToday: key === currentWeekKey };
+      }),
+    [monthAnchor, currentWeekKey],
+  );
+
+  // ── Monthly columns: this month plus the five before it, for context ──────
+  const monthlyColumns = useMemo<GridColumn[]>(() => {
+    const cols: GridColumn[] = [];
+    for (let back = 5; back >= 0; back--) {
+      const d = new Date(monthAnchor.getFullYear(), monthAnchor.getMonth() - back, 1);
+      const key = toIsoDate(d);
+      cols.push({
+        key,
+        label: d.toLocaleDateString("en-US", { month: "short" }),
+        sub: String(d.getFullYear()).slice(2),
+        isToday: key === currentMonthKey,
+      });
+    }
+    return cols;
+  }, [monthAnchor, currentMonthKey]);
+
+  const onceTasks = byCadence("once");
+  const viewingCurrentMonth = isSameMonth(monthAnchor, today);
+  const monthDayCount = daysInMonth(monthAnchor).length;
+
+  const shiftMonth = (delta: number) =>
+    setMonthAnchor((prev) => new Date(prev.getFullYear(), prev.getMonth() + delta, 1));
 
   return (
-    <div className="relative z-10 mx-auto flex min-h-screen max-w-5xl flex-col px-5 py-8 sm:px-8">
+    <div className="relative z-10 mx-auto flex min-h-screen max-w-[1180px] flex-col px-4 py-7 sm:px-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <Link
@@ -216,19 +266,38 @@ export function TaskBoard() {
           </Link>
           <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Daily Tasks</h1>
           <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
-            {today.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} — recurring
-            tasks reset themselves each period.
+            {today.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} — tick any
+            day you missed; each cell is its own record.
           </p>
         </div>
-        {loaded && overall.total > 0 && (
-          <div className="rounded-2xl border border-[var(--border-hairline)] bg-white/80 px-4 py-2.5 text-right backdrop-blur">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Due now</p>
-            <p className="text-lg font-bold tabular-nums text-[var(--text-primary)]">
-              {overall.done}
-              <span className="text-sm font-medium text-[var(--text-muted)]"> / {overall.total}</span>
-            </p>
-          </div>
-        )}
+
+        <div className="flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-white/85 px-1.5 py-1.5 backdrop-blur">
+          <button
+            onClick={() => shiftMonth(-1)}
+            aria-label="Previous month"
+            className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-page)]"
+          >
+            <ChevronLeft size={16} />
+          </button>
+          <span className="min-w-[124px] text-center text-sm font-semibold text-[var(--text-primary)]">
+            {monthLabel(monthAnchor)}
+          </span>
+          <button
+            onClick={() => shiftMonth(1)}
+            aria-label="Next month"
+            className="rounded-lg p-1.5 text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-page)]"
+          >
+            <ChevronRight size={16} />
+          </button>
+          {!viewingCurrentMonth && (
+            <button
+              onClick={() => setMonthAnchor(startOfMonth(today))}
+              className="ml-0.5 rounded-lg bg-[var(--series-1)] px-2.5 py-1 text-xs font-semibold text-white"
+            >
+              Today
+            </button>
+          )}
+        </div>
       </header>
 
       {error && (
@@ -242,19 +311,31 @@ export function TaskBoard() {
         </div>
       )}
 
+      {loaded && active.length > 0 && (
+        <div className="mt-4">
+          <TaskOverview
+            dailyTasks={byCadence("daily")}
+            completions={completions}
+            monthAnchor={monthAnchor}
+            today={today}
+            currentDayKey={todayKey}
+          />
+        </div>
+      )}
+
       {/* Add */}
-      <div className="mt-5 flex flex-wrap items-center gap-2">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         <input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && addTask()}
           placeholder="Add a task… (press Enter)"
-          className="h-11 min-w-0 flex-1 rounded-xl border border-[var(--border-hairline)] bg-white/80 px-4 text-sm text-[var(--text-primary)] shadow-sm outline-none backdrop-blur placeholder:text-[var(--text-muted)] focus:border-[var(--series-1)]"
+          className="h-11 min-w-0 flex-1 rounded-xl border border-[var(--border-hairline)] bg-white/85 px-4 text-sm text-[var(--text-primary)] shadow-sm outline-none backdrop-blur placeholder:text-[var(--text-muted)] focus:border-[var(--series-1)]"
         />
         <select
           value={draftCadence}
           onChange={(e) => setDraftCadence(e.target.value as Cadence)}
-          className="h-11 rounded-xl border border-[var(--border-hairline)] bg-white/80 px-3 text-sm text-[var(--text-secondary)] shadow-sm outline-none backdrop-blur focus:border-[var(--series-1)]"
+          className="h-11 rounded-xl border border-[var(--border-hairline)] bg-white/85 px-3 text-sm text-[var(--text-secondary)] shadow-sm outline-none backdrop-blur focus:border-[var(--series-1)]"
         >
           {CADENCES.map((c) => (
             <option key={c} value={c}>
@@ -271,133 +352,86 @@ export function TaskBoard() {
         </button>
       </div>
 
-      {/* Lists */}
-      <div className="mt-5 flex flex-col gap-4">
-        {CADENCES.map((cadence) => {
-          const set = active.filter((t) => t.cadence === cadence);
-          if (set.length === 0) return null;
-          const meta = CADENCE_META[cadence];
-          const progress = progressFor(active, completions, cadence, today);
+      <div className="mt-4 flex flex-col gap-4">
+        <TaskGrid
+          cadence="daily"
+          tasks={byCadence("daily")}
+          completions={completions}
+          columns={dailyColumns}
+          groups={dailyGroups}
+          currentPeriodKey={todayKey}
+          editingId={editingId}
+          onStartEdit={setEditingId}
+          onRename={renameTask}
+          onCadence={changeCadence}
+          onArchive={(t) => setArchived(t, true)}
+          onToggle={toggleCell}
+          emptyHint="No daily tasks yet — add one above."
+        />
 
-          return (
-            <section
-              key={cadence}
-              className="rounded-2xl border border-[var(--border-hairline)] bg-white/80 p-4 backdrop-blur"
-            >
-              <div className="mb-3 flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: meta.accent }} />
-                <h2 className="text-sm font-semibold text-[var(--text-primary)]">{meta.label}</h2>
-                <span className="ml-auto rounded-full bg-[var(--surface-page)] px-2.5 py-0.5 text-xs font-medium tabular-nums text-[var(--text-muted)]">
-                  {progress.done}/{progress.total}
-                </span>
-              </div>
+        <TaskGrid
+          cadence="weekly"
+          tasks={byCadence("weekly")}
+          completions={completions}
+          columns={weeklyColumns}
+          currentPeriodKey={currentWeekKey}
+          editingId={editingId}
+          onStartEdit={setEditingId}
+          onRename={renameTask}
+          onCadence={changeCadence}
+          onArchive={(t) => setArchived(t, true)}
+          onToggle={toggleCell}
+          emptyHint="No weekly tasks yet — add one above and choose Weekly."
+        />
 
-              <ul className="flex flex-col gap-1.5">
-                {set.map((task) => {
-                  const done = isDone(task, completions, today);
-                  const streak = getStreak(task, completions, today);
-                  return (
-                    <li
-                      key={task.id}
-                      className="group flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-white px-3 py-2.5 transition-shadow hover:shadow-sm"
-                    >
-                      <button
-                        onClick={() => toggle(task)}
-                        aria-label={done ? `Mark ${task.title} not done` : `Mark ${task.title} done`}
-                        className={cn(
-                          "flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors",
-                          done
-                            ? "border-emerald-600 bg-emerald-600 text-white"
-                            : "border-[var(--border-hairline-strong)] bg-white hover:border-emerald-500",
-                        )}
-                      >
-                        {done && <Check size={13} strokeWidth={3} />}
-                      </button>
+        <TaskGrid
+          cadence="monthly"
+          tasks={byCadence("monthly")}
+          completions={completions}
+          columns={monthlyColumns}
+          currentPeriodKey={currentMonthKey}
+          editingId={editingId}
+          onStartEdit={setEditingId}
+          onRename={renameTask}
+          onCadence={changeCadence}
+          onArchive={(t) => setArchived(t, true)}
+          onToggle={toggleCell}
+          emptyHint="No monthly tasks yet — add one above and choose Monthly."
+        />
 
-                      {editingId === task.id ? (
-                        <>
-                          <input
-                            autoFocus
-                            defaultValue={task.title}
-                            // Select the existing title so typing replaces it —
-                            // renaming usually means a new name, not an edit
-                            // appended to the end of the old one.
-                            onFocus={(e) => e.target.select()}
-                            onBlur={(e) => renameTask(task, e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") e.currentTarget.blur();
-                              if (e.key === "Escape") setEditingId(null);
-                            }}
-                            aria-label={`Rename ${task.title}`}
-                            className="min-w-0 flex-1 rounded-md border border-[var(--series-1)] bg-[var(--surface-page)] px-2 py-1 text-sm font-medium text-[var(--text-primary)] outline-none"
-                          />
-                          <select
-                            value={task.cadence}
-                            // onMouseDown stops the title input's blur from
-                            // closing the editor before the select registers.
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onChange={(e) => changeCadence(task, e.target.value as Cadence)}
-                            aria-label={`Change how often ${task.title} repeats`}
-                            className="h-7 shrink-0 rounded-md border border-[var(--border-hairline-strong)] bg-white px-1.5 text-xs text-[var(--text-secondary)] outline-none focus:border-[var(--series-1)]"
-                          >
-                            {CADENCES.map((c) => (
-                              <option key={c} value={c}>
-                                {CADENCE_META[c].label}
-                              </option>
-                            ))}
-                          </select>
-                        </>
-                      ) : (
-                        <button
-                          onClick={() => setEditingId(task.id)}
-                          title="Click to rename — keeps its streak"
-                          className={cn(
-                            "min-w-0 flex-1 truncate rounded px-1 py-0.5 text-left text-sm font-medium transition-colors hover:bg-[var(--surface-page)]",
-                            done ? "text-[var(--text-muted)] line-through" : "text-[var(--text-primary)]",
-                          )}
-                        >
-                          {task.title}
-                        </button>
-                      )}
-
-                      {streak > 1 && (
-                        <span
-                          title={`${streak} ${meta.plural} in a row`}
-                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-amber-700"
-                        >
-                          <Flame size={11} />
-                          {streak}
-                        </span>
-                      )}
-
-                      {task.link && (
-                        <Link
-                          // `from` tells the destination where to send the user
-                          // back to, so a standalone page like the wheel
-                          // returns here instead of dead-ending at the hub.
-                          href={`${task.link}${task.link.includes("?") ? "&" : "?"}from=${encodeURIComponent("/tasks")}`}
-                          title={`Open ${task.link}`}
-                          className="shrink-0 rounded-md p-1 text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-page)] hover:text-[var(--series-1)]"
-                        >
-                          <ArrowUpRight size={15} />
-                        </Link>
-                      )}
-
-                      <button
-                        onClick={() => setArchived(task, true)}
-                        title="Archive — keeps its history"
-                        aria-label={`Archive ${task.title}`}
-                        className="shrink-0 rounded-md p-1 text-[var(--text-muted)] opacity-0 transition-all hover:text-[var(--series-1)] focus:opacity-100 group-hover:opacity-100"
-                      >
-                        <Archive size={14} />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          );
-        })}
+        {/* One-offs have no recurring grid: they are done once, or not yet. */}
+        {onceTasks.length > 0 && (
+          <TaskGrid
+            cadence="once"
+            tasks={onceTasks}
+            completions={completions}
+            columns={[{ key: todayKey, label: "Done", isToday: true }]}
+            currentPeriodKey={todayKey}
+            editingId={editingId}
+            onStartEdit={setEditingId}
+            onRename={renameTask}
+            onCadence={changeCadence}
+            onArchive={(t) => setArchived(t, true)}
+            onToggle={(task) => {
+              // A one-off may have been ticked on any past day, so clear by task
+              // rather than by the cell's date.
+              const existing = completions.find((c) => c.taskId === task.id);
+              if (existing) {
+                setCompletions((prev) => prev.filter((c) => c.taskId !== task.id));
+                void write(() =>
+                  fetch("/api/tasks/completions", {
+                    method: "DELETE",
+                    headers: JSON_HEADERS,
+                    body: JSON.stringify({ taskId: task.id }),
+                  }),
+                );
+              } else {
+                toggleCell(task, todayKey);
+              }
+            }}
+            emptyHint="No one-off tasks."
+          />
+        )}
 
         {loaded && active.length === 0 && (
           <p className="rounded-2xl border border-dashed border-[var(--border-hairline-strong)] py-12 text-center text-sm text-[var(--text-muted)]">
@@ -407,10 +441,7 @@ export function TaskBoard() {
 
         {archived.length > 0 && (
           <section className="rounded-2xl border border-[var(--border-hairline)] bg-white/60 p-4 backdrop-blur">
-            <button
-              onClick={() => setShowArchived((v) => !v)}
-              className="flex w-full items-center gap-2 text-left"
-            >
+            <button onClick={() => setShowArchived((v) => !v)} className="flex w-full items-center gap-2 text-left">
               <Archive size={14} className="text-[var(--text-muted)]" />
               <h2 className="text-sm font-semibold text-[var(--text-secondary)]">Archived</h2>
               <span className="ml-auto rounded-full bg-[var(--surface-page)] px-2.5 py-0.5 text-xs font-medium tabular-nums text-[var(--text-muted)]">
@@ -452,9 +483,9 @@ export function TaskBoard() {
         )}
       </div>
 
-      {loaded && active.length > 0 && (
-        <TaskAnalytics tasks={active} completions={completions} today={today} />
-      )}
+      <p className={cn("mt-4 text-center text-[11px] text-[var(--text-muted)]", !loaded && "invisible")}>
+        {monthLabel(monthAnchor)} · {monthDayCount} days · day boundary follows Philippine time
+      </p>
     </div>
   );
 }
