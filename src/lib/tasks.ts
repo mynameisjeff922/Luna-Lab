@@ -56,6 +56,8 @@ export interface Task {
    * done/missed counts and percentage.
    */
   createdAt: string | null;
+    /** Optional deadline, yyyy-mm-dd. Only surfaced for one-off tasks. */
+  dueDate: string | null;
 }
 
 export interface TaskRow {
@@ -66,6 +68,7 @@ export interface TaskRow {
   sort_order: number;
   archived: boolean;
   created_at: string | null;
+  due_date: string | null;
 }
 
 export const rowToTask = (r: TaskRow): Task => ({
@@ -76,6 +79,7 @@ export const rowToTask = (r: TaskRow): Task => ({
   sortOrder: r.sort_order,
   archived: r.archived,
   createdAt: r.created_at ? isoDateInAppZone(r.created_at) : null,
+  dueDate: r.due_date,
 });
 
 /** A completion, keyed by the period it belongs to (yyyy-mm-dd). */
@@ -400,4 +404,49 @@ export function activeDayStreak(completions: Completion[], today: Date): number 
     streak++;
   }
   return streak;
+}
+// ── Deadlines ───────────────────────────────────────────────────────────────
+
+export type DueStatus = "overdue" | "today" | "tomorrow" | "upcoming";
+
+/**
+ * Urgency relative to the Manila calendar day. Compared as yyyy-mm-dd strings,
+ * which sort chronologically, so no Date parsing and no timezone can creep in.
+ */
+export function dueStatusFor(dueDate: string, today: Date): DueStatus {
+  const todayIso = toIsoDate(today);
+  if (dueDate < todayIso) return "overdue";
+  if (dueDate === todayIso) return "today";
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  if (dueDate === toIsoDate(tomorrow)) return "tomorrow";
+  return "upcoming";
+}
+
+/** Whole days from today to the deadline; negative once it has passed. */
+export function daysUntilDue(dueDate: string, today: Date): number {
+  const due = parseIsoDate(dueDate);
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  return Math.round((due.getTime() - start.getTime()) / 86_400_000);
+}
+
+/** Label for the deadline chip. */
+export function dueLabel(dueDate: string, today: Date): string {
+  const status = dueStatusFor(dueDate, today);
+  if (status === "today") return "Due today";
+  if (status === "tomorrow") return "Due tomorrow";
+  if (status === "overdue") {
+    const late = Math.abs(daysUntilDue(dueDate, today));
+    return late === 1 ? "1 day overdue" : `${late} days overdue`;
+  }
+  const days = daysUntilDue(dueDate, today);
+  if (days <= 7) return `in ${days} days`;
+  return parseIsoDate(dueDate).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/** Soonest deadline first, undated last, then alphabetical. */
+export function byDueDate(a: Task, b: Task): number {
+  if (a.dueDate && b.dueDate) return a.dueDate.localeCompare(b.dueDate) || a.title.localeCompare(b.title);
+  if (a.dueDate) return -1;
+  if (b.dueDate) return 1;
+  return a.title.localeCompare(b.title);
 }
