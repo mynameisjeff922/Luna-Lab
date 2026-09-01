@@ -8,12 +8,12 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 # Personal Dashboard — Project Guide
 
-Single-user personal dashboard. Next.js 15 (App Router) + TypeScript + Tailwind CSS v4 + Recharts + lucide-react. No database, no auth. Windows machine, repo lives at `Desktop/Claude Porjects`.
+Single-user personal dashboard. Next.js 15 (App Router) + TypeScript + Tailwind CSS v4 + Recharts + lucide-react. Supabase (Postgres) for all data; no user accounts — a single shared password gates writes. Windows machine, repo lives at `Desktop/Claude Porjects`.
 
 ## Commands
 
 - `npm run dev` — dev server on port 3000 (`.claude/launch.json` has `autoPort: true`)
-- `npx tsc --noEmit` — typecheck (run after changes)
+- `node_modules/.bin/tsc.cmd --noEmit` — typecheck (run after changes). Use this rather than `npx`, which hits a PowerShell execution-policy error on this machine.
 - `npm run build` / `npm run lint`
 
 **⚠ Run only ONE dev server at a time.** Two Next servers sharing `.next` corrupt the cache (symptoms: "missing required error components", 404s on real routes, charts/interactivity dead). Fix: kill all dev servers, delete `.next`, start one fresh.
@@ -24,13 +24,14 @@ Single-user personal dashboard. Next.js 15 (App Router) + TypeScript + Tailwind 
 |---|---|---|
 | `/` | Hub — app cards from `src/lib/apps.ts`, blob background | `src/app/page.tsx` |
 | `/dashboard` | Finance dashboard: net worth, income/expense charts, breakdown donuts, month slicer (`?month=YYYY-MM`), privacy toggle | `src/components/dashboard/*` |
-| `/dashboard/transactions` | Full transaction table (live from sheet): search + type/category/asset filters, filtered stat cards, sortable sticky headers, scrollable body (only the table scrolls, all rows, no pagination) | `src/components/dashboard/transactions-table.tsx` |
+| `/dashboard/transactions` | Full transaction table: search + type/category/asset filters, filtered stat cards, sortable sticky headers, scrollable body (only the table scrolls, all rows, no pagination). "Sync from Sheet" button re-imports from Google Sheets | `src/components/dashboard/transactions-table.tsx` |
 | `/dashboard/land` | Land payment tracker (fixed 17-payment schedule: ₱300k down + 16×₱50k) | `src/components/land/land-payments.tsx` |
 | `/dashboard/pitc-payroll` | PITC Payroll — invoice submission/payment tracker | `src/components/payroll/payroll-tracker.tsx` |
 | `/invoice` | Invoice generator — semi-monthly PDF via jsPDF | `src/components/invoice/invoice-generator.tsx` |
-| `/games/wheel-of-topics` | Speaking practice wheel (Web Audio, no files) | `src/components/wheel/*` |
+| `/tasks` | Daily Tasks — month grid of recurring habits (daily/weekly/monthly) + one-off list with deadlines, consistency stats | `src/components/tasks/*` |
+| `/games/wheel-of-topics` | Speaking practice wheel (Web Audio, no files). No hub card — reached from its Daily Task, which passes `?from=/tasks` so the back link returns there | `src/components/wheel/*` |
 | `/ideas` | Idea board kanban | `src/components/ideas/idea-board.tsx` |
-
+| `/login` | Shared-password sign-in; `?next=` returns you where you came from | `src/components/auth/login-form.tsx` |
 
 Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps.ts` (add an entry to add a card).
 
@@ -39,18 +40,24 @@ Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps
 - `src/lib/supabase.ts` — **server-only** Supabase client using the service-role key (bypasses RLS). Never import from a `"use client"` component. Reads happen in server components / GET routes; writes go through `/api/*` routes gated by `src/middleware.ts`.
 - `src/lib/session.ts` — shared-password gate for writes (`DASHBOARD_PASSWORD` + HMAC-signed cookie). Reads are open app-wide; `src/middleware.ts` requires a session for any non-GET/HEAD `/api/*` request. Sign in at `/login`.
 - `supabase/migrations/*.sql` — schema, version-controlled. Run in the Supabase SQL editor (the service-role key can't do DDL).
-- `src/lib/ideas.ts` — Idea Board domain types + Postgres row mapping (first feature migrated off localStorage).
-- `src/lib/sheets.ts` — Google Sheets fetch (service account `credentials.json`), server-side, 60s TTL cache. Being migrated to Supabase; still the source of truth for transactions until that step lands.
-- `src/lib/finance.ts` — domain logic: `parseTransactions`, `getNetWorth`, `getSpendingByCategory` (with subcategory `subs`), `getIncomeByCategory`, `getNetWorthOverTime`, etc.
+- **Live tables:** `transactions`, `idea_board_items`, `idea_board_tags`, `land_payment_status`, `land_expenses`, `payroll_entries`, `tasks`, `task_completions`, `app_settings`.
+- `src/lib/transactions.ts` — reads `transactions` from Supabase. **Pages through results** — PostgREST caps a response at 1000 rows, and silently truncating here would corrupt every dashboard figure.
+- `src/lib/ideas.ts` / `land.ts` / `payroll.ts` / `tasks.ts` — per-feature domain types, Postgres row mapping, and calculations.
+- `src/lib/settings.ts` — `useSyncedSetting` hook for small scalars (`invoice-settings`, `income-goal`, `wheel-used-topics`, `hide-amounts`, `sidebar-collapsed`), stored in `app_settings`. localStorage is a **cache, not the source of truth**: the page paints from it instantly then reconciles with the server, because reading the server alone flashes the wrong state on load — for `hide-amounts` that flash shows real balances before the mask applies. `src/lib/settings-keys.ts` holds the key whitelist as a **separate module with no `"use client"`**, because the route handler imports it and a client module cannot be called from the server (a boundary TypeScript does not check).
+- `src/lib/sheets.ts` — Google Sheets fetch (service account `credentials.json`). **No longer read at request time.** Transactions live in Supabase; the Sheet is still where they're entered, and `/api/transactions/sync` re-imports on demand. `scripts/import-transactions.mjs` did the one-time import.
+- `src/lib/finance.ts` — domain logic: `getNetWorth`, `getSpendingByCategory` (with subcategory `subs`), `getIncomeByCategory`, `getNetWorthOverTime`, etc. `parseTransactions` is now only used by the Sheet import path.
 - `src/lib/format.ts` — PHP currency formatters (`formatCurrency` = ₱, no decimals; `formatCurrencyPrecise` = ₱ with 2 decimals for individual transaction amounts).
 - `src/lib/invoice.ts` — invoice domain: billing periods, weekday hours, USD formatters, PDF filename, settings persistence. PDF rendering uses `jspdf` (client-side, dynamically imported in the generator).
 - `src/lib/payroll.ts` — payroll tracker: entries, seed data, days-to-pay, payment estimates.
 
 ## Key patterns
 
-- **Client state is migrating from localStorage → Supabase** (all of it, so it syncs across devices). Not-yet-migrated features still use the old pattern: loaded in a `useEffect` with a `loaded` flag, validated before use, saved in a second `useEffect`. Remaining keys: `land-paid`, `land-expenses`, `invoice-settings`, `pitc-payroll`, `wheel-used-topics`, `income-goal`, `hide-amounts` (privacy toggle), `sidebar-collapsed`.
-- **Migrated features** (Idea Board so far) fetch from `/api/*` on mount, update optimistically, and re-sync from the server on any failed write so the UI can't drift. Text inputs debounce their PATCH (~600ms) instead of firing per keystroke. A 401 surfaces a "Sign in" link rather than failing silently.
-- **Migration safety:** when a feature moves, its old localStorage data is offered as an explicit one-time import (only when the server side is empty, so it can't duplicate) and the localStorage copy is **left in place** as a fallback. Don't auto-migrate, and don't clear the old key.
+- **All state lives in Supabase** (migration completed 2026-08-17), so it syncs across devices. Old localStorage keys are left in place as dormant fallback copies — don't read or clear them.
+- **Feature components** fetch from `/api/*` on mount, update optimistically, and re-sync from the server on any failed write so the UI can't drift. Text inputs debounce their PATCH (~600ms) instead of firing per keystroke. A 401 surfaces a "Sign in" link rather than failing silently.
+- **PostgREST caps every response at 1000 rows.** Any query that can exceed that must page (`.range()`), and a plain `select` is not a row count — use a `count=exact` HEAD request. This has caused real bugs three times: the transactions import, `getTransactions`, and the tasks GET.
+- **Never delete a row that carries history.** Archive instead (`tasks.archived`, and there is deliberately no DELETE on `/api/tasks`). Deleting a task cascades its completions away and silently rewrites past consistency figures.
+- **Destructive routes validate before destroying.** `/api/transactions/sync` parses the Sheet and refuses on zero rows *before* touching the table, so a failed fetch cannot leave you wiped.
+- **Re-inserting rows re-applies column defaults.** Omitting `completed_at` or `created_at` on a re-insert silently stamps historical rows with the current time. Carry them explicitly.
 - **Client components** carry `"use client"`; pages are server components exporting `metadata`.
 - **Dates:** always parse `yyyy-mm-dd` as LOCAL dates (`new Date(y, m-1, d)`), never `new Date(string)` — avoids UTC off-by-one. Helpers exist in `src/lib/payroll.ts` (`parseIsoDate`/`toIsoDate`).
 - **Recharts in small containers:** tooltips need `allowEscapeViewBox={{ x: true, y: true }}` and `wrapperStyle={{ zIndex: 30 }}` or they clamp/underlap absolutely-positioned overlays.
@@ -76,6 +83,18 @@ Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps
 - Stats: Total received (paid), Receivable (unpaid), Total pay (sum), Avg days to get paid.
 - **Estimated pay date** for unpaid invoices = invoice date + rolling average of the **4 most recent** paid invoices' days-to-pay, always **excluding the first two ever paid** (they were outliers). No estimate until at least one eligible payment.
 - Invoice PDFs are archived at `Desktop/ROMTech Files/Invoice/` — the Link column stores `file:///` URLs there (browsers can't open them from the page, hence copy-path buttons).
+
+## Daily Tasks rules (`/tasks`)
+
+- **Two tables, never a `done` flag.** `tasks` holds definitions; `task_completions` holds one row per task per period, keyed by `period_start` with `UNIQUE (task_id, period_start)`. So the nightly reset is automatic (tomorrow is a different key with no row), double-ticking is impossible, and the history analytics needs already exists.
+- **Period keys:** daily → that date; weekly → that week's **Monday** (weeks run Mon–Sun); monthly → the 1st; one-off → the day it was done, and it counts as done whenever any row exists.
+- **The day boundary is pinned to `Asia/Manila`** (`todayInAppZone`), not the device clock, so a phone and laptop can't disagree about which day a tick belongs to. The period key is computed **client-side and sent to the API** — deriving it server-side would use Vercel's UTC clock and mis-file every tick made before 08:00 PH time.
+- **Clickable ≠ counted.** Future cells are inert. Every past cell is tickable, including days before the task was created, so history predating the app can be backfilled. But a **blank** only counts as missed once the task existed (`isEligiblePeriod` vs `isFuturePeriod`) — a task added mid-month must not read as having missed the first half.
+- **Changing cadence re-keys the completions** (`PATCH { cadence }`), bucketing on `completed_at` and deduping, since several daily ticks in one week legitimately collapse to one weekly tick. Lossy in one direction by nature.
+- **Renaming keeps the id**, so the streak survives; archiving and re-adding starts from zero.
+- **One-offs are not a grid** — no period to repeat. They get optional deadlines (`tasks.due_date`), sort soonest-first, disappear from the list when ticked (recoverable under "Completed"), and colour red when overdue or due today, orange when due tomorrow.
+- **The activity/best-day figures bucket on `completed_at`, not `period_start`** — a weekly task ticked on Thursday carries a Monday key, and counting that would mark Monday active when nothing happened.
+- **Known open issues:** the cadence re-key deletes before inserting with no transaction, reads at most 1000 completions before deleting all of them, and runs before the task update. Fixing it properly means moving it into a Postgres function so it's atomic.
 
 ## Removed features
 
