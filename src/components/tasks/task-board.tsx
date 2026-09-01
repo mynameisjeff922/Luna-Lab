@@ -21,6 +21,7 @@ import {
 import { toIsoDate } from "@/lib/payroll";
 import { TaskGrid, type GridColumn, type GridGroup } from "@/components/tasks/task-grid";
 import { TaskOverview } from "@/components/tasks/task-overview";
+import { TaskOnceList } from "@/components/tasks/task-once-list";
 import { cn } from "@/lib/utils";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
@@ -136,7 +137,16 @@ export function TaskBoard() {
     const sortOrder = Math.max(0, ...tasks.map((t) => t.sortOrder)) + 10;
     setTasks((prev) => [
       ...prev,
-      { id, title, cadence: draftCadence, link: null, sortOrder, archived: false, createdAt: toIsoDate(today) },
+      {
+        id,
+        title,
+        cadence: draftCadence,
+        link: null,
+        sortOrder,
+        archived: false,
+        createdAt: toIsoDate(today),
+        dueDate: null,
+      },
     ]);
     setDraft("");
     const ok = await write(() =>
@@ -177,6 +187,18 @@ export function TaskBoard() {
       }),
     );
     if (ok) await refresh();
+  };
+
+  /** Set or clear a one-off deadline. null clears it. */
+  const setDueDate = (task: Task, dueDate: string | null) => {
+    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, dueDate } : t)));
+    void write(() =>
+      fetch("/api/tasks", {
+        method: "PATCH",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ id: task.id, patch: { dueDate } }),
+      }),
+    );
   };
 
   /** Archive, never delete — deleting would cascade the history away. */
@@ -399,39 +421,36 @@ export function TaskBoard() {
           emptyHint="No monthly tasks yet — add one above and choose Monthly."
         />
 
-        {/* One-offs have no recurring grid: they are done once, or not yet. */}
-        {onceTasks.length > 0 && (
-          <TaskGrid
-            cadence="once"
-            tasks={onceTasks}
-            completions={completions}
-            columns={[{ key: todayKey, label: "Done", isToday: true }]}
-            currentPeriodKey={todayKey}
-            editingId={editingId}
-            onStartEdit={setEditingId}
-            onRename={renameTask}
-            onCadence={changeCadence}
-            onArchive={(t) => setArchived(t, true)}
-            onToggle={(task) => {
-              // A one-off may have been ticked on any past day, so clear by task
-              // rather than by the cell's date.
-              const existing = completions.find((c) => c.taskId === task.id);
-              if (existing) {
-                setCompletions((prev) => prev.filter((c) => c.taskId !== task.id));
-                void write(() =>
-                  fetch("/api/tasks/completions", {
-                    method: "DELETE",
-                    headers: JSON_HEADERS,
-                    body: JSON.stringify({ taskId: task.id }),
-                  }),
-                );
-              } else {
-                toggleCell(task, todayKey);
-              }
-            }}
-            emptyHint="No one-off tasks."
-          />
-        )}
+        {/* One-offs are not a recurring grid: no period to repeat, so they get
+            deadlines instead and drop off the list once ticked. */}
+        <TaskOnceList
+          tasks={onceTasks}
+          completions={completions}
+          today={today}
+          editingId={editingId}
+          onStartEdit={setEditingId}
+          onRename={renameTask}
+          onCadence={changeCadence}
+          onArchive={(t) => setArchived(t, true)}
+          onDueDate={setDueDate}
+          onToggle={(task) => {
+            // A one-off may have been ticked on any past day, so clear by task
+            // rather than by a particular date.
+            const existing = completions.find((c) => c.taskId === task.id);
+            if (existing) {
+              setCompletions((prev) => prev.filter((c) => c.taskId !== task.id));
+              void write(() =>
+                fetch("/api/tasks/completions", {
+                  method: "DELETE",
+                  headers: JSON_HEADERS,
+                  body: JSON.stringify({ taskId: task.id }),
+                }),
+              );
+            } else {
+              toggleCell(task, todayKey);
+            }
+          }}
+        />
 
         {loaded && active.length === 0 && (
           <p className="rounded-2xl border border-dashed border-[var(--border-hairline-strong)] py-12 text-center text-sm text-[var(--text-muted)]">
