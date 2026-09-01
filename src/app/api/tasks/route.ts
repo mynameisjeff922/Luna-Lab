@@ -35,7 +35,7 @@ export async function GET() {
 
   const tasks = await supabase
     .from("tasks")
-    .select("id, title, cadence, link, sort_order, archived, created_at")
+    .select("id, title, cadence, link, sort_order, archived, created_at, due_date")
     .order("sort_order");
   if (tasks.error) return NextResponse.json({ error: tasks.error.message }, { status: 500 });
 
@@ -76,6 +76,8 @@ export async function POST(req: Request) {
     cadence: body.cadence,
     link: typeof body.link === "string" && body.link.trim() ? body.link.trim() : null,
     sort_order: typeof body.sortOrder === "number" ? body.sortOrder : 0,
+        due_date:
+      typeof body.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.dueDate) ? body.dueDate : null,
   };
 
   const { error } = await getSupabase().from("tasks").insert(row);
@@ -97,6 +99,11 @@ export async function PATCH(req: Request) {
   if (patch.link === null || typeof patch.link === "string") update.link = patch.link || null;
   if (typeof patch.sortOrder === "number") update.sort_order = patch.sortOrder;
   if (typeof patch.archived === "boolean") update.archived = patch.archived;
+    // null clears a deadline; a yyyy-mm-dd string sets one. Anything else is ignored.
+  if (patch.dueDate === null) update.due_date = null;
+  else if (typeof patch.dueDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(patch.dueDate)) {
+    update.due_date = patch.dueDate;
+  }
 
   if (Object.keys(update).length === 0) {
     return NextResponse.json({ error: "No updatable fields in patch." }, { status: 400 });
