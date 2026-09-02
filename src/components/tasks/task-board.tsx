@@ -14,8 +14,11 @@ import {
   weekRangeLabel,
   weeksInMonth,
   todayInAppZone,
+  mergeCompletions,
   type Cadence,
   type Completion,
+  type Subtask,
+  type SubtaskCompletion,
   type Task,
 } from "@/lib/tasks";
 import { toIsoDate } from "@/lib/payroll";
@@ -36,6 +39,8 @@ export function TaskBoard() {
 
   const [tasks, setTasks] = useState<Task[]>([]);
   const [completions, setCompletions] = useState<Completion[]>([]);
+  const [subtasks, setSubtasks] = useState<Subtask[]>([]);
+  const [subtaskCompletions, setSubtaskCompletions] = useState<SubtaskCompletion[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [needsAuth, setNeedsAuth] = useState(false);
@@ -51,9 +56,16 @@ export function TaskBoard() {
       setError(data?.error ?? "Couldn't load tasks.");
       return;
     }
-    const data = (await res.json()) as { tasks: Task[]; completions: Completion[] };
+    const data = (await res.json()) as {
+      tasks: Task[];
+      completions: Completion[];
+      subtasks?: Subtask[];
+      subtaskCompletions?: SubtaskCompletion[];
+    };
     setTasks(data.tasks);
     setCompletions(data.completions);
+    setSubtasks(data.subtasks ?? []);
+    setSubtaskCompletions(data.subtaskCompletions ?? []);
   }, []);
 
   useEffect(() => {
@@ -201,6 +213,91 @@ export function TaskBoard() {
     );
   };
 
+  // ── Subtasks ──────────────────────────────────────────────────────────────
+
+  const subtaskDone = useMemo(
+    () => new Set(subtaskCompletions.map((c) => `${c.subtaskId}|${c.periodStart}`)),
+    [subtaskCompletions],
+  );
+
+  const subtasksByTask = useMemo(() => {
+    const map = new Map<string, Subtask[]>();
+    for (const sub of subtasks) {
+      const list = map.get(sub.taskId) ?? [];
+      list.push(sub);
+      map.set(sub.taskId, list);
+    }
+    return map;
+  }, [subtasks]);
+
+  /**
+   * What the grid and every stat read. A parent with subtasks has its own
+   * completion DERIVED from them rather than stored, so the two can never
+   * disagree — see mergeCompletions.
+   */
+  const effectiveCompletions = useMemo(
+    () => mergeCompletions(completions, subtasks, subtaskCompletions),
+    [completions, subtasks, subtaskCompletions],
+  );
+
+  const toggleSubtask = (subtask: Subtask, periodKey: string) => {
+    const done = subtaskDone.has(`${subtask.id}|${periodKey}`);
+    if (done) {
+      setSubtaskCompletions((prev) =>
+        prev.filter((c) => !(c.subtaskId === subtask.id && c.periodStart === periodKey)),
+      );
+    } else {
+      setSubtaskCompletions((prev) => [...prev, { subtaskId: subtask.id, periodStart: periodKey }]);
+    }
+    void write(() =>
+      fetch("/api/tasks/subtasks/completions", {
+        method: done ? "DELETE" : "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ subtaskId: subtask.id, periodStart: periodKey }),
+      }),
+    );
+  };
+
+  const addSubtask = async (taskId: string, title: string, groupKey: string) => {
+    const id = crypto.randomUUID();
+    const siblings = subtasksByTask.get(taskId) ?? [];
+    const sortOrder = Math.max(0, ...siblings.map((s) => s.sortOrder)) + 10;
+    setSubtasks((prev) => [...prev, { id, taskId, title, groupKey, sortOrder, archived: false }]);
+    const ok = await write(() =>
+      fetch("/api/tasks/subtasks", {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ id, taskId, title, groupKey, sortOrder }),
+      }),
+    );
+    if (ok) await refresh();
+  };
+
+  const renameSubtask = (subtask: Subtask, next: string) => {
+    const title = next.trim();
+    if (!title || title === subtask.title) return;
+    setSubtasks((prev) => prev.map((s) => (s.id === subtask.id ? { ...s, title } : s)));
+    void write(() =>
+      fetch("/api/tasks/subtasks", {
+        method: "PATCH",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ id: subtask.id, patch: { title } }),
+      }),
+    );
+  };
+
+  const deleteSubtask = (subtask: Subtask) => {
+    setSubtasks((prev) => prev.filter((s) => s.id !== subtask.id));
+    setSubtaskCompletions((prev) => prev.filter((c) => c.subtaskId !== subtask.id));
+    void write(() =>
+      fetch("/api/tasks/subtasks", {
+        method: "DELETE",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ id: subtask.id }),
+      }),
+    );
+  };
+
   /** Archive, never delete — deleting would cascade the history away. */
   const setArchived = (task: Task, archived: boolean) => {
     setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, archived } : t)));
@@ -337,7 +434,7 @@ export function TaskBoard() {
         <div className="mt-4">
           <TaskOverview
             dailyTasks={byCadence("daily")}
-            completions={completions}
+            completions={effectiveCompletions}
             monthAnchor={monthAnchor}
             today={today}
             currentDayKey={todayKey}
@@ -378,7 +475,7 @@ export function TaskBoard() {
         <TaskGrid
           cadence="daily"
           tasks={byCadence("daily")}
-          completions={completions}
+          completions={effectiveCompletions}
           columns={dailyColumns}
           groups={dailyGroups}
           currentPeriodKey={todayKey}
@@ -388,13 +485,19 @@ export function TaskBoard() {
           onCadence={changeCadence}
           onArchive={(t) => setArchived(t, true)}
           onToggle={toggleCell}
+          subtasksByTask={subtasksByTask}
+          subtaskDone={subtaskDone}
+          onToggleSubtask={toggleSubtask}
+          onRenameSubtask={renameSubtask}
+          onDeleteSubtask={deleteSubtask}
+          onAddSubtask={addSubtask}
           emptyHint="No daily tasks yet — add one above."
         />
 
         <TaskGrid
           cadence="weekly"
           tasks={byCadence("weekly")}
-          completions={completions}
+          completions={effectiveCompletions}
           columns={weeklyColumns}
           currentPeriodKey={currentWeekKey}
           editingId={editingId}
@@ -409,7 +512,7 @@ export function TaskBoard() {
         <TaskGrid
           cadence="monthly"
           tasks={byCadence("monthly")}
-          completions={completions}
+          completions={effectiveCompletions}
           columns={monthlyColumns}
           currentPeriodKey={currentMonthKey}
           editingId={editingId}
@@ -425,7 +528,7 @@ export function TaskBoard() {
             deadlines instead and drop off the list once ticked. */}
         <TaskOnceList
           tasks={onceTasks}
-          completions={completions}
+          completions={effectiveCompletions}
           today={today}
           editingId={editingId}
           onStartEdit={setEditingId}
