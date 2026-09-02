@@ -14,6 +14,10 @@ export { EXPANDED_WIDTH, COLLAPSED_WIDTH };
 interface SidebarProps {
   collapsed: boolean;
   onToggle: () => void;
+  /** Below the md breakpoint the sidebar becomes an overlay drawer. */
+  isNarrow?: boolean;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
 function CollapsibleLabel({ collapsed, className, children }: { collapsed: boolean; className?: string; children: React.ReactNode }) {
@@ -50,16 +54,29 @@ function WaveDecoration() {
   );
 }
 
-export function Sidebar({ collapsed, onToggle }: SidebarProps) {
+export function Sidebar({ collapsed, onToggle, isNarrow = false, mobileOpen = false, onCloseMobile }: SidebarProps) {
   const pathname = usePathname();
 
   return (
+    <>
+      {/* Backdrop: on a phone the drawer sits over the content rather than
+          stealing 240px of a 375px screen, so it needs a way to dismiss. */}
+      {isNarrow && mobileOpen && (
+        <button
+          aria-label="Close menu"
+          onClick={onCloseMobile}
+          className="fixed inset-0 z-30 bg-black/40 backdrop-blur-[2px]"
+        />
+      )}
     <aside
       className={cn(
         "fixed inset-y-0 left-0 z-40 flex flex-col overflow-hidden",
         "bg-[linear-gradient(180deg,var(--sidebar-bg)_0%,var(--sidebar-bg-deep)_100%)]",
-        "transition-[width] duration-[250ms] ease-out",
-        collapsed ? "w-[76px]" : "w-[240px]",
+        "transition-[width,transform] duration-[250ms] ease-out",
+        // Narrow screens always show the full-width drawer — a 76px collapsed
+        // rail is pointless when it is overlaying anyway.
+        isNarrow ? "w-[260px]" : collapsed ? "w-[76px]" : "w-[240px]",
+        isNarrow && !mobileOpen && "-translate-x-full",
       )}
     >
       <Link
@@ -142,5 +159,6 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
         </button>
       </div>
     </aside>
+    </>
   );
 }
