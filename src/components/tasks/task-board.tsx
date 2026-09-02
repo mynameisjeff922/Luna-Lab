@@ -25,6 +25,7 @@ import { toIsoDate } from "@/lib/payroll";
 import { TaskGrid, type GridColumn, type GridGroup } from "@/components/tasks/task-grid";
 import { TaskOverview } from "@/components/tasks/task-overview";
 import { TaskOnceList } from "@/components/tasks/task-once-list";
+import { TaskTodayList } from "@/components/tasks/task-today-list";
 import { cn } from "@/lib/utils";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
@@ -36,6 +37,9 @@ export function TaskBoard() {
   const [today, setToday] = useState(() => todayInAppZone());
   const [monthAnchor, setMonthAnchor] = useState(() => startOfMonth(todayInAppZone()));
   const [showArchived, setShowArchived] = useState(false);
+  // null means "follow the screen size"; an explicit pick sticks for the session.
+  const [viewChoice, setViewChoice] = useState<"today" | "month" | null>(null);
+  const [isNarrow, setIsNarrow] = useState(false);
 
   const [tasks, setTasks] = useState<Task[]>([]);
   const [completions, setCompletions] = useState<Completion[]>([]);
@@ -74,6 +78,16 @@ export function TaskBoard() {
       setLoaded(true);
     })();
   }, [refresh]);
+
+  // A 31-column grid cannot work on a phone, so narrow screens open on the
+  // Today checklist instead. Desktop is untouched.
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 767px)");
+    const apply = () => setIsNarrow(mq.matches);
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, []);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -366,6 +380,8 @@ export function TaskBoard() {
   }, [monthAnchor, currentMonthKey]);
 
   const onceTasks = byCadence("once");
+  const view = viewChoice ?? (isNarrow ? "today" : "month");
+  const periodKeyFor = (cadence: Cadence) => periodStartFor(cadence, today);
   const viewingCurrentMonth = isSameMonth(monthAnchor, today);
   const monthDayCount = daysInMonth(monthAnchor).length;
 
@@ -430,6 +446,23 @@ export function TaskBoard() {
         </div>
       )}
 
+      {loaded && isNarrow && active.length > 0 && (
+        <div className="mt-4 flex rounded-xl border border-[var(--border-hairline)] bg-white/85 p-1 backdrop-blur">
+          {(["today", "month"] as const).map((v) => (
+            <button
+              key={v}
+              onClick={() => setViewChoice(v)}
+              className={cn(
+                "min-h-[40px] flex-1 rounded-lg text-sm font-semibold capitalize transition-colors",
+                view === v ? "bg-[var(--series-1)] text-white" : "text-[var(--text-secondary)]",
+              )}
+            >
+              {v}
+            </button>
+          ))}
+        </div>
+      )}
+
       {loaded && active.length > 0 && (
         <div className="mt-4">
           <TaskOverview
@@ -471,6 +504,20 @@ export function TaskBoard() {
         </button>
       </div>
 
+      {view === "today" ? (
+        <div className="mt-4">
+          <TaskTodayList
+            tasks={active}
+            completions={effectiveCompletions}
+            today={today}
+            periodKeyFor={periodKeyFor}
+            subtasksByTask={subtasksByTask}
+            subtaskDone={subtaskDone}
+            onToggle={toggleCell}
+            onToggleSubtask={toggleSubtask}
+          />
+        </div>
+      ) : (
       <div className="mt-4 flex flex-col gap-4">
         <TaskGrid
           cadence="daily"
@@ -554,7 +601,10 @@ export function TaskBoard() {
             }
           }}
         />
+        </div>
+      )}
 
+      <div className="mt-4 flex flex-col gap-4">
         {loaded && active.length === 0 && (
           <p className="rounded-2xl border border-dashed border-[var(--border-hairline-strong)] py-12 text-center text-sm text-[var(--text-muted)]">
             No tasks yet — add your first one above.
