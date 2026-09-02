@@ -450,3 +450,179 @@ export function byDueDate(a: Task, b: Task): number {
   if (b.dueDate) return 1;
   return a.title.localeCompare(b.title);
 }
+
+// ── Subtasks ────────────────────────────────────────────────────────────────
+//
+// A parent task can be satisfied by alternative routes. Subtasks are grouped,
+// and completing EVERY subtask in ANY ONE group completes the parent for that
+// period. A group of one (Badminton) is therefore a standalone shortcut.
+
+export interface Subtask {
+  id: string;
+  taskId: string;
+  title: string;
+  /** Subtasks sharing a groupKey must ALL be done together. */
+  groupKey: string;
+  sortOrder: number;
+  archived: boolean;
+}
+
+export interface SubtaskRow {
+  id: string;
+  task_id: string;
+  title: string;
+  group_key: string;
+  sort_order: number;
+  archived: boolean;
+}
+
+export const rowToSubtask = (r: SubtaskRow): Subtask => ({
+  id: r.id,
+  taskId: r.task_id,
+  title: r.title,
+  groupKey: r.group_key,
+  sortOrder: r.sort_order,
+  archived: r.archived,
+});
+
+export interface SubtaskCompletion {
+  subtaskId: string;
+  periodStart: string;
+}
+
+export interface SubtaskCompletionRow {
+  subtask_id: string;
+  period_start: string;
+}
+
+export const rowToSubtaskCompletion = (r: SubtaskCompletionRow): SubtaskCompletion => ({
+  subtaskId: r.subtask_id,
+  periodStart: r.period_start,
+});
+
+/** Active subtasks of one task, in display order, grouped by route. */
+export function groupSubtasks(subtasks: Subtask[]): Map<string, Subtask[]> {
+  const groups = new Map<string, Subtask[]>();
+  for (const s of subtasks) {
+    if (s.archived) continue;
+    const list = groups.get(s.groupKey) ?? [];
+    list.push(s);
+    groups.set(s.groupKey, list);
+  }
+  for (const list of groups.values()) list.sort((a, b) => a.sortOrder - b.sortOrder);
+  return groups;
+}
+
+/**
+ * Is the parent satisfied for this period? True when every subtask of at least
+ * one group is ticked. An empty group cannot satisfy anything.
+ */
+export function isSatisfiedBySubtasks(
+  subtasks: Subtask[],
+  done: Set<string>,
+  periodKey: string,
+): boolean {
+  for (const group of groupSubtasks(subtasks).values()) {
+    if (group.length === 0) continue;
+    if (group.every((s) => done.has(`${s.id}|${periodKey}`))) return true;
+  }
+  return false;
+}
+
+/**
+ * Parent completions implied by subtask ticks.
+ *
+ * Derived rather than stored: the parent's state is a pure function of its
+ * subtasks, and writing it to task_completions as well would create a second
+ * source of truth that could drift. Only periods with some subtask activity
+ * are considered, so this stays cheap.
+ */
+export function derivedParentCompletions(
+  subtasks: Subtask[],
+  subtaskCompletions: SubtaskCompletion[],
+): Completion[] {
+  if (subtasks.length === 0) return [];
+
+  const byTask = new Map<string, Subtask[]>();
+  const taskOf = new Map<string, string>();
+  for (const s of subtasks) {
+    taskOf.set(s.id, s.taskId);
+    const list = byTask.get(s.taskId) ?? [];
+    list.push(s);
+    byTask.set(s.taskId, list);
+  }
+
+  const done = new Set(subtaskCompletions.map((c) => `${c.subtaskId}|${c.periodStart}`));
+
+  // Which periods to test, per parent: only those where something was ticked.
+  const periodsByTask = new Map<string, Set<string>>();
+  for (const c of subtaskCompletions) {
+    const taskId = taskOf.get(c.subtaskId);
+    if (!taskId) continue;
+    const set = periodsByTask.get(taskId) ?? new Set<string>();
+    set.add(c.periodStart);
+    periodsByTask.set(taskId, set);
+  }
+
+  const out: Completion[] = [];
+  for (const [taskId, periods] of periodsByTask) {
+    const group = byTask.get(taskId) ?? [];
+    for (const periodKey of periods) {
+      if (isSatisfiedBySubtasks(group, done, periodKey)) {
+        out.push({ taskId, periodStart: periodKey, completedAt: null });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Completions to render with: stored rows, plus parent state derived from
+ * subtasks.
+ *
+ * A stored parent row is dropped ONLY for periods where that task has subtask
+ * activity — there, the subtasks are the truth and a leftover manual tick
+ * would contradict them. Periods with no subtask activity keep their stored
+ * row, because those are genuine manual ticks from before the task gained
+ * subtasks, and silently hiding that history would rewrite the past.
+ */
+export function mergeCompletions(
+  stored: Completion[],
+  subtasks: Subtask[],
+  subtaskCompletions: SubtaskCompletion[],
+): Completion[] {
+  const active = subtasks.filter((s) => !s.archived);
+  if (active.length === 0) return stored;
+
+  const taskOf = new Map(active.map((s) => [s.id, s.taskId]));
+
+  // Periods where subtasks were actually used, per parent.
+  const superseded = new Set<string>();
+  for (const c of subtaskCompletions) {
+    const taskId = taskOf.get(c.subtaskId);
+    if (taskId) superseded.add(`${taskId}|${c.periodStart}`);
+  }
+
+  return [
+    ...stored.filter((c) => !superseded.has(`${c.taskId}|${c.periodStart}`)),
+    ...derivedParentCompletions(active, subtaskCompletions),
+  ];
+}
+
+/** How far through the best route the parent is, for a progress hint like "3/5". */
+export function subtaskProgress(
+  subtasks: Subtask[],
+  done: Set<string>,
+  periodKey: string,
+): { done: number; total: number } {
+  let best = { done: 0, total: 0 };
+  for (const group of groupSubtasks(subtasks).values()) {
+    if (group.length === 0) continue;
+    const hits = group.filter((s) => done.has(`${s.id}|${periodKey}`)).length;
+    // Prefer the route closest to completion, by share rather than raw count.
+    if (best.total === 0 || hits / group.length > best.done / best.total) {
+      best = { done: hits, total: group.length };
+    }
+  }
+  return best;
+}

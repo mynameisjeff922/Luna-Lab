@@ -4,10 +4,14 @@ import {
   isCadence,
   periodStartFor,
   rowToCompletion,
+  rowToSubtask,
+  rowToSubtaskCompletion,
   rowToTask,
   todayInAppZone,
   type Cadence,
   type CompletionRow,
+  type SubtaskCompletionRow,
+  type SubtaskRow,
   type TaskRow,
 } from "@/lib/tasks";
 
@@ -57,9 +61,32 @@ export async function GET() {
     if (rows.length < PAGE) break;
   }
 
+  const subtasks = await supabase
+    .from("task_subtasks")
+    .select("id, task_id, title, group_key, sort_order, archived")
+    .order("sort_order");
+  if (subtasks.error) return NextResponse.json({ error: subtasks.error.message }, { status: 500 });
+
+  // Same 1000-row cap applies here as to task_completions.
+  const subtaskRows: SubtaskCompletionRow[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const page = await supabase
+      .from("subtask_completions")
+      .select("subtask_id, period_start")
+      .gte("period_start", sinceIso)
+      .order("period_start")
+      .range(from, from + PAGE - 1);
+    if (page.error) return NextResponse.json({ error: page.error.message }, { status: 500 });
+    const rows = (page.data ?? []) as SubtaskCompletionRow[];
+    subtaskRows.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+
   return NextResponse.json({
     tasks: (tasks.data as TaskRow[]).map(rowToTask),
     completions: completionRows.map(rowToCompletion),
+    subtasks: (subtasks.data as SubtaskRow[]).map(rowToSubtask),
+    subtaskCompletions: subtaskRows.map(rowToSubtaskCompletion),
   });
 }
 
