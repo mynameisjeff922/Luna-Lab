@@ -31,6 +31,7 @@ Single-user personal dashboard. Next.js 15 (App Router) + TypeScript + Tailwind 
 | `/tasks` | Daily Tasks — month grid of recurring habits (daily/weekly/monthly) + one-off list with deadlines, consistency stats | `src/components/tasks/*` |
 | `/games/wheel-of-topics` | Speaking practice wheel (Web Audio, no files). No hub card — reached from its Daily Task, which passes `?from=/tasks` so the back link returns there | `src/components/wheel/*` |
 | `/ideas` | Idea board kanban | `src/components/ideas/idea-board.tsx` |
+| `/itinerary` | Trip planner — days derived from the trip's start/end dates, activities with optional time, notes and a location that opens in Google Maps | `src/components/itinerary/itinerary-board.tsx` |
 | `/login` | Shared-password sign-in; `?next=` returns you where you came from | `src/components/auth/login-form.tsx` |
 
 Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps.ts` (add an entry to add a card).
@@ -40,7 +41,7 @@ Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps
 - `src/lib/supabase.ts` — **server-only** Supabase client using the service-role key (bypasses RLS). Never import from a `"use client"` component. Reads happen in server components / GET routes; writes go through `/api/*` routes gated by `src/middleware.ts`.
 - `src/lib/session.ts` — shared-password gate for writes (`DASHBOARD_PASSWORD` + HMAC-signed cookie). Reads are open app-wide; `src/middleware.ts` requires a session for any non-GET/HEAD `/api/*` request. Sign in at `/login`.
 - `supabase/migrations/*.sql` — schema, version-controlled. Run in the Supabase SQL editor (the service-role key can't do DDL).
-- **Live tables:** `transactions`, `idea_board_items`, `idea_board_tags`, `land_payment_status`, `land_expenses`, `payroll_entries`, `tasks`, `task_completions`, `app_settings`.
+- **Live tables:** `transactions`, `idea_board_items`, `idea_board_tags`, `land_payment_status`, `land_expenses`, `payroll_entries`, `tasks`, `task_completions`, `task_subtasks`, `subtask_completions`, `trips`, `itinerary_items`, `app_settings`.
 - `src/lib/transactions.ts` — reads `transactions` from Supabase. **Pages through results** — PostgREST caps a response at 1000 rows, and silently truncating here would corrupt every dashboard figure.
 - `src/lib/ideas.ts` / `land.ts` / `payroll.ts` / `tasks.ts` — per-feature domain types, Postgres row mapping, and calculations.
 - `src/lib/settings.ts` — `useSyncedSetting` hook for small scalars (`invoice-settings`, `income-goal`, `wheel-used-topics`, `hide-amounts`, `sidebar-collapsed`), stored in `app_settings`. localStorage is a **cache, not the source of truth**: the page paints from it instantly then reconciles with the server, because reading the server alone flashes the wrong state on load — for `hide-amounts` that flash shows real balances before the mask applies. `src/lib/settings-keys.ts` holds the key whitelist as a **separate module with no `"use client"`**, because the route handler imports it and a client module cannot be called from the server (a boundary TypeScript does not check).
