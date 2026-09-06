@@ -10,7 +10,9 @@ export const metadata: Metadata = {
 export default function ItineraryPage() {
   return (
     <div className="relative min-h-screen overflow-hidden bg-[var(--surface-page)]">
-      <BlobBackground colors={["#f2c48a", "#8ce0d2", "#8ab7f2"]} />
+      {/* Sakura pink, ai-iro indigo and young-bamboo green — a Japan palette,
+          and no warm orange. */}
+      <BlobBackground colors={["#f4ccd8", "#b9c8e8", "#cfe1d3"]} />
       <ItineraryBoard />
     </div>
   );

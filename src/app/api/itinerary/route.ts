@@ -28,7 +28,7 @@ export async function GET() {
     supabase.from("trips").select("id, name, start_date, end_date, notes, archived, sort_order").order("sort_order"),
     supabase
       .from("itinerary_items")
-      .select("id, trip_id, day, start_time, title, notes, location, area, tag, meal_kind, done, sort_order")
+      .select("id, trip_id, day, start_time, title, notes, location, map_url, area, tag, meal_kind, done, sort_order")
       .order("day"),
   ]);
 
@@ -81,7 +81,8 @@ export async function POST(req: Request) {
       start_time: typeof body.startTime === "string" && HH_MM.test(body.startTime) ? body.startTime : null,
       title,
       notes: typeof body.notes === "string" ? body.notes : "",
-      location: typeof body.location === "string" && body.location.trim() ? body.location.trim() : null,
+      location: trimmedOrNull(body.location),
+      map_url: trimmedOrNull(body.mapUrl),
       area: trimmedOrNull(body.area),
       tag: isItemTag(body.tag) ? body.tag : "activity",
       // A meal kind only means anything on a food item; drop it otherwise so
@@ -128,6 +129,9 @@ export async function PATCH(req: Request) {
   if (typeof patch.notes === "string") update.notes = patch.notes;
   if (patch.location === null || typeof patch.location === "string") {
     update.location = trimmedOrNull(patch.location);
+  }
+  if (patch.mapUrl === null || typeof patch.mapUrl === "string") {
+    update.map_url = trimmedOrNull(patch.mapUrl);
   }
   if (patch.area === null || typeof patch.area === "string") {
     update.area = trimmedOrNull(patch.area);
