@@ -35,7 +35,7 @@ export const EMPTY_DRAFT: ItemDraft = {
   area: "",
   notes: "",
   tag: "activity",
-  mealKind: "lunch",
+  mealKind: "meal",
   day: "",
 };
 
@@ -59,7 +59,7 @@ export function draftFromItem(item: {
     area: item.area ?? "",
     notes: item.notes,
     tag: item.tag,
-    mealKind: item.mealKind ?? "lunch",
+    mealKind: item.mealKind ?? "meal",
     day: item.day ?? "",
   };
 }

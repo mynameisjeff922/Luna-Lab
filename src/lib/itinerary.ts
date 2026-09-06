@@ -216,14 +216,13 @@ export function tripNights(trip: Trip): number | null {
 export type ItemTag = "activity" | "food";
 export const ITEM_TAGS: ItemTag[] = ["activity", "food"];
 
-export type MealKind = "breakfast" | "lunch" | "dinner" | "snack";
-export const MEAL_KINDS: MealKind[] = ["breakfast", "lunch", "dinner", "snack"];
+/** Just the two: a sit-down meal, or something grabbed on the way. */
+export type MealKind = "meal" | "snack";
+export const MEAL_KINDS: MealKind[] = ["meal", "snack"];
 
 export const TAG_LABEL: Record<ItemTag, string> = { activity: "Activity", food: "Food" };
 export const MEAL_LABEL: Record<MealKind, string> = {
-  breakfast: "Breakfast",
-  lunch: "Lunch",
-  dinner: "Dinner",
+  meal: "Meal",
   snack: "Snack",
 };
 
@@ -350,7 +349,7 @@ export type FoodGrouping = "date" | "location" | "meal" | "area";
 export const FOOD_GROUPINGS: { value: FoodGrouping; label: string }[] = [
   { value: "date", label: "Date" },
   { value: "location", label: "Location" },
-  { value: "meal", label: "Meal" },
+  { value: "meal", label: "Type" },
   { value: "area", label: "Area" },
 ];
 
