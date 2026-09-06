@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { CheckSquare, LayoutDashboard, Lightbulb, ReceiptText } from "lucide-react";
+import { CheckSquare, LayoutDashboard, Lightbulb, Map, ReceiptText } from "lucide-react";
 
 export interface AppCard {
   title: string;
@@ -41,5 +41,12 @@ export const APPS: AppCard[] = [
     href: "/invoice",
     icon: ReceiptText,
     gradient: "linear-gradient(135deg, #e8a33d 0%, #c97b1f 50%, #8a4d0f 100%)",
+  },
+  {
+    title: "Itinerary",
+    description: "Plan trips day by day — tap a location to open it in Google Maps.",
+    href: "/itinerary",
+    icon: Map,
+    gradient: "linear-gradient(135deg, #e8734d 0%, #c9502a 50%, #8a2f10 100%)",
   },
 ];
