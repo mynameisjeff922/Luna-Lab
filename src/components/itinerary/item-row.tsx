@@ -4,8 +4,7 @@ import { Check, MapPin, Pencil, Trash2, UtensilsCrossed } from "lucide-react";
 import {
   MEAL_LABEL,
   dayLabel,
-  locationLabel,
-  mapsUrl,
+  itemMapLink,
   timeLabel,
   type ItineraryItem,
 } from "@/lib/itinerary";
@@ -33,7 +32,7 @@ export function ItemRow({
   days,
   onDayChange,
 }: ItemRowProps) {
-  const href = item.location ? mapsUrl(item.location) : null;
+  const map = itemMapLink(item);
 
   return (
     <li className="group flex items-start gap-3 border-t border-[var(--border-hairline)] px-4 py-3">
@@ -86,17 +85,17 @@ export function ItemRow({
         )}
 
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
-          {href && item.location && (
+          {map && (
             // target=_blank so the app is still here afterwards; noreferrer
             // because this is an external destination.
             <a
-              href={href}
+              href={map.href}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--series-1)_10%,white)] px-2.5 text-xs font-semibold text-[var(--series-1)]"
             >
               <MapPin size={13} />
-              {locationLabel(item.location)}
+              {map.label}
             </a>
           )}
 

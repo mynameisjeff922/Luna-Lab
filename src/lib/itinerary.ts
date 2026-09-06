@@ -43,8 +43,10 @@ export interface ItineraryItem {
   startTime: string | null;
   title: string;
   notes: string;
-  /** A place name or a pasted Google Maps URL. */
+  /** The place's name, e.g. "Ichiran Shinjuku". */
   location: string | null;
+  /** A Google Maps URL pasted from the share sheet, if there is one. */
+  mapUrl: string | null;
   /** Free-text geo tag: "Tokyo", "Shinjuku". Grouped on, not linked. */
   area: string | null;
   tag: ItemTag;
@@ -62,6 +64,7 @@ export interface ItineraryItemRow {
   title: string;
   notes: string;
   location: string | null;
+  map_url: string | null;
   area: string | null;
   tag: string;
   meal_kind: string | null;
@@ -78,6 +81,7 @@ export const rowToItem = (r: ItineraryItemRow): ItineraryItem => ({
   title: r.title,
   notes: r.notes ?? "",
   location: r.location,
+  mapUrl: r.map_url,
   area: r.area,
   tag: isItemTag(r.tag) ? r.tag : "activity",
   mealKind: isMealKind(r.meal_kind) ? r.meal_kind : null,
@@ -86,32 +90,31 @@ export const rowToItem = (r: ItineraryItemRow): ItineraryItem => ({
 });
 
 /**
- * A Google Maps link for a location.
+ * The http(s) form of a URL, or null for anything else.
  *
- * Accepts either a place name or a Maps URL the user pasted from the share
- * sheet. A pasted URL is used as-is so it points at the exact pin; anything
- * else becomes a Maps search.
+ * Only http/https is honoured: a pasted "link" could otherwise be a
+ * `javascript:` URL, which would run in the page when clicked.
+ */
+export function httpUrl(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A Google Maps search for a place name.
  *
  * The https form is deliberate: `geo:` is Android-only and `maps://` is
  * iOS-only, whereas both platforms intercept a maps.google.com https link and
  * open it in the installed app.
  */
-export function mapsUrl(location: string): string | null {
-  const value = location.trim();
-  if (!value) return null;
-
-  if (looksLikeUrl(value)) {
-    // Only http(s) is honoured. A pasted "link" could otherwise be a
-    // javascript: URL, which would run in the page when clicked.
-    try {
-      const parsed = new URL(value);
-      if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.toString();
-    } catch {
-      // Malformed — fall through and treat it as a search term.
-    }
-  }
-
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(value)}`;
+export function mapsSearchUrl(name: string): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name.trim())}`;
 }
 
 /** Rough check so obvious URLs are treated as links rather than search text. */
@@ -119,15 +122,40 @@ export function looksLikeUrl(value: string): boolean {
   return /^[a-z][a-z0-9+.-]*:\/\//i.test(value.trim());
 }
 
-/** Short label for the maps button: the place name, or the host for a URL. */
-export function locationLabel(location: string): string {
-  const value = location.trim();
-  if (!looksLikeUrl(value)) return value;
+/** Hostname of a URL, for labelling a link that has no name beside it. */
+export function hostLabel(url: string): string {
   try {
-    return new URL(value).hostname.replace(/^www\./, "");
+    return new URL(url).hostname.replace(/^www\./, "");
   } catch {
-    return value;
+    return url;
   }
+}
+
+export interface MapLink {
+  href: string;
+  label: string;
+}
+
+/**
+ * The maps button for an item: where it goes, and what it says.
+ *
+ * The pasted link wins when there is one, because it points at the exact pin;
+ * otherwise the name is searched. A link with a scheme other than http(s) is
+ * discarded rather than trusted, falling back to searching the name — and if
+ * there is no name either, the item simply gets no button.
+ */
+export function itemMapLink(item: { location: string | null; mapUrl: string | null }): MapLink | null {
+  const name = item.location?.trim() ?? "";
+  const href = item.mapUrl ? httpUrl(item.mapUrl) : null;
+
+  if (href) return { href, label: name || hostLabel(href) };
+  if (name) return { href: mapsSearchUrl(name), label: name };
+  return null;
+}
+
+/** How an item is labelled when grouping food by place. */
+export function placeLabel(item: { location: string | null; mapUrl: string | null }): string {
+  return itemMapLink(item)?.label ?? "No location";
 }
 
 /**
@@ -355,7 +383,7 @@ export function groupFood(items: ItineraryItem[], grouping: FoodGrouping): FoodG
   if (grouping === "location") {
     // Group on the readable label, so the same place pasted once as a name
     // and once as a Maps link does not split into two buckets by accident.
-    return bucketBy(food, (i) => (i.location ? locationLabel(i.location) : "No location"), "No location");
+    return bucketBy(food, placeLabel, "No location");
   }
 
   return bucketBy(food, (i) => i.day ?? NO_DATE, NO_DATE).map((g) => ({
