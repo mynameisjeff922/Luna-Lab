@@ -2,21 +2,26 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Archive, CalendarDays, MapPin, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, Archive, CalendarDays, CornerDownRight, Inbox, Plus } from "lucide-react";
 import {
   dayLabel,
-  locationLabel,
-  mapsUrl,
-  sortItems,
-  timeLabel,
+  planDays,
+  todayKey,
+  tripAreas,
   tripDays,
   tripNights,
+  type FoodGrouping,
   type ItineraryItem,
   type Trip,
 } from "@/lib/itinerary";
 import { cn } from "@/lib/utils";
+import { FoodView } from "@/components/itinerary/food-view";
+import { ItemRow } from "@/components/itinerary/item-row";
+import { EMPTY_DRAFT, ItemForm, draftFromItem, type ItemDraft } from "@/components/itinerary/item-form";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
+
+type View = "plan" | "food";
 
 export function ItineraryBoard() {
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -26,10 +31,21 @@ export function ItineraryBoard() {
   const [error, setError] = useState<string | null>(null);
   const [needsAuth, setNeedsAuth] = useState(false);
 
+  const [view, setView] = useState<View>("plan");
+  const [foodGrouping, setFoodGrouping] = useState<FoodGrouping>("date");
+
   const [tripDraft, setTripDraft] = useState({ name: "", startDate: "", endDate: "" });
   const [showNewTrip, setShowNewTrip] = useState(false);
+  const [editingTrip, setEditingTrip] = useState(false);
+
+  // `draftDay` is the day whose add-form is open; "" means the unscheduled
+  // bucket, and null means no add-form is open anywhere.
   const [draftDay, setDraftDay] = useState<string | null>(null);
-  const [itemDraft, setItemDraft] = useState({ title: "", startTime: "", location: "", notes: "" });
+  const [addingFood, setAddingFood] = useState(false);
+  const [itemDraft, setItemDraft] = useState<ItemDraft>(EMPTY_DRAFT);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<ItemDraft>(EMPTY_DRAFT);
 
   const refresh = useCallback(async () => {
     const res = await fetch("/api/itinerary");
@@ -87,6 +103,25 @@ export function ItineraryBoard() {
   const trip = activeTrips.find((t) => t.id === tripId) ?? activeTrips[0] ?? null;
   const tripItems = useMemo(() => (trip ? items.filter((i) => i.tripId === trip.id) : []), [items, trip]);
   const days = useMemo(() => (trip ? tripDays(trip, items) : []), [trip, items]);
+  const areas = useMemo(() => tripAreas(tripItems), [tripItems]);
+
+  // Computed with an explicit Asia/Manila boundary, so a laptop in another
+  // timezone rolls the day over at the same moment this phone does.
+  const today = todayKey();
+  const dayPlans = useMemo(() => planDays(days, tripItems, today), [days, tripItems, today]);
+
+  // Undated activities sit in their own bucket under the days. Undated food
+  // lives in the Food view instead, which is where food is collected.
+  const unscheduled = useMemo(
+    () => tripItems.filter((i) => i.day === null && i.tag !== "food"),
+    [tripItems],
+  );
+
+  const closeForms = () => {
+    setDraftDay(null);
+    setAddingFood(false);
+    setEditingId(null);
+  };
 
   const addTrip = async () => {
     const name = tripDraft.name.trim();
@@ -115,31 +150,102 @@ export function ItineraryBoard() {
     }
   };
 
-  const addItem = async (day: string) => {
-    const title = itemDraft.title.trim();
-    if (!title || !trip) return;
-    const sortOrder = Math.max(0, ...tripItems.filter((i) => i.day === day).map((i) => i.sortOrder)) + 10;
+  const saveTrip = async () => {
+    if (!trip) return;
+    const name = tripDraft.name.trim();
+    if (!name) return;
     const ok = await write(() =>
       fetch("/api/itinerary", {
-        method: "POST",
+        method: "PATCH",
         headers: JSON_HEADERS,
         body: JSON.stringify({
-          kind: "item",
-          tripId: trip.id,
-          day,
-          title,
-          startTime: itemDraft.startTime || null,
-          location: itemDraft.location || null,
-          notes: itemDraft.notes || "",
-          sortOrder,
+          kind: "trip",
+          id: trip.id,
+          patch: { name, startDate: tripDraft.startDate || null, endDate: tripDraft.endDate || null },
         }),
       }),
     );
     if (ok) {
-      setItemDraft({ title: "", startTime: "", location: "", notes: "" });
-      setDraftDay(null);
+      setEditingTrip(false);
       await refresh();
     }
+  };
+
+  /** Body shared by create and update, so both write the same shape. */
+  const itemBody = (draft: ItemDraft) => ({
+    day: draft.day || null,
+    title: draft.title.trim(),
+    startTime: draft.startTime || null,
+    location: draft.location || null,
+    area: draft.area || null,
+    notes: draft.notes || "",
+    tag: draft.tag,
+    mealKind: draft.tag === "food" ? draft.mealKind : null,
+  });
+
+  const addItem = async (draft: ItemDraft) => {
+    if (!draft.title.trim() || !trip) return;
+    const sortOrder =
+      Math.max(0, ...tripItems.filter((i) => i.day === (draft.day || null)).map((i) => i.sortOrder)) + 10;
+    const ok = await write(() =>
+      fetch("/api/itinerary", {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ kind: "item", tripId: trip.id, ...itemBody(draft), sortOrder }),
+      }),
+    );
+    if (ok) {
+      setItemDraft(EMPTY_DRAFT);
+      closeForms();
+      await refresh();
+    }
+  };
+
+  const saveItem = async () => {
+    if (!editingId || !editDraft.title.trim()) return;
+    const ok = await write(() =>
+      fetch("/api/itinerary", {
+        method: "PATCH",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ kind: "item", id: editingId, patch: itemBody(editDraft) }),
+      }),
+    );
+    if (ok) {
+      setEditingId(null);
+      await refresh();
+    }
+  };
+
+  const startEdit = (item: ItineraryItem) => {
+    setDraftDay(null);
+    setAddingFood(false);
+    setEditingId(item.id);
+    setEditDraft(draftFromItem(item));
+  };
+
+  const changeDay = (item: ItineraryItem, day: string | null) => {
+    setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, day } : i)));
+    void write(() =>
+      fetch("/api/itinerary", {
+        method: "PATCH",
+        headers: JSON_HEADERS,
+        // `day: null` is a real value here, not "leave it alone" — it puts the
+        // item back in the undated bucket.
+        body: JSON.stringify({ kind: "item", id: item.id, patch: { day } }),
+      }),
+    );
+  };
+
+  const toggleDone = (item: ItineraryItem) => {
+    const done = !item.done;
+    setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, done } : i)));
+    void write(() =>
+      fetch("/api/itinerary", {
+        method: "PATCH",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ kind: "item", id: item.id, patch: { done } }),
+      }),
+    );
   };
 
   const removeItem = (item: ItineraryItem) => {
@@ -161,7 +267,20 @@ export function ItineraryBoard() {
     );
   };
 
+  const renderEditor = () => (
+    <ItemForm
+      draft={editDraft}
+      onChange={setEditDraft}
+      onCancel={() => setEditingId(null)}
+      onSubmit={saveItem}
+      submitLabel="Save"
+      areas={areas}
+      days={days}
+    />
+  );
+
   const nights = trip ? tripNights(trip) : null;
+  const doneCount = tripItems.filter((i) => i.done).length;
 
   return (
     <div className="relative z-10 mx-auto flex min-h-screen max-w-4xl flex-col px-4 py-7 sm:px-6">
@@ -195,7 +314,10 @@ export function ItineraryBoard() {
         {activeTrips.map((t) => (
           <button
             key={t.id}
-            onClick={() => setTripId(t.id)}
+            onClick={() => {
+              setTripId(t.id);
+              closeForms();
+            }}
             className={cn(
               "min-h-[40px] rounded-xl border px-3.5 text-sm font-semibold transition-colors",
               t.id === trip?.id
@@ -207,7 +329,11 @@ export function ItineraryBoard() {
           </button>
         ))}
         <button
-          onClick={() => setShowNewTrip((v) => !v)}
+          onClick={() => {
+            setEditingTrip(false);
+            setTripDraft({ name: "", startDate: "", endDate: "" });
+            setShowNewTrip((v) => !v);
+          }}
           className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-dashed border-[var(--border-hairline-strong)] px-3 text-sm font-medium text-[var(--text-secondary)]"
         >
           <Plus size={15} />
@@ -215,14 +341,14 @@ export function ItineraryBoard() {
         </button>
       </div>
 
-      {showNewTrip && (
+      {(showNewTrip || editingTrip) && (
         <div className="mt-3 flex flex-wrap items-end gap-2 rounded-2xl border border-[var(--border-hairline)] bg-white/85 p-3 backdrop-blur">
           <label className="flex min-w-[150px] flex-1 flex-col gap-1">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Trip</span>
             <input
               value={tripDraft.name}
               onChange={(e) => setTripDraft({ ...tripDraft, name: e.target.value })}
-              onKeyDown={(e) => e.key === "Enter" && addTrip()}
+              onKeyDown={(e) => e.key === "Enter" && (editingTrip ? saveTrip() : addTrip())}
               placeholder="Japan, September"
               className="h-10 rounded-xl border border-[var(--border-hairline)] px-3 text-sm outline-none focus:border-[var(--series-1)]"
             />
@@ -245,11 +371,19 @@ export function ItineraryBoard() {
               className="h-10 rounded-xl border border-[var(--border-hairline)] px-2 text-sm outline-none focus:border-[var(--series-1)]"
             />
           </label>
+          {editingTrip && (
+            <button
+              onClick={() => setEditingTrip(false)}
+              className="h-10 rounded-xl px-3 text-sm font-medium text-[var(--text-secondary)]"
+            >
+              Cancel
+            </button>
+          )}
           <button
-            onClick={addTrip}
+            onClick={editingTrip ? saveTrip : addTrip}
             className="h-10 rounded-xl bg-[var(--series-1)] px-4 text-sm font-semibold text-white"
           >
-            Create
+            {editingTrip ? "Save" : "Create"}
           </button>
         </div>
       )}
@@ -271,9 +405,25 @@ export function ItineraryBoard() {
                   ? `${dayLabel(trip.startDate)} – ${dayLabel(trip.endDate)}${nights ? ` · ${nights} night${nights === 1 ? "" : "s"}` : ""}`
                   : "No dates set"}
                 {" · "}
-                {tripItems.length} {tripItems.length === 1 ? "activity" : "activities"}
+                {doneCount}/{tripItems.length} done
               </p>
             </div>
+            <button
+              onClick={() => {
+                setShowNewTrip(false);
+                setTripDraft({
+                  name: trip.name,
+                  startDate: trip.startDate ?? "",
+                  endDate: trip.endDate ?? "",
+                });
+                setEditingTrip((v) => !v);
+              }}
+              title="Edit this trip"
+              aria-label={`Edit ${trip.name}`}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--series-1)]"
+            >
+              <CalendarDays size={15} />
+            </button>
             <button
               onClick={() => archiveTrip(trip)}
               title="Archive this trip"
@@ -284,140 +434,228 @@ export function ItineraryBoard() {
             </button>
           </div>
 
-          <div className="mt-4 flex flex-col gap-3">
-            {days.length === 0 && (
-              <p className="rounded-2xl border border-dashed border-[var(--border-hairline-strong)] py-10 text-center text-sm text-[var(--text-muted)]">
-                Set a start and end date on this trip to lay out its days.
-              </p>
-            )}
-
-            {days.map((day, index) => {
-              const dayItems = sortItems(tripItems.filter((i) => i.day === day));
-              return (
-                <section
-                  key={day}
-                  className="overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-white/85 backdrop-blur"
-                >
-                  <div className="flex items-center gap-2 px-4 pb-2 pt-3">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--series-1)] text-[11px] font-bold text-white">
-                      {index + 1}
-                    </span>
-                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">{dayLabel(day)}</h2>
-                    <span className="ml-auto text-xs text-[var(--text-muted)]">
-                      {dayItems.length || "nothing"} {dayItems.length === 1 ? "activity" : dayItems.length ? "activities" : "planned"}
-                    </span>
-                  </div>
-
-                  <ul>
-                    {dayItems.map((item) => {
-                      const href = item.location ? mapsUrl(item.location) : null;
-                      return (
-                        <li
-                          key={item.id}
-                          className="group flex items-start gap-3 border-t border-[var(--border-hairline)] px-4 py-3"
-                        >
-                          <span className="w-16 shrink-0 pt-0.5 text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
-                            {item.startTime ? timeLabel(item.startTime) : "—"}
-                          </span>
-
-                          <div className="min-w-0 flex-1">
-                            <p className="text-[15px] font-medium text-[var(--text-primary)]">{item.title}</p>
-                            {item.notes && (
-                              <p className="mt-0.5 whitespace-pre-line text-xs text-[var(--text-secondary)]">
-                                {item.notes}
-                              </p>
-                            )}
-                            {href && item.location && (
-                              // target=_blank so the app returns here afterwards;
-                              // noreferrer because this is an external destination.
-                              <a
-                                href={href}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="mt-1.5 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--series-1)_10%,white)] px-2.5 text-xs font-semibold text-[var(--series-1)]"
-                              >
-                                <MapPin size={13} />
-                                {locationLabel(item.location)}
-                              </a>
-                            )}
-                          </div>
-
-                          <button
-                            onClick={() => removeItem(item)}
-                            aria-label={`Remove ${item.title}`}
-                            className="shrink-0 rounded p-1 text-[var(--text-muted)] opacity-0 transition-opacity hover:text-[var(--status-critical)] focus:opacity-100 group-hover:opacity-100"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-
-                  {draftDay === day ? (
-                    <div className="flex flex-col gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-page)] p-3">
-                      <div className="flex gap-2">
-                        <input
-                          type="time"
-                          value={itemDraft.startTime}
-                          onChange={(e) => setItemDraft({ ...itemDraft, startTime: e.target.value })}
-                          aria-label="Start time"
-                          className="h-10 w-28 rounded-xl border border-[var(--border-hairline)] px-2 text-sm outline-none focus:border-[var(--series-1)]"
-                        />
-                        <input
-                          autoFocus
-                          value={itemDraft.title}
-                          onChange={(e) => setItemDraft({ ...itemDraft, title: e.target.value })}
-                          onKeyDown={(e) => e.key === "Enter" && addItem(day)}
-                          placeholder="Activity"
-                          className="h-10 min-w-0 flex-1 rounded-xl border border-[var(--border-hairline)] px-3 text-sm outline-none focus:border-[var(--series-1)]"
-                        />
-                      </div>
-                      <input
-                        value={itemDraft.location}
-                        onChange={(e) => setItemDraft({ ...itemDraft, location: e.target.value })}
-                        onKeyDown={(e) => e.key === "Enter" && addItem(day)}
-                        placeholder="Place name or paste a Google Maps link"
-                        className="h-10 rounded-xl border border-[var(--border-hairline)] px-3 text-sm outline-none focus:border-[var(--series-1)]"
-                      />
-                      <textarea
-                        value={itemDraft.notes}
-                        onChange={(e) => setItemDraft({ ...itemDraft, notes: e.target.value })}
-                        placeholder="Notes (optional)"
-                        rows={2}
-                        className="resize-y rounded-xl border border-[var(--border-hairline)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)]"
-                      />
-                      <div className="flex justify-end gap-2">
-                        <button
-                          onClick={() => setDraftDay(null)}
-                          className="h-10 rounded-xl px-3 text-sm font-medium text-[var(--text-secondary)]"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          onClick={() => addItem(day)}
-                          className="h-10 rounded-xl bg-[var(--series-1)] px-4 text-sm font-semibold text-white"
-                        >
-                          Add activity
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      onClick={() => {
-                        setDraftDay(day);
-                        setItemDraft({ title: "", startTime: "", location: "", notes: "" });
-                      }}
-                      className="flex min-h-[44px] w-full items-center gap-1.5 border-t border-[var(--border-hairline)] px-4 text-sm font-medium text-[var(--text-secondary)] active:bg-[var(--surface-page)]"
-                    >
-                      <Plus size={15} />
-                      Add activity
-                    </button>
-                  )}
-                </section>
-              );
-            })}
+          {/* View switch */}
+          <div className="mt-4 flex w-fit gap-1 rounded-xl border border-[var(--border-hairline)] bg-white/85 p-1 backdrop-blur">
+            {(["plan", "food"] as View[]).map((v) => (
+              <button
+                key={v}
+                onClick={() => {
+                  setView(v);
+                  closeForms();
+                }}
+                className={cn(
+                  "min-h-[36px] rounded-lg px-4 text-sm font-semibold transition-colors",
+                  view === v
+                    ? "bg-[var(--series-1)] text-white"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                )}
+              >
+                {v === "plan" ? "Itinerary" : "Food"}
+              </button>
+            ))}
           </div>
+
+          {view === "food" ? (
+            <FoodView
+              items={tripItems}
+              grouping={foodGrouping}
+              onGroupingChange={setFoodGrouping}
+              onToggleDone={toggleDone}
+              onRemove={removeItem}
+              onEdit={startEdit}
+              onDayChange={changeDay}
+              days={days}
+              editingId={editingId}
+              renderEditor={renderEditor}
+              adding={addingFood}
+              onStartAdd={() => {
+                setEditingId(null);
+                setDraftDay(null);
+                // Food added here is food by definition, and starts undated.
+                setItemDraft({ ...EMPTY_DRAFT, tag: "food" });
+                setAddingFood(true);
+              }}
+              renderAddForm={() => (
+                <ItemForm
+                  draft={itemDraft}
+                  onChange={setItemDraft}
+                  onCancel={() => setAddingFood(false)}
+                  onSubmit={() => addItem(itemDraft)}
+                  submitLabel="Add place"
+                  areas={areas}
+                  days={days}
+                  lockTag
+                />
+              )}
+            />
+          ) : (
+            <div className="mt-4 flex flex-col gap-3">
+              {days.length === 0 && (
+                <p className="rounded-2xl border border-dashed border-[var(--border-hairline-strong)] py-10 text-center text-sm text-[var(--text-muted)]">
+                  Set a start and end date on this trip to lay out its days.
+                </p>
+              )}
+
+              {dayPlans.map((plan, index) => {
+                const total = plan.planned.length + plan.carriedOver.length;
+                const done = [...plan.planned, ...plan.carriedOver].filter((i) => i.done).length;
+                return (
+                  <section
+                    key={plan.day}
+                    className={cn(
+                      "overflow-hidden rounded-2xl border bg-white/85 backdrop-blur",
+                      plan.day === today ? "border-[var(--series-1)]" : "border-[var(--border-hairline)]",
+                    )}
+                  >
+                    <div className="flex items-center gap-2 px-4 pb-2 pt-3">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--series-1)] text-[11px] font-bold text-white">
+                        {index + 1}
+                      </span>
+                      <h2 className="text-sm font-semibold text-[var(--text-primary)]">{dayLabel(plan.day)}</h2>
+                      {plan.day === today && (
+                        <span className="rounded-full bg-[var(--series-1)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                          Today
+                        </span>
+                      )}
+                      <span className="ml-auto text-xs text-[var(--text-muted)]">
+                        {total ? `${done}/${total} done` : "nothing planned"}
+                      </span>
+                    </div>
+
+                    <ul>
+                      {plan.planned.map((item) =>
+                        editingId === item.id ? (
+                          <li key={item.id}>{renderEditor()}</li>
+                        ) : (
+                          <ItemRow
+                            key={item.id}
+                            item={item}
+                            onToggleDone={toggleDone}
+                            onRemove={removeItem}
+                            onEdit={startEdit}
+                          />
+                        ),
+                      )}
+                    </ul>
+
+                    {plan.carriedOver.length > 0 && (
+                      <>
+                        <div className="flex items-center gap-1.5 border-t border-[var(--border-hairline)] bg-[color-mix(in_srgb,var(--status-serious)_8%,white)] px-4 py-1.5">
+                          <CornerDownRight size={13} className="text-[var(--status-serious)]" />
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--status-serious)]">
+                            Carried over
+                          </span>
+                          <span className="text-[11px] text-[var(--text-muted)]">— unfinished, kept as backup</span>
+                        </div>
+                        <ul>
+                          {plan.carriedOver.map((item) =>
+                            editingId === item.id ? (
+                              <li key={item.id}>{renderEditor()}</li>
+                            ) : (
+                              <ItemRow
+                                key={item.id}
+                                item={item}
+                                onToggleDone={toggleDone}
+                                onRemove={removeItem}
+                                onEdit={startEdit}
+                                // A leftover is exactly the thing you want to
+                                // re-date in one tap, so it gets the picker.
+                                onDayChange={changeDay}
+                                days={days}
+                                showDay
+                              />
+                            ),
+                          )}
+                        </ul>
+                      </>
+                    )}
+
+                    {draftDay === plan.day ? (
+                      <ItemForm
+                        draft={itemDraft}
+                        onChange={setItemDraft}
+                        onCancel={() => setDraftDay(null)}
+                        onSubmit={() => addItem(itemDraft)}
+                        submitLabel="Add activity"
+                        areas={areas}
+                        days={days}
+                      />
+                    ) : (
+                      <button
+                        onClick={() => {
+                          setEditingId(null);
+                          setAddingFood(false);
+                          setItemDraft({ ...EMPTY_DRAFT, day: plan.day });
+                          setDraftDay(plan.day);
+                        }}
+                        className="flex min-h-[44px] w-full items-center gap-1.5 border-t border-[var(--border-hairline)] px-4 text-sm font-medium text-[var(--text-secondary)] active:bg-[var(--surface-page)]"
+                      >
+                        <Plus size={15} />
+                        Add activity
+                      </button>
+                    )}
+                  </section>
+                );
+              })}
+
+              {/* Undated activities. Giving one a day moves it up into that day;
+                  clearing the day brings it back here. */}
+              <section className="overflow-hidden rounded-2xl border border-dashed border-[var(--border-hairline-strong)] bg-white/85 backdrop-blur">
+                <div className="flex items-center gap-2 px-4 pb-2 pt-3">
+                  <Inbox size={15} className="text-[var(--text-muted)]" />
+                  <h2 className="text-sm font-semibold text-[var(--text-primary)]">Unscheduled</h2>
+                  <span className="ml-auto text-xs text-[var(--text-muted)]">
+                    {unscheduled.length
+                      ? `${unscheduled.length} waiting for a day`
+                      : "ideas without a day land here"}
+                  </span>
+                </div>
+
+                <ul>
+                  {unscheduled.map((item) =>
+                    editingId === item.id ? (
+                      <li key={item.id}>{renderEditor()}</li>
+                    ) : (
+                      <ItemRow
+                        key={item.id}
+                        item={item}
+                        onToggleDone={toggleDone}
+                        onRemove={removeItem}
+                        onEdit={startEdit}
+                        onDayChange={changeDay}
+                        days={days}
+                      />
+                    ),
+                  )}
+                </ul>
+
+                {draftDay === "" ? (
+                  <ItemForm
+                    draft={itemDraft}
+                    onChange={setItemDraft}
+                    onCancel={() => setDraftDay(null)}
+                    onSubmit={() => addItem(itemDraft)}
+                    submitLabel="Add activity"
+                    areas={areas}
+                    days={days}
+                  />
+                ) : (
+                  <button
+                    onClick={() => {
+                      setEditingId(null);
+                      setAddingFood(false);
+                      setItemDraft(EMPTY_DRAFT);
+                      setDraftDay("");
+                    }}
+                    className="flex min-h-[44px] w-full items-center gap-1.5 border-t border-[var(--border-hairline)] px-4 text-sm font-medium text-[var(--text-secondary)] active:bg-[var(--surface-page)]"
+                  >
+                    <Plus size={15} />
+                    Add without a day
+                  </button>
+                )}
+              </section>
+            </div>
+          )}
         </>
       )}
     </div>

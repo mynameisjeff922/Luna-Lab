@@ -1,6 +1,7 @@
 /** Itinerary domain: trips, activities, and turning a location into a map link. */
 
 import { parseIsoDate, toIsoDate } from "@/lib/payroll";
+import { todayInAppZone } from "@/lib/tasks";
 
 export interface Trip {
   id: string;
@@ -36,25 +37,35 @@ export const rowToTrip = (r: TripRow): Trip => ({
 export interface ItineraryItem {
   id: string;
   tripId: string;
-  /** yyyy-mm-dd */
-  day: string;
+  /** yyyy-mm-dd, or null for something you want to do but haven't dated yet. */
+  day: string | null;
   /** "HH:MM", or null for an unscheduled activity. */
   startTime: string | null;
   title: string;
   notes: string;
   /** A place name or a pasted Google Maps URL. */
   location: string | null;
+  /** Free-text geo tag: "Tokyo", "Shinjuku". Grouped on, not linked. */
+  area: string | null;
+  tag: ItemTag;
+  /** Only ever set on a food item; null on an activity. */
+  mealKind: MealKind | null;
+  done: boolean;
   sortOrder: number;
 }
 
 export interface ItineraryItemRow {
   id: string;
   trip_id: string;
-  day: string;
+  day: string | null;
   start_time: string | null;
   title: string;
   notes: string;
   location: string | null;
+  area: string | null;
+  tag: string;
+  meal_kind: string | null;
+  done: boolean;
   sort_order: number;
 }
 
@@ -67,6 +78,10 @@ export const rowToItem = (r: ItineraryItemRow): ItineraryItem => ({
   title: r.title,
   notes: r.notes ?? "",
   location: r.location,
+  area: r.area,
+  tag: isItemTag(r.tag) ? r.tag : "activity",
+  mealKind: isMealKind(r.meal_kind) ? r.meal_kind : null,
+  done: Boolean(r.done),
   sortOrder: r.sort_order,
 });
 
@@ -128,7 +143,14 @@ export function tripDays(trip: Trip, items: ItineraryItem[]): string[] {
     }
     return days;
   }
-  return Array.from(new Set(items.filter((i) => i.tripId === trip.id).map((i) => i.day))).sort();
+  return Array.from(
+    new Set(
+      items
+        .filter((i) => i.tripId === trip.id)
+        .map((i) => i.day)
+        .filter((d): d is string => d !== null),
+    ),
+  ).sort();
 }
 
 /** Timed activities first in clock order, then untimed ones by their own order. */
@@ -159,4 +181,206 @@ export function tripNights(trip: Trip): number | null {
   if (!trip.startDate || !trip.endDate) return null;
   const ms = parseIsoDate(trip.endDate).getTime() - parseIsoDate(trip.startDate).getTime();
   return Math.max(0, Math.round(ms / 86_400_000));
+}
+
+/* ---------------------------------------------------------------- tags --- */
+
+export type ItemTag = "activity" | "food";
+export const ITEM_TAGS: ItemTag[] = ["activity", "food"];
+
+export type MealKind = "breakfast" | "lunch" | "dinner" | "snack";
+export const MEAL_KINDS: MealKind[] = ["breakfast", "lunch", "dinner", "snack"];
+
+export const TAG_LABEL: Record<ItemTag, string> = { activity: "Activity", food: "Food" };
+export const MEAL_LABEL: Record<MealKind, string> = {
+  breakfast: "Breakfast",
+  lunch: "Lunch",
+  dinner: "Dinner",
+  snack: "Snack",
+};
+
+export function isItemTag(value: unknown): value is ItemTag {
+  return typeof value === "string" && (ITEM_TAGS as string[]).includes(value);
+}
+
+export function isMealKind(value: unknown): value is MealKind {
+  return typeof value === "string" && (MEAL_KINDS as string[]).includes(value);
+}
+
+/* ------------------------------------------------------- time (30 min) --- */
+
+/**
+ * Start times are picked as three parts — hour, minute, AM/PM — so each can be
+ * changed on its own, the way <input type="time"> behaves.
+ *
+ * Only the MINUTE is constrained, to :00 and :30. Doing this with
+ * <input type="time" step="1800"> would not hold: step only moves the spinner
+ * arrows, and a typed "14:07" still passes validation.
+ */
+export const HOURS_12 = Array.from({ length: 12 }, (_, i) => i + 1);
+export const MINUTES = ["00", "30"];
+export type Meridiem = "AM" | "PM";
+export const MERIDIEMS: Meridiem[] = ["AM", "PM"];
+
+export interface TimeParts {
+  hour12: number;
+  minute: string;
+  meridiem: Meridiem;
+}
+
+/** Split "14:30" into { hour12: 2, minute: "30", meridiem: "PM" }. */
+export function splitTime(time: string): TimeParts | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(time.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  if (h > 23 || Number(m[2]) > 59) return null;
+  return {
+    hour12: h % 12 === 0 ? 12 : h % 12,
+    minute: m[2],
+    meridiem: h >= 12 ? "PM" : "AM",
+  };
+}
+
+/** The inverse: 2, "30", "PM" -> "14:30". */
+export function joinTime({ hour12, minute, meridiem }: TimeParts): string {
+  const base = hour12 % 12;
+  const h = meridiem === "PM" ? base + 12 : base;
+  return `${String(h).padStart(2, "0")}:${minute}`;
+}
+
+/**
+ * Minute options for a stored value. An existing off-grid minute (a row saved
+ * before this rule, or written by an API call) stays selectable, so opening
+ * the editor cannot silently round someone's 9:20 to 9:30.
+ */
+export function minuteOptionsFor(current: string | null): string[] {
+  const parts = current ? splitTime(current) : null;
+  if (parts && !MINUTES.includes(parts.minute)) return [...MINUTES, parts.minute].sort();
+  return MINUTES;
+}
+
+/* -------------------------------------------------------- carry-over ----- */
+
+/** Today as yyyy-mm-dd in the app's timezone, not the device's. */
+export function todayKey(now: Date = new Date()): string {
+  return toIsoDate(todayInAppZone(now));
+}
+
+/**
+ * Where an unfinished item from a past day should surface.
+ *
+ * Nothing is rewritten: the row keeps the day it was planned for, and this is
+ * purely a display rule. Storing the move would overwrite what was originally
+ * planned, and a timezone slip would then corrupt real dates with no way back.
+ *
+ * Target is the first day of the trip that has not already passed. A trip
+ * entirely in the past has no such day, so its leftovers gather on its last
+ * day rather than vanishing.
+ */
+export function carryOverTarget(days: string[], today: string = todayKey()): string | null {
+  if (days.length === 0) return null;
+  return days.find((d) => d >= today) ?? days[days.length - 1];
+}
+
+export interface DayPlan {
+  day: string;
+  /** Items actually planned for this day. */
+  planned: ItineraryItem[];
+  /** Unfinished leftovers from earlier days, shown here as backups. */
+  carriedOver: ItineraryItem[];
+}
+
+/**
+ * Lay a trip's items out over its days, rolling unfinished past items forward.
+ *
+ * An item is carried when its day has passed and it is not ticked. It is then
+ * shown ONLY on the carry-over day — leaving it on its original day too would
+ * double-count it and make "3 of 5 done" meaningless.
+ */
+export function planDays(days: string[], items: ItineraryItem[], today: string = todayKey()): DayPlan[] {
+  const target = carryOverTarget(days, today);
+  // Undated items are not on the board at all — there is no day to carry them
+  // from or to. They live in the Food view until a day is chosen.
+  const dated = items.filter((i): i is ItineraryItem & { day: string } => i.day !== null);
+  const isCarried = (i: ItineraryItem & { day: string }) =>
+    !i.done && i.day < today && days.includes(i.day) && i.day !== target;
+
+  return days.map((day) => ({
+    day,
+    planned: sortItems(dated.filter((i) => i.day === day && !isCarried(i))),
+    carriedOver: day === target ? sortItems(dated.filter(isCarried)) : [],
+  }));
+}
+
+/* ------------------------------------------------------------- food ------ */
+
+/** Label for food with no day chosen yet. Sorted last in every grouping. */
+export const NO_DATE = "No date yet";
+
+export type FoodGrouping = "date" | "location" | "meal" | "area";
+
+export const FOOD_GROUPINGS: { value: FoodGrouping; label: string }[] = [
+  { value: "date", label: "Date" },
+  { value: "location", label: "Location" },
+  { value: "meal", label: "Meal" },
+  { value: "area", label: "Area" },
+];
+
+export interface FoodGroup {
+  key: string;
+  label: string;
+  items: ItineraryItem[];
+}
+
+/** Food items for a trip, bucketed by the chosen grouping. */
+export function groupFood(items: ItineraryItem[], grouping: FoodGrouping): FoodGroup[] {
+  const food = items.filter((i) => i.tag === "food");
+
+  if (grouping === "meal") {
+    // Fixed order so the list reads like a day of eating, not alphabetically.
+    const order: (MealKind | "unset")[] = [...MEAL_KINDS, "unset"];
+    return order
+      .map((kind) => ({
+        key: kind,
+        label: kind === "unset" ? "Unspecified" : MEAL_LABEL[kind],
+        items: sortItems(food.filter((i) => (i.mealKind ?? "unset") === kind)),
+      }))
+      .filter((g) => g.items.length > 0);
+  }
+
+  if (grouping === "area") {
+    return bucketBy(food, (i) => i.area?.trim() || "No area", "No area");
+  }
+
+  if (grouping === "location") {
+    // Group on the readable label, so the same place pasted once as a name
+    // and once as a Maps link does not split into two buckets by accident.
+    return bucketBy(food, (i) => (i.location ? locationLabel(i.location) : "No location"), "No location");
+  }
+
+  return bucketBy(food, (i) => i.day ?? NO_DATE, NO_DATE).map((g) => ({
+    ...g,
+    label: g.key === NO_DATE ? NO_DATE : dayLabel(g.key),
+  }));
+}
+
+/** Bucket items by a key, sorting the "missing" bucket last. */
+function bucketBy(
+  items: ItineraryItem[],
+  keyOf: (item: ItineraryItem) => string,
+  emptyKey: string,
+): FoodGroup[] {
+  const buckets = new Map<string, ItineraryItem[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    buckets.set(key, [...(buckets.get(key) ?? []), item]);
+  }
+  return [...buckets.entries()]
+    .sort(([a], [b]) => (a === emptyKey ? 1 : b === emptyKey ? -1 : a.localeCompare(b)))
+    .map(([key, group]) => ({ key, label: key, items: sortItems(group) }));
+}
+
+/** Areas already used on a trip, for the add/edit form's suggestions. */
+export function tripAreas(items: ItineraryItem[]): string[] {
+  return [...new Set(items.map((i) => i.area?.trim()).filter((a): a is string => Boolean(a)))].sort();
 }
