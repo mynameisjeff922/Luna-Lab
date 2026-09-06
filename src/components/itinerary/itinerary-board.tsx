@@ -2,21 +2,50 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Archive, CalendarDays, MapPin, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, Archive, CalendarDays, CornerDownRight, Plus } from "lucide-react";
 import {
+  MEAL_KINDS,
+  MEAL_LABEL,
+  TAG_LABEL,
+  ITEM_TAGS,
   dayLabel,
-  locationLabel,
-  mapsUrl,
-  sortItems,
+  planDays,
   timeLabel,
+  timeOptionsFor,
+  todayKey,
   tripDays,
   tripNights,
+  type FoodGrouping,
+  type ItemTag,
   type ItineraryItem,
+  type MealKind,
   type Trip,
 } from "@/lib/itinerary";
 import { cn } from "@/lib/utils";
+import { FoodView } from "@/components/itinerary/food-view";
+import { ItemRow } from "@/components/itinerary/item-row";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
+
+type View = "plan" | "food";
+
+interface ItemDraft {
+  title: string;
+  startTime: string;
+  location: string;
+  notes: string;
+  tag: ItemTag;
+  mealKind: MealKind;
+}
+
+const EMPTY_DRAFT: ItemDraft = {
+  title: "",
+  startTime: "",
+  location: "",
+  notes: "",
+  tag: "activity",
+  mealKind: "lunch",
+};
 
 export function ItineraryBoard() {
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -26,10 +55,13 @@ export function ItineraryBoard() {
   const [error, setError] = useState<string | null>(null);
   const [needsAuth, setNeedsAuth] = useState(false);
 
+  const [view, setView] = useState<View>("plan");
+  const [foodGrouping, setFoodGrouping] = useState<FoodGrouping>("date");
+
   const [tripDraft, setTripDraft] = useState({ name: "", startDate: "", endDate: "" });
   const [showNewTrip, setShowNewTrip] = useState(false);
   const [draftDay, setDraftDay] = useState<string | null>(null);
-  const [itemDraft, setItemDraft] = useState({ title: "", startTime: "", location: "", notes: "" });
+  const [itemDraft, setItemDraft] = useState<ItemDraft>(EMPTY_DRAFT);
 
   const refresh = useCallback(async () => {
     const res = await fetch("/api/itinerary");
@@ -88,6 +120,11 @@ export function ItineraryBoard() {
   const tripItems = useMemo(() => (trip ? items.filter((i) => i.tripId === trip.id) : []), [items, trip]);
   const days = useMemo(() => (trip ? tripDays(trip, items) : []), [trip, items]);
 
+  // Computed with an explicit Asia/Manila boundary, so a laptop in another
+  // timezone rolls the day over at the same moment this phone does.
+  const today = todayKey();
+  const dayPlans = useMemo(() => planDays(days, tripItems, today), [days, tripItems, today]);
+
   const addTrip = async () => {
     const name = tripDraft.name.trim();
     if (!name) return;
@@ -131,15 +168,29 @@ export function ItineraryBoard() {
           startTime: itemDraft.startTime || null,
           location: itemDraft.location || null,
           notes: itemDraft.notes || "",
+          tag: itemDraft.tag,
+          mealKind: itemDraft.tag === "food" ? itemDraft.mealKind : null,
           sortOrder,
         }),
       }),
     );
     if (ok) {
-      setItemDraft({ title: "", startTime: "", location: "", notes: "" });
+      setItemDraft(EMPTY_DRAFT);
       setDraftDay(null);
       await refresh();
     }
+  };
+
+  const toggleDone = (item: ItineraryItem) => {
+    const done = !item.done;
+    setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, done } : i)));
+    void write(() =>
+      fetch("/api/itinerary", {
+        method: "PATCH",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ kind: "item", id: item.id, patch: { done } }),
+      }),
+    );
   };
 
   const removeItem = (item: ItineraryItem) => {
@@ -162,6 +213,7 @@ export function ItineraryBoard() {
   };
 
   const nights = trip ? tripNights(trip) : null;
+  const doneCount = tripItems.filter((i) => i.done).length;
 
   return (
     <div className="relative z-10 mx-auto flex min-h-screen max-w-4xl flex-col px-4 py-7 sm:px-6">
@@ -271,7 +323,7 @@ export function ItineraryBoard() {
                   ? `${dayLabel(trip.startDate)} – ${dayLabel(trip.endDate)}${nights ? ` · ${nights} night${nights === 1 ? "" : "s"}` : ""}`
                   : "No dates set"}
                 {" · "}
-                {tripItems.length} {tripItems.length === 1 ? "activity" : "activities"}
+                {doneCount}/{tripItems.length} done
               </p>
             </div>
             <button
@@ -284,142 +336,225 @@ export function ItineraryBoard() {
             </button>
           </div>
 
-          <div className="mt-4 flex flex-col gap-3">
-            {days.length === 0 && (
-              <p className="rounded-2xl border border-dashed border-[var(--border-hairline-strong)] py-10 text-center text-sm text-[var(--text-muted)]">
-                Set a start and end date on this trip to lay out its days.
-              </p>
-            )}
-
-            {days.map((day, index) => {
-              const dayItems = sortItems(tripItems.filter((i) => i.day === day));
-              return (
-                <section
-                  key={day}
-                  className="overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-white/85 backdrop-blur"
-                >
-                  <div className="flex items-center gap-2 px-4 pb-2 pt-3">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--series-1)] text-[11px] font-bold text-white">
-                      {index + 1}
-                    </span>
-                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">{dayLabel(day)}</h2>
-                    <span className="ml-auto text-xs text-[var(--text-muted)]">
-                      {dayItems.length || "nothing"} {dayItems.length === 1 ? "activity" : dayItems.length ? "activities" : "planned"}
-                    </span>
-                  </div>
-
-                  <ul>
-                    {dayItems.map((item) => {
-                      const href = item.location ? mapsUrl(item.location) : null;
-                      return (
-                        <li
-                          key={item.id}
-                          className="group flex items-start gap-3 border-t border-[var(--border-hairline)] px-4 py-3"
-                        >
-                          <span className="w-16 shrink-0 pt-0.5 text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
-                            {item.startTime ? timeLabel(item.startTime) : "—"}
-                          </span>
-
-                          <div className="min-w-0 flex-1">
-                            <p className="text-[15px] font-medium text-[var(--text-primary)]">{item.title}</p>
-                            {item.notes && (
-                              <p className="mt-0.5 whitespace-pre-line text-xs text-[var(--text-secondary)]">
-                                {item.notes}
-                              </p>
-                            )}
-                            {href && item.location && (
-                              // target=_blank so the app returns here afterwards;
-                              // noreferrer because this is an external destination.
-                              <a
-                                href={href}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="mt-1.5 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--series-1)_10%,white)] px-2.5 text-xs font-semibold text-[var(--series-1)]"
-                              >
-                                <MapPin size={13} />
-                                {locationLabel(item.location)}
-                              </a>
-                            )}
-                          </div>
-
-                          <button
-                            onClick={() => removeItem(item)}
-                            aria-label={`Remove ${item.title}`}
-                            className="shrink-0 rounded p-1 text-[var(--text-muted)] opacity-0 transition-opacity hover:text-[var(--status-critical)] focus:opacity-100 group-hover:opacity-100"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-
-                  {draftDay === day ? (
-                    <div className="flex flex-col gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-page)] p-3">
-                      <div className="flex gap-2">
-                        <input
-                          type="time"
-                          value={itemDraft.startTime}
-                          onChange={(e) => setItemDraft({ ...itemDraft, startTime: e.target.value })}
-                          aria-label="Start time"
-                          className="h-10 w-28 rounded-xl border border-[var(--border-hairline)] px-2 text-sm outline-none focus:border-[var(--series-1)]"
-                        />
-                        <input
-                          autoFocus
-                          value={itemDraft.title}
-                          onChange={(e) => setItemDraft({ ...itemDraft, title: e.target.value })}
-                          onKeyDown={(e) => e.key === "Enter" && addItem(day)}
-                          placeholder="Activity"
-                          className="h-10 min-w-0 flex-1 rounded-xl border border-[var(--border-hairline)] px-3 text-sm outline-none focus:border-[var(--series-1)]"
-                        />
-                      </div>
-                      <input
-                        value={itemDraft.location}
-                        onChange={(e) => setItemDraft({ ...itemDraft, location: e.target.value })}
-                        onKeyDown={(e) => e.key === "Enter" && addItem(day)}
-                        placeholder="Place name or paste a Google Maps link"
-                        className="h-10 rounded-xl border border-[var(--border-hairline)] px-3 text-sm outline-none focus:border-[var(--series-1)]"
-                      />
-                      <textarea
-                        value={itemDraft.notes}
-                        onChange={(e) => setItemDraft({ ...itemDraft, notes: e.target.value })}
-                        placeholder="Notes (optional)"
-                        rows={2}
-                        className="resize-y rounded-xl border border-[var(--border-hairline)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)]"
-                      />
-                      <div className="flex justify-end gap-2">
-                        <button
-                          onClick={() => setDraftDay(null)}
-                          className="h-10 rounded-xl px-3 text-sm font-medium text-[var(--text-secondary)]"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          onClick={() => addItem(day)}
-                          className="h-10 rounded-xl bg-[var(--series-1)] px-4 text-sm font-semibold text-white"
-                        >
-                          Add activity
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      onClick={() => {
-                        setDraftDay(day);
-                        setItemDraft({ title: "", startTime: "", location: "", notes: "" });
-                      }}
-                      className="flex min-h-[44px] w-full items-center gap-1.5 border-t border-[var(--border-hairline)] px-4 text-sm font-medium text-[var(--text-secondary)] active:bg-[var(--surface-page)]"
-                    >
-                      <Plus size={15} />
-                      Add activity
-                    </button>
-                  )}
-                </section>
-              );
-            })}
+          {/* View switch */}
+          <div className="mt-4 flex w-fit gap-1 rounded-xl border border-[var(--border-hairline)] bg-white/85 p-1 backdrop-blur">
+            {(["plan", "food"] as View[]).map((v) => (
+              <button
+                key={v}
+                onClick={() => setView(v)}
+                className={cn(
+                  "min-h-[36px] rounded-lg px-4 text-sm font-semibold transition-colors",
+                  view === v
+                    ? "bg-[var(--series-1)] text-white"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                )}
+              >
+                {v === "plan" ? "Itinerary" : "Food"}
+              </button>
+            ))}
           </div>
+
+          {view === "food" ? (
+            <FoodView
+              items={tripItems}
+              grouping={foodGrouping}
+              onGroupingChange={setFoodGrouping}
+              onToggleDone={toggleDone}
+              onRemove={removeItem}
+            />
+          ) : (
+            <div className="mt-4 flex flex-col gap-3">
+              {days.length === 0 && (
+                <p className="rounded-2xl border border-dashed border-[var(--border-hairline-strong)] py-10 text-center text-sm text-[var(--text-muted)]">
+                  Set a start and end date on this trip to lay out its days.
+                </p>
+              )}
+
+              {dayPlans.map((plan, index) => {
+                const total = plan.planned.length + plan.carriedOver.length;
+                const done = [...plan.planned, ...plan.carriedOver].filter((i) => i.done).length;
+                return (
+                  <section
+                    key={plan.day}
+                    className={cn(
+                      "overflow-hidden rounded-2xl border bg-white/85 backdrop-blur",
+                      plan.day === today
+                        ? "border-[var(--series-1)]"
+                        : "border-[var(--border-hairline)]",
+                    )}
+                  >
+                    <div className="flex items-center gap-2 px-4 pb-2 pt-3">
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--series-1)] text-[11px] font-bold text-white">
+                        {index + 1}
+                      </span>
+                      <h2 className="text-sm font-semibold text-[var(--text-primary)]">{dayLabel(plan.day)}</h2>
+                      {plan.day === today && (
+                        <span className="rounded-full bg-[var(--series-1)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                          Today
+                        </span>
+                      )}
+                      <span className="ml-auto text-xs text-[var(--text-muted)]">
+                        {total ? `${done}/${total} done` : "nothing planned"}
+                      </span>
+                    </div>
+
+                    <ul>
+                      {plan.planned.map((item) => (
+                        <ItemRow key={item.id} item={item} onToggleDone={toggleDone} onRemove={removeItem} />
+                      ))}
+                    </ul>
+
+                    {plan.carriedOver.length > 0 && (
+                      <>
+                        <div className="flex items-center gap-1.5 border-t border-[var(--border-hairline)] bg-[color-mix(in_srgb,var(--status-serious)_8%,white)] px-4 py-1.5">
+                          <CornerDownRight size={13} className="text-[var(--status-serious)]" />
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--status-serious)]">
+                            Carried over
+                          </span>
+                          <span className="text-[11px] text-[var(--text-muted)]">
+                            — unfinished, kept as backup
+                          </span>
+                        </div>
+                        <ul>
+                          {plan.carriedOver.map((item) => (
+                            <ItemRow
+                              key={item.id}
+                              item={item}
+                              onToggleDone={toggleDone}
+                              onRemove={removeItem}
+                              showDay
+                            />
+                          ))}
+                        </ul>
+                      </>
+                    )}
+
+                    {draftDay === plan.day ? (
+                      <ItemForm
+                        draft={itemDraft}
+                        onChange={setItemDraft}
+                        onCancel={() => setDraftDay(null)}
+                        onSubmit={() => addItem(plan.day)}
+                      />
+                    ) : (
+                      <button
+                        onClick={() => {
+                          setDraftDay(plan.day);
+                          setItemDraft(EMPTY_DRAFT);
+                        }}
+                        className="flex min-h-[44px] w-full items-center gap-1.5 border-t border-[var(--border-hairline)] px-4 text-sm font-medium text-[var(--text-secondary)] active:bg-[var(--surface-page)]"
+                      >
+                        <Plus size={15} />
+                        Add activity
+                      </button>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          )}
         </>
       )}
+    </div>
+  );
+}
+
+interface ItemFormProps {
+  draft: ItemDraft;
+  onChange: (draft: ItemDraft) => void;
+  onCancel: () => void;
+  onSubmit: () => void;
+}
+
+/** The add-an-activity form: time, tag, title, location, notes. */
+function ItemForm({ draft, onChange, onCancel, onSubmit }: ItemFormProps) {
+  const inputClass =
+    "h-10 rounded-xl border border-[var(--border-hairline)] px-3 text-sm outline-none focus:border-[var(--series-1)]";
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-page)] p-3">
+      <div className="flex gap-2">
+        {/* A select, not <input type="time">: step=1800 only nudges the
+            spinner, whereas these are the only times that exist. */}
+        <select
+          value={draft.startTime}
+          onChange={(e) => onChange({ ...draft, startTime: e.target.value })}
+          aria-label="Start time"
+          className={cn(inputClass, "w-28 shrink-0 bg-white")}
+        >
+          <option value="">No time</option>
+          {timeOptionsFor(draft.startTime || null).map((slot) => (
+            <option key={slot} value={slot}>
+              {timeLabel(slot)}
+            </option>
+          ))}
+        </select>
+        <input
+          autoFocus
+          value={draft.title}
+          onChange={(e) => onChange({ ...draft, title: e.target.value })}
+          onKeyDown={(e) => e.key === "Enter" && onSubmit()}
+          placeholder="Activity"
+          className={cn(inputClass, "min-w-0 flex-1")}
+        />
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <div className="flex gap-1 rounded-xl border border-[var(--border-hairline)] bg-white p-1">
+          {ITEM_TAGS.map((tag) => (
+            <button
+              key={tag}
+              onClick={() => onChange({ ...draft, tag })}
+              className={cn(
+                "min-h-[32px] rounded-lg px-3 text-xs font-semibold transition-colors",
+                draft.tag === tag
+                  ? "bg-[var(--series-1)] text-white"
+                  : "text-[var(--text-secondary)]",
+              )}
+            >
+              {TAG_LABEL[tag]}
+            </button>
+          ))}
+        </div>
+
+        {draft.tag === "food" && (
+          <select
+            value={draft.mealKind}
+            onChange={(e) => onChange({ ...draft, mealKind: e.target.value as MealKind })}
+            aria-label="Meal kind"
+            className={cn(inputClass, "bg-white")}
+          >
+            {MEAL_KINDS.map((kind) => (
+              <option key={kind} value={kind}>
+                {MEAL_LABEL[kind]}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      <input
+        value={draft.location}
+        onChange={(e) => onChange({ ...draft, location: e.target.value })}
+        onKeyDown={(e) => e.key === "Enter" && onSubmit()}
+        placeholder="Place name or paste a Google Maps link"
+        className={inputClass}
+      />
+      <textarea
+        value={draft.notes}
+        onChange={(e) => onChange({ ...draft, notes: e.target.value })}
+        placeholder="Notes (optional)"
+        rows={2}
+        className="resize-y rounded-xl border border-[var(--border-hairline)] px-3 py-2 text-sm outline-none focus:border-[var(--series-1)]"
+      />
+      <div className="flex justify-end gap-2">
+        <button onClick={onCancel} className="h-10 rounded-xl px-3 text-sm font-medium text-[var(--text-secondary)]">
+          Cancel
+        </button>
+        <button onClick={onSubmit} className="h-10 rounded-xl bg-[var(--series-1)] px-4 text-sm font-semibold text-white">
+          Add activity
+        </button>
+      </div>
     </div>
   );
 }

@@ -31,7 +31,7 @@ Single-user personal dashboard. Next.js 15 (App Router) + TypeScript + Tailwind 
 | `/tasks` | Daily Tasks — month grid of recurring habits (daily/weekly/monthly) + one-off list with deadlines, consistency stats | `src/components/tasks/*` |
 | `/games/wheel-of-topics` | Speaking practice wheel (Web Audio, no files). No hub card — reached from its Daily Task, which passes `?from=/tasks` so the back link returns there | `src/components/wheel/*` |
 | `/ideas` | Idea board kanban | `src/components/ideas/idea-board.tsx` |
-| `/itinerary` | Trip planner — days derived from the trip's start/end dates, activities with optional time, notes and a location that opens in Google Maps | `src/components/itinerary/itinerary-board.tsx` |
+| `/itinerary` | Trip planner — days derived from the trip's start/end dates; activities tagged Activity or Food, tickable, with a location that opens in Google Maps. Food view regroups by date/location/meal | `src/components/itinerary/itinerary-board.tsx` |
 | `/login` | Shared-password sign-in; `?next=` returns you where you came from | `src/components/auth/login-form.tsx` |
 
 Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps.ts` (add an entry to add a card).
@@ -96,6 +96,16 @@ Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps
 - **One-offs are not a grid** — no period to repeat. They get optional deadlines (`tasks.due_date`), sort soonest-first, disappear from the list when ticked (recoverable under "Completed"), and colour red when overdue or due today, orange when due tomorrow.
 - **The activity/best-day figures bucket on `completed_at`, not `period_start`** — a weekly task ticked on Thursday carries a Monday key, and counting that would mark Monday active when nothing happened.
 - **Known open issues:** the cadence re-key deletes before inserting with no transaction, reads at most 1000 completions before deleting all of them, and runs before the task update. Fixing it properly means moving it into a Postgres function so it's atomic.
+
+## Itinerary rules (`/itinerary`)
+
+- **Days are derived, never stored.** A trip's days come from its start/end dates, so moving a trip a week later doesn't rewrite a day table. An activity carries the date it happens on.
+- **Trips archive, never delete** (`trips.archived`) — deleting one cascades its whole itinerary away. Activities *are* deletable; they carry no history worth keeping.
+- **`done` is a plain boolean here, unlike Daily Tasks.** Tasks recur, so "done" is only meaningful per period and needs `task_completions`. An itinerary item happens once — there is no second occurrence to key on. `done_at` is stamped on tick and cleared on untick, so it never describes a row that isn't done.
+- **Carry-over is a display rule, not a write.** An unfinished item whose day has passed is shown under "Carried over" on the first day that hasn't passed, and hidden from its original day so it isn't double-counted. The stored `day` never changes — a timezone slip can therefore mis-*display* an item but can't corrupt a real date. Ticking it done returns it to the day it was actually planned for. A trip entirely in the past gathers its leftovers on its last day rather than dropping them.
+- **The day boundary is `Asia/Manila`** (`todayKey()`, reusing `todayInAppZone` from tasks), not the device clock — same reason as Daily Tasks.
+- **Start times are half-hourly**, enforced with a `<select>` of the 48 valid slots. `<input type="time" step="1800">` would not do it: `step` only moves the spinner, and a typed `14:07` still passes. `timeOptionsFor()` keeps an existing off-grid time selectable so editing a row can't silently round it.
+- **`tag` is a fixed vocabulary** (`activity` | `food`) with a DB check constraint, not free text — the Food view filters on it, and a typo'd tag would silently drop a restaurant out of that view. `meal_kind` (breakfast/lunch/dinner/snack) is only set on food, cleared when an item is retagged, and constrained both in the route and in the database.
 
 ## Removed features
 
