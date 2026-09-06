@@ -18,6 +18,7 @@ export interface ItemDraft {
   /** "HH:MM" 24h, or "" for none. */
   startTime: string;
   location: string;
+  mapUrl: string;
   area: string;
   notes: string;
   tag: ItemTag;
@@ -30,6 +31,7 @@ export const EMPTY_DRAFT: ItemDraft = {
   title: "",
   startTime: "",
   location: "",
+  mapUrl: "",
   area: "",
   notes: "",
   tag: "activity",
@@ -42,6 +44,7 @@ export function draftFromItem(item: {
   title: string;
   startTime: string | null;
   location: string | null;
+  mapUrl: string | null;
   area: string | null;
   notes: string;
   tag: ItemTag;
@@ -52,6 +55,7 @@ export function draftFromItem(item: {
     title: item.title,
     startTime: item.startTime ?? "",
     location: item.location ?? "",
+    mapUrl: item.mapUrl ?? "",
     area: item.area ?? "",
     notes: item.notes,
     tag: item.tag,
@@ -181,7 +185,17 @@ export function ItemForm({
         value={draft.location}
         onChange={(e) => set({ location: e.target.value })}
         onKeyDown={(e) => e.key === "Enter" && onSubmit()}
-        placeholder="Place name or paste a Google Maps link"
+        placeholder="Place name"
+        className={INPUT}
+      />
+      {/* Optional. With no link the name is searched on Google Maps, so
+          filling either one is enough to get a working button. */}
+      <input
+        value={draft.mapUrl}
+        onChange={(e) => set({ mapUrl: e.target.value })}
+        onKeyDown={(e) => e.key === "Enter" && onSubmit()}
+        placeholder="Google Maps link (optional)"
+        inputMode="url"
         className={INPUT}
       />
       <textarea
