@@ -37,14 +37,16 @@ export const rowToTrip = (r: TripRow): Trip => ({
 export interface ItineraryItem {
   id: string;
   tripId: string;
-  /** yyyy-mm-dd */
-  day: string;
+  /** yyyy-mm-dd, or null for something you want to do but haven't dated yet. */
+  day: string | null;
   /** "HH:MM", or null for an unscheduled activity. */
   startTime: string | null;
   title: string;
   notes: string;
   /** A place name or a pasted Google Maps URL. */
   location: string | null;
+  /** Free-text geo tag: "Tokyo", "Shinjuku". Grouped on, not linked. */
+  area: string | null;
   tag: ItemTag;
   /** Only ever set on a food item; null on an activity. */
   mealKind: MealKind | null;
@@ -55,11 +57,12 @@ export interface ItineraryItem {
 export interface ItineraryItemRow {
   id: string;
   trip_id: string;
-  day: string;
+  day: string | null;
   start_time: string | null;
   title: string;
   notes: string;
   location: string | null;
+  area: string | null;
   tag: string;
   meal_kind: string | null;
   done: boolean;
@@ -75,6 +78,7 @@ export const rowToItem = (r: ItineraryItemRow): ItineraryItem => ({
   title: r.title,
   notes: r.notes ?? "",
   location: r.location,
+  area: r.area,
   tag: isItemTag(r.tag) ? r.tag : "activity",
   mealKind: isMealKind(r.meal_kind) ? r.meal_kind : null,
   done: Boolean(r.done),
@@ -139,7 +143,14 @@ export function tripDays(trip: Trip, items: ItineraryItem[]): string[] {
     }
     return days;
   }
-  return Array.from(new Set(items.filter((i) => i.tripId === trip.id).map((i) => i.day))).sort();
+  return Array.from(
+    new Set(
+      items
+        .filter((i) => i.tripId === trip.id)
+        .map((i) => i.day)
+        .filter((d): d is string => d !== null),
+    ),
+  ).sort();
 }
 
 /** Timed activities first in clock order, then untimed ones by their own order. */
@@ -199,31 +210,53 @@ export function isMealKind(value: unknown): value is MealKind {
 /* ------------------------------------------------------- time (30 min) --- */
 
 /**
- * The only start times an activity can have: every half hour.
+ * Start times are picked as three parts — hour, minute, AM/PM — so each can be
+ * changed on its own, the way <input type="time"> behaves.
  *
- * A <select> rather than <input type="time"> with step=1800, because step is
- * advisory — it moves the spinner arrows but a typed "14:07" still passes.
- * Restricting the options is the only way the increment actually holds.
+ * Only the MINUTE is constrained, to :00 and :30. Doing this with
+ * <input type="time" step="1800"> would not hold: step only moves the spinner
+ * arrows, and a typed "14:07" still passes validation.
  */
-export const TIME_SLOTS: string[] = Array.from({ length: 48 }, (_, i) => {
-  const h = Math.floor(i / 2);
-  const m = i % 2 === 0 ? "00" : "30";
-  return `${String(h).padStart(2, "0")}:${m}`;
-});
+export const HOURS_12 = Array.from({ length: 12 }, (_, i) => i + 1);
+export const MINUTES = ["00", "30"];
+export type Meridiem = "AM" | "PM";
+export const MERIDIEMS: Meridiem[] = ["AM", "PM"];
 
-/** True for a time already on the half-hour grid. */
-export function isTimeSlot(time: string): boolean {
-  return TIME_SLOTS.includes(time);
+export interface TimeParts {
+  hour12: number;
+  minute: string;
+  meridiem: Meridiem;
+}
+
+/** Split "14:30" into { hour12: 2, minute: "30", meridiem: "PM" }. */
+export function splitTime(time: string): TimeParts | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(time.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  if (h > 23 || Number(m[2]) > 59) return null;
+  return {
+    hour12: h % 12 === 0 ? 12 : h % 12,
+    minute: m[2],
+    meridiem: h >= 12 ? "PM" : "AM",
+  };
+}
+
+/** The inverse: 2, "30", "PM" -> "14:30". */
+export function joinTime({ hour12, minute, meridiem }: TimeParts): string {
+  const base = hour12 % 12;
+  const h = meridiem === "PM" ? base + 12 : base;
+  return `${String(h).padStart(2, "0")}:${minute}`;
 }
 
 /**
- * The options to show for a stored value, keeping an off-grid time (set before
- * this rule existed, or by an API call) selectable rather than silently
- * rewriting it to the nearest slot the moment the row is edited.
+ * Minute options for a stored value. An existing off-grid minute (a row saved
+ * before this rule, or written by an API call) stays selectable, so opening
+ * the editor cannot silently round someone's 9:20 to 9:30.
  */
-export function timeOptionsFor(current: string | null): string[] {
-  if (current && !isTimeSlot(current)) return [current, ...TIME_SLOTS].sort();
-  return TIME_SLOTS;
+export function minuteOptionsFor(current: string | null): string[] {
+  const parts = current ? splitTime(current) : null;
+  if (parts && !MINUTES.includes(parts.minute)) return [...MINUTES, parts.minute].sort();
+  return MINUTES;
 }
 
 /* -------------------------------------------------------- carry-over ----- */
@@ -266,23 +299,31 @@ export interface DayPlan {
  */
 export function planDays(days: string[], items: ItineraryItem[], today: string = todayKey()): DayPlan[] {
   const target = carryOverTarget(days, today);
-  const isCarried = (i: ItineraryItem) => !i.done && i.day < today && days.includes(i.day) && i.day !== target;
+  // Undated items are not on the board at all — there is no day to carry them
+  // from or to. They live in the Food view until a day is chosen.
+  const dated = items.filter((i): i is ItineraryItem & { day: string } => i.day !== null);
+  const isCarried = (i: ItineraryItem & { day: string }) =>
+    !i.done && i.day < today && days.includes(i.day) && i.day !== target;
 
   return days.map((day) => ({
     day,
-    planned: sortItems(items.filter((i) => i.day === day && !isCarried(i))),
-    carriedOver: day === target ? sortItems(items.filter(isCarried)) : [],
+    planned: sortItems(dated.filter((i) => i.day === day && !isCarried(i))),
+    carriedOver: day === target ? sortItems(dated.filter(isCarried)) : [],
   }));
 }
 
 /* ------------------------------------------------------------- food ------ */
 
-export type FoodGrouping = "date" | "location" | "meal";
+/** Label for food with no day chosen yet. Sorted last in every grouping. */
+export const NO_DATE = "No date yet";
+
+export type FoodGrouping = "date" | "location" | "meal" | "area";
 
 export const FOOD_GROUPINGS: { value: FoodGrouping; label: string }[] = [
   { value: "date", label: "Date" },
   { value: "location", label: "Location" },
   { value: "meal", label: "Meal" },
+  { value: "area", label: "Area" },
 ];
 
 export interface FoodGroup {
@@ -307,23 +348,39 @@ export function groupFood(items: ItineraryItem[], grouping: FoodGrouping): FoodG
       .filter((g) => g.items.length > 0);
   }
 
-  if (grouping === "location") {
-    const buckets = new Map<string, ItineraryItem[]>();
-    for (const item of food) {
-      // Group on the readable label, so the same place pasted once as a name
-      // and once as a Maps link does not split into two buckets by accident.
-      const key = item.location ? locationLabel(item.location) : "No location";
-      buckets.set(key, [...(buckets.get(key) ?? []), item]);
-    }
-    return [...buckets.entries()]
-      .sort(([a], [b]) => (a === "No location" ? 1 : b === "No location" ? -1 : a.localeCompare(b)))
-      .map(([key, items]) => ({ key, label: key, items: sortItems(items) }));
+  if (grouping === "area") {
+    return bucketBy(food, (i) => i.area?.trim() || "No area", "No area");
   }
 
-  const days = [...new Set(food.map((i) => i.day))].sort();
-  return days.map((day) => ({
-    key: day,
-    label: dayLabel(day),
-    items: sortItems(food.filter((i) => i.day === day)),
+  if (grouping === "location") {
+    // Group on the readable label, so the same place pasted once as a name
+    // and once as a Maps link does not split into two buckets by accident.
+    return bucketBy(food, (i) => (i.location ? locationLabel(i.location) : "No location"), "No location");
+  }
+
+  return bucketBy(food, (i) => i.day ?? NO_DATE, NO_DATE).map((g) => ({
+    ...g,
+    label: g.key === NO_DATE ? NO_DATE : dayLabel(g.key),
   }));
+}
+
+/** Bucket items by a key, sorting the "missing" bucket last. */
+function bucketBy(
+  items: ItineraryItem[],
+  keyOf: (item: ItineraryItem) => string,
+  emptyKey: string,
+): FoodGroup[] {
+  const buckets = new Map<string, ItineraryItem[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    buckets.set(key, [...(buckets.get(key) ?? []), item]);
+  }
+  return [...buckets.entries()]
+    .sort(([a], [b]) => (a === emptyKey ? 1 : b === emptyKey ? -1 : a.localeCompare(b)))
+    .map(([key, group]) => ({ key, label: key, items: sortItems(group) }));
+}
+
+/** Areas already used on a trip, for the add/edit form's suggestions. */
+export function tripAreas(items: ItineraryItem[]): string[] {
+  return [...new Set(items.map((i) => i.area?.trim()).filter((a): a is string => Boolean(a)))].sort();
 }
