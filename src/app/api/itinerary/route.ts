@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
-import { rowToItem, rowToTrip, type ItineraryItemRow, type TripRow } from "@/lib/itinerary";
+import {
+  isItemTag,
+  isMealKind,
+  rowToItem,
+  rowToTrip,
+  type ItineraryItemRow,
+  type TripRow,
+} from "@/lib/itinerary";
 
 /**
  * Trips and their activities. GET returns both in one round trip; the page
@@ -21,7 +28,7 @@ export async function GET() {
     supabase.from("trips").select("id, name, start_date, end_date, notes, archived, sort_order").order("sort_order"),
     supabase
       .from("itinerary_items")
-      .select("id, trip_id, day, start_time, title, notes, location, sort_order")
+      .select("id, trip_id, day, start_time, title, notes, location, tag, meal_kind, done, sort_order")
       .order("day"),
   ]);
 
@@ -72,6 +79,10 @@ export async function POST(req: Request) {
       title,
       notes: typeof body.notes === "string" ? body.notes : "",
       location: typeof body.location === "string" && body.location.trim() ? body.location.trim() : null,
+      tag: isItemTag(body.tag) ? body.tag : "activity",
+      // A meal kind only means anything on a food item; drop it otherwise so
+      // it cannot linger if the item is later retagged.
+      meal_kind: isItemTag(body.tag) && body.tag === "food" && isMealKind(body.mealKind) ? body.mealKind : null,
       sort_order: typeof body.sortOrder === "number" ? body.sortOrder : 0,
     };
     const { error } = await supabase.from("itinerary_items").insert(row);
@@ -118,6 +129,20 @@ export async function PATCH(req: Request) {
   else if (typeof patch.startTime === "string" && HH_MM.test(patch.startTime)) update.start_time = patch.startTime;
   if (typeof patch.day === "string" && ISO_DATE.test(patch.day)) update.day = patch.day;
   if (typeof patch.sortOrder === "number") update.sort_order = patch.sortOrder;
+  if (isItemTag(patch.tag)) {
+    update.tag = patch.tag;
+    // Retagging to an activity clears the meal kind, keeping the DB check
+    // constraint's rule (meal_kind only on food) true from the app side too.
+    if (patch.tag === "activity") update.meal_kind = null;
+  }
+  if (patch.mealKind === null) update.meal_kind = null;
+  else if (isMealKind(patch.mealKind)) update.meal_kind = patch.mealKind;
+  if (typeof patch.done === "boolean") {
+    update.done = patch.done;
+    // Stamped on tick, cleared on untick, so done_at never describes a row
+    // that is no longer done.
+    update.done_at = patch.done ? new Date().toISOString() : null;
+  }
 
   if (Object.keys(update).length === 0) {
     return NextResponse.json({ error: "No updatable fields." }, { status: 400 });
