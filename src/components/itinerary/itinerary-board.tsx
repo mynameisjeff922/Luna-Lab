@@ -112,9 +112,15 @@ export function ItineraryBoard() {
 
   // Undated activities sit in their own bucket under the days. Undated food
   // lives in the Food view instead, which is where food is collected.
+  //
+  // Items dated OUTSIDE the trip's range land here too. Shortening a trip
+  // leaves them pointing at a day the board no longer draws, and without this
+  // they would render nowhere at all — still counted in the header, still in
+  // the API response, but invisible and so impossible to re-date. Food in that
+  // state stays reachable under its date in the Food view.
   const unscheduled = useMemo(
-    () => tripItems.filter((i) => i.day === null && i.tag !== "food"),
-    [tripItems],
+    () => tripItems.filter((i) => i.tag !== "food" && (i.day === null || !days.includes(i.day))),
+    [tripItems, days],
   );
 
   const closeForms = () => {
@@ -177,6 +183,7 @@ export function ItineraryBoard() {
     title: draft.title.trim(),
     startTime: draft.startTime || null,
     location: draft.location || null,
+    mapUrl: draft.mapUrl || null,
     area: draft.area || null,
     notes: draft.notes || "",
     tag: draft.tag,
@@ -294,7 +301,7 @@ export function ItineraryBoard() {
         </Link>
         <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Itinerary</h1>
         <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
-          Plan a trip day by day. Tap a location to open it in Google Maps.
+          Plan a trip day by day. Tap a place to open it in Google Maps.
         </p>
       </header>
 
@@ -540,9 +547,9 @@ export function ItineraryBoard() {
 
                     {plan.carriedOver.length > 0 && (
                       <>
-                        <div className="flex items-center gap-1.5 border-t border-[var(--border-hairline)] bg-[color-mix(in_srgb,var(--status-serious)_8%,white)] px-4 py-1.5">
-                          <CornerDownRight size={13} className="text-[var(--status-serious)]" />
-                          <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--status-serious)]">
+                        <div className="flex items-center gap-1.5 border-t border-[var(--border-hairline)] bg-[color-mix(in_srgb,var(--series-7)_8%,white)] px-4 py-1.5">
+                          <CornerDownRight size={13} className="text-[var(--series-7)]" />
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--series-7)]">
                             Carried over
                           </span>
                           <span className="text-[11px] text-[var(--text-muted)]">— unfinished, kept as backup</span>
@@ -624,6 +631,9 @@ export function ItineraryBoard() {
                         onEdit={startEdit}
                         onDayChange={changeDay}
                         days={days}
+                        // Shows "No day yet", or the out-of-range date that
+                        // stranded it here.
+                        showDay
                       />
                     ),
                   )}

@@ -44,9 +44,11 @@ export const APPS: AppCard[] = [
   },
   {
     title: "Itinerary",
-    description: "Plan trips day by day — tap a location to open it in Google Maps.",
+    description: "Plan trips day by day — tap a place to open it in Google Maps.",
     href: "/itinerary",
     icon: Map,
-    gradient: "linear-gradient(135deg, #e8734d 0%, #c9502a 50%, #8a2f10 100%)",
+    // Sakura into plum into sumi indigo. Distinct from the blue dashboard,
+    // purple tasks and teal ideas cards it sits beside.
+    gradient: "linear-gradient(135deg, #e79ab4 0%, #9c4f7d 50%, #2f2350 100%)",
   },
 ];
