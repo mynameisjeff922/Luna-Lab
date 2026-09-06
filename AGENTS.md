@@ -111,7 +111,7 @@ Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps
 - **Items dated outside the trip's range must still render.** Shortening a trip strands its items on days the board no longer draws; they stay in the API response and in the header count, so without somewhere to go they are invisible and impossible to re-date. Non-food strays fall into the Unscheduled bucket labelled with their date; stray food stays reachable under its date in the Food view.
 - **Everything is editable in place** via `ItemForm`, shared by the add and edit paths so both write the same shape (`itemBody`). Trips are editable too (name and dates).
 - **Row actions must not be hover-only.** There is no hover on a phone, so edit and delete are always visible below `sm` and only hover-revealed above it.
-- **`tag` is a fixed vocabulary** (`activity` | `food`) with a DB check constraint, not free text — the Food view filters on it, and a typo'd tag would silently drop a restaurant out of that view. `meal_kind` (breakfast/lunch/dinner/snack) is only set on food, cleared when an item is retagged, and constrained both in the route and in the database.
+- **`tag` is a fixed vocabulary** (`activity` | `food`) with a DB check constraint, not free text — the Food view filters on it, and a typo'd tag would silently drop a restaurant out of that view. `meal_kind` is just `meal` | `snack` (breakfast/lunch/dinner were collapsed into `meal` in 0013 — more precision than a trip needs); it is only set on food, cleared when an item is retagged, and constrained both in the route and in the database. The route drops an unrecognised kind to null rather than passing it through, so a stale value can't reach the check constraint.
 
 ## Removed features
 
