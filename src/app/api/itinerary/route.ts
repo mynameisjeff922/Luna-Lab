@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase, selectAll } from "@/lib/supabase";
 import {
   isItemTag,
   isMealKind,
@@ -24,20 +24,38 @@ const HH_MM = /^\d{2}:\d{2}$/;
 export async function GET() {
   const supabase = getSupabase();
 
+  // Both queries page. PostgREST caps a response at 1000 rows and gives no
+  // sign that it truncated, so an unpaged select would quietly start dropping
+  // items off the end of a long trip while the board carried on rendering.
+  //
+  // Each orders by id as a tiebreaker: sort_order and day both have ties, and
+  // day is nullable besides. Paging over an unstable order can repeat a row on
+  // one page and skip it on the next.
   const [trips, items] = await Promise.all([
-    supabase.from("trips").select("id, name, start_date, end_date, notes, archived, sort_order").order("sort_order"),
-    supabase
-      .from("itinerary_items")
-      .select("id, trip_id, day, start_time, title, notes, location, map_url, area, tag, meal_kind, done, sort_order")
-      .order("day"),
+    selectAll<TripRow>((from, to) =>
+      supabase
+        .from("trips")
+        .select("id, name, start_date, end_date, notes, archived, sort_order")
+        .order("sort_order")
+        .order("id")
+        .range(from, to),
+    ),
+    selectAll<ItineraryItemRow>((from, to) =>
+      supabase
+        .from("itinerary_items")
+        .select("id, trip_id, day, start_time, title, notes, location, map_url, area, tag, meal_kind, done, sort_order")
+        .order("day")
+        .order("id")
+        .range(from, to),
+    ),
   ]);
 
   if (trips.error) return NextResponse.json({ error: trips.error.message }, { status: 500 });
   if (items.error) return NextResponse.json({ error: items.error.message }, { status: 500 });
 
   return NextResponse.json({
-    trips: (trips.data as TripRow[]).map(rowToTrip),
-    items: (items.data as ItineraryItemRow[]).map(rowToItem),
+    trips: trips.data.map(rowToTrip),
+    items: items.data.map(rowToItem),
   });
 }
 
@@ -145,9 +163,11 @@ export async function PATCH(req: Request) {
   if (typeof patch.sortOrder === "number") update.sort_order = patch.sortOrder;
   if (isItemTag(patch.tag)) {
     update.tag = patch.tag;
-    // Retagging to an activity clears the meal kind, keeping the DB check
-    // constraint's rule (meal_kind only on food) true from the app side too.
-    if (patch.tag === "activity") update.meal_kind = null;
+    // Retagging to anything but food clears the meal kind, keeping the DB
+    // check constraint's rule (meal_kind only on food) true from the app side
+    // too. Written as "not food" rather than naming the other tags, so adding
+    // a fourth tag later cannot silently leave a stale meal kind behind.
+    if (patch.tag !== "food") update.meal_kind = null;
   }
   if (patch.mealKind === null) update.meal_kind = null;
   else if (isMealKind(patch.mealKind)) update.meal_kind = patch.mealKind;

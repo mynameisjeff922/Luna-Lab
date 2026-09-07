@@ -81,6 +81,12 @@ interface ItemFormProps {
 const INPUT =
   "h-10 rounded-xl border border-[var(--border-hairline)] bg-white px-3 text-sm outline-none focus:border-[var(--series-1)]";
 
+const PLACEHOLDER: Record<ItemTag, string> = {
+  activity: "Activity",
+  food: "Restaurant or dish",
+  shopping: "Something to buy",
+};
+
 /** The add/edit form for an activity or a meal. */
 export function ItemForm({
   draft,
@@ -95,6 +101,12 @@ export function ItemForm({
   const listId = useId();
   const set = (patch: Partial<ItemDraft>) => onChange({ ...draft, ...patch });
 
+  // A thing to buy has no day and no time — "buy a rice cooker in Akihabara"
+  // is not a plan to do it at 2:30 on the 23rd. Those controls are hidden
+  // rather than disabled, because an empty control you cannot use is just
+  // clutter on a phone.
+  const isShopping = draft.tag === "shopping";
+
   return (
     <div className="flex flex-col gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-page)] p-3">
       <input
@@ -102,7 +114,7 @@ export function ItemForm({
         value={draft.title}
         onChange={(e) => set({ title: e.target.value })}
         onKeyDown={(e) => e.key === "Enter" && onSubmit()}
-        placeholder={draft.tag === "food" ? "Restaurant or dish" : "Activity"}
+        placeholder={PLACEHOLDER[draft.tag]}
         className={INPUT}
       />
 
@@ -141,7 +153,7 @@ export function ItemForm({
         )}
       </div>
 
-      {days && (
+      {days && !isShopping && (
         <label className="flex flex-wrap items-center gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Day</span>
           <select
@@ -162,10 +174,12 @@ export function ItemForm({
         </label>
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Time</span>
-        <TimePicker value={draft.startTime} onChange={(startTime) => set({ startTime })} />
-      </div>
+      {!isShopping && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Time</span>
+          <TimePicker value={draft.startTime} onChange={(startTime) => set({ startTime })} />
+        </div>
+      )}
 
       <input
         value={draft.area}
@@ -185,7 +199,7 @@ export function ItemForm({
         value={draft.location}
         onChange={(e) => set({ location: e.target.value })}
         onKeyDown={(e) => e.key === "Enter" && onSubmit()}
-        placeholder="Place name"
+        placeholder={isShopping ? "Store name (optional)" : "Place name"}
         className={INPUT}
       />
       {/* Optional. With no link the name is searched on Google Maps, so
