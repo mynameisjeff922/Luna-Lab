@@ -21,6 +21,8 @@ interface ItemRowProps {
   showDay?: boolean;
   /** Shopping items have no time, so the column would be a permanent dash. */
   showTime?: boolean;
+  /** Off under an area heading, where the chip would just repeat it. */
+  showArea?: boolean;
   /** When given, the row offers a day picker — used to schedule undated food. */
   days?: string[];
   onDayChange?: (item: ItineraryItem, day: string | null) => void;
@@ -34,6 +36,7 @@ export function ItemRow({
   onEdit,
   showDay = false,
   showTime = true,
+  showArea = true,
   days,
   onDayChange,
 }: ItemRowProps) {
@@ -88,7 +91,7 @@ export function ItemRow({
               {item.mealKind ? MEAL_LABEL[item.mealKind] : "Food"}
             </span>
           )}
-          {item.area && (
+          {showArea && item.area && (
             <span className="rounded-full bg-[color-mix(in_srgb,var(--series-5)_14%,white)] px-2 py-0.5 font-medium text-[var(--series-5)]">
               {item.area}
             </span>

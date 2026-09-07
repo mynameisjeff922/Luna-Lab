@@ -445,7 +445,7 @@ export function groupFood(items: ItineraryItem[], grouping: FoodGrouping): FoodG
   }
 
   if (grouping === "area") {
-    return bucketBy(food, (i) => i.area?.trim() || "No area", "No area");
+    return groupByArea(food);
   }
 
   if (grouping === "location") {
@@ -474,6 +474,20 @@ function bucketBy(
   return [...buckets.entries()]
     .sort(([a], [b]) => (a === emptyKey ? 1 : b === emptyKey ? -1 : a.localeCompare(b)))
     .map(([key, group]) => ({ key, label: key, items: sortItems(group) }));
+}
+
+/** Label for an item with no area yet. Sorted last, the same way NO_DATE is. */
+export const NO_AREA = "No area";
+
+/**
+ * Items bucketed by area, alphabetically, with the untagged ones last.
+ *
+ * One definition, used by the Food view's Area grouping, the Unscheduled
+ * bucket and the shopping list — "Shinjuku" must mean the same bucket in all
+ * three, and area is free text, so the trimming rule has to live in one place.
+ */
+export function groupByArea(items: ItineraryItem[]): FoodGroup[] {
+  return bucketBy(items, (i) => i.area?.trim() || NO_AREA, NO_AREA);
 }
 
 /** Areas already used on a trip, for the add/edit form's suggestions. */
