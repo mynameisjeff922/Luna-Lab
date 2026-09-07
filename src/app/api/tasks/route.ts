@@ -2,13 +2,10 @@ import { NextResponse } from "next/server";
 import { getSupabase, selectAll } from "@/lib/supabase";
 import {
   isCadence,
-  periodStartFor,
   rowToCompletion,
   rowToSubtask,
   rowToSubtaskCompletion,
   rowToTask,
-  todayInAppZone,
-  type Cadence,
   type CompletionRow,
   type SubtaskCompletionRow,
   type SubtaskRow,
@@ -148,69 +145,42 @@ export async function PATCH(req: Request) {
 
   // A cadence change reinterprets every existing completion: a daily task done
   // on a Tuesday is keyed to that date, but as a weekly task the lookup asks
-  // for that week's Monday and would silently find nothing. Re-key the history
-  // to the new cadence so it keeps counting.
+  // for that week's Monday and would silently find nothing. So the history has
+  // to be rebuilt, and the rebuild has to be all-or-nothing.
+  //
+  // rekey_task_cadence (migration 0016) does the whole thing in one
+  // transaction: it locks the task, rebuilds its completions AND its subtasks'
+  // completions, and applies the cadence. Previously this was a read, a
+  // delete-everything and an insert as three separate requests, so a failure
+  // between the last two emptied the history outright, and a tick arriving
+  // mid-flight was deleted without being re-keyed. Neither is reachable now —
+  // the database either commits all of it or none of it.
   let rekeyed = 0;
+  let subtaskRekeyed = 0;
   if (typeof update.cadence === "string") {
-    const current = await supabase.from("tasks").select("cadence").eq("id", id).maybeSingle();
-    if (current.error) return NextResponse.json({ error: current.error.message }, { status: 500 });
+    const { data, error } = await supabase.rpc("rekey_task_cadence", {
+      p_task_id: id,
+      p_cadence: update.cadence,
+    });
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-    if (current.data && current.data.cadence !== update.cadence) {
-      const nextCadence = update.cadence as Cadence;
-      // This MUST page. Everything read here is deleted and rewritten below,
-      // so a plain select would read the first 1000 completions, delete all
-      // of them however many there are, and re-insert only the 1000 it saw —
-      // permanently destroying the rest of a history this app is otherwise
-      // careful never to delete.
-      const existing = await selectAll<{ period_start: string; completed_at: string | null }>((from, to) =>
-        supabase
-          .from("task_completions")
-          .select("period_start, completed_at")
-          .eq("task_id", id)
-          .order("period_start")
-          .order("id")
-          .range(from, to),
-      );
-      if (existing.error) return NextResponse.json({ error: existing.error.message }, { status: 500 });
+    const result = (data ?? {}) as { rekeyed?: number; subtaskRekeyed?: number };
+    rekeyed = result.rekeyed ?? 0;
+    subtaskRekeyed = result.subtaskRekeyed ?? 0;
 
-      const rows = existing.data;
-      if (rows.length > 0) {
-        // Re-bucket on when it was actually done, then dedupe: several daily
-        // ticks inside one week legitimately collapse to a single weekly tick.
-        const periods = new Map<string, string | null>();
-        for (const row of rows) {
-          const when = row.completed_at ? new Date(row.completed_at) : null;
-          const day = when && !Number.isNaN(when.getTime()) ? todayInAppZone(when) : null;
-          const key = day ? periodStartFor(nextCadence, day) : row.period_start;
-          // Keep the earliest tick when several collapse into one bucket, so
-          // completed_at still points at when the work actually happened.
-          const prev = periods.get(key);
-          if (prev === undefined || (row.completed_at && prev && row.completed_at < prev)) {
-            periods.set(key, row.completed_at);
-          }
-        }
-
-        const del = await supabase.from("task_completions").delete().eq("task_id", id);
-        if (del.error) return NextResponse.json({ error: del.error.message }, { status: 500 });
-
-        const ins = await supabase
-          .from("task_completions")
-          .insert(
-            Array.from(periods, ([period_start, completed_at]) => ({
-              task_id: id,
-              period_start,
-              ...(completed_at ? { completed_at } : {}),
-            })),
-          );
-        if (ins.error) return NextResponse.json({ error: ins.error.message }, { status: 500 });
-        rekeyed = periods.size;
-      }
-    }
+    // The function applied the cadence itself, inside that same transaction.
+    // Writing it again here would be redundant, and would reintroduce the gap
+    // between "history rebuilt" and "cadence changed" that it exists to close.
+    delete update.cadence;
   }
 
-  const { error } = await supabase.from("tasks").update(update).eq("id", id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ ok: true, rekeyed });
+  // Only cadence was patched, and the function already handled it.
+  if (Object.keys(update).length > 0) {
+    const { error } = await supabase.from("tasks").update(update).eq("id", id);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  return NextResponse.json({ ok: true, rekeyed, subtaskRekeyed });
 }
 
 /**
