@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Plus, ShoppingBag } from "lucide-react";
 import { groupShopping, type ItineraryItem } from "@/lib/itinerary";
 import { cn } from "@/lib/utils";
+import { AreaGroups } from "@/components/itinerary/area-groups";
 import { ItemRow } from "@/components/itinerary/item-row";
 
 interface ShoppingViewProps {
@@ -40,6 +41,25 @@ export function ShoppingView({
   const groups = groupShopping(items);
   const total = groups.reduce((n, g) => n + g.items.length, 0);
   const bought = groups.find((g) => g.key === "bought")?.items.length ?? 0;
+
+  // Shared by both branches below so a row renders identically whether it sits
+  // under an area heading or in the flat Bought list.
+  const renderRow = (item: ItineraryItem, headed = false) =>
+    editingId === item.id ? (
+      <li key={item.id}>{renderEditor()}</li>
+    ) : (
+      <ItemRow
+        key={item.id}
+        item={item}
+        onToggleDone={onToggleBought}
+        onRemove={onRemove}
+        onEdit={onEdit}
+        // No day picker and no time column: a shopping item is not scheduled,
+        // so both would be permanently empty.
+        showTime={false}
+        showArea={!headed}
+      />
+    );
 
   return (
     <div className="mt-4 flex flex-col gap-3">
@@ -91,24 +111,20 @@ export function ShoppingView({
             </h2>
             <span className="text-xs text-[var(--text-muted)]">{group.items.length}</span>
           </div>
-          <ul>
-            {group.items.map((item) =>
-              editingId === item.id ? (
-                <li key={item.id}>{renderEditor()}</li>
-              ) : (
-                <ItemRow
-                  key={item.id}
-                  item={item}
-                  onToggleDone={onToggleBought}
-                  onRemove={onRemove}
-                  onEdit={onEdit}
-                  // No day picker and no time column: a shopping item is not
-                  // scheduled, so both would be permanently empty.
-                  showTime={false}
-                />
-              ),
-            )}
-          </ul>
+          {/* "To buy" is split by area, because the question you ask standing
+              in Shinjuku is what you still need *here*. "Bought" stays flat:
+              it is a record of what you already have, and you do not go
+              looking through it by neighbourhood.
+
+              renderRow is wrapped rather than passed to map by reference:
+              Array.map hands the index in as the second argument, which would
+              land in `headed` and strip the area chip off every row but the
+              first. */}
+          {group.key === "bought" ? (
+            <ul>{group.items.map((item) => renderRow(item))}</ul>
+          ) : (
+            <AreaGroups items={group.items} renderItem={renderRow} />
+          )}
         </section>
       ))}
     </div>
