@@ -213,14 +213,18 @@ export function tripNights(trip: Trip): number | null {
 
 /* ---------------------------------------------------------------- tags --- */
 
-export type ItemTag = "activity" | "food";
-export const ITEM_TAGS: ItemTag[] = ["activity", "food"];
+export type ItemTag = "activity" | "food" | "shopping";
+export const ITEM_TAGS: ItemTag[] = ["activity", "food", "shopping"];
 
 /** Just the two: a sit-down meal, or something grabbed on the way. */
 export type MealKind = "meal" | "snack";
 export const MEAL_KINDS: MealKind[] = ["meal", "snack"];
 
-export const TAG_LABEL: Record<ItemTag, string> = { activity: "Activity", food: "Food" };
+export const TAG_LABEL: Record<ItemTag, string> = {
+  activity: "Activity",
+  food: "Food",
+  shopping: "Shopping",
+};
 export const MEAL_LABEL: Record<MealKind, string> = {
   meal: "Meal",
   snack: "Snack",
@@ -328,7 +332,14 @@ export function planDays(days: string[], items: ItineraryItem[], today: string =
   const target = carryOverTarget(days, today);
   // Undated items are not on the board at all — there is no day to carry them
   // from or to. They live in the Food view until a day is chosen.
-  const dated = items.filter((i): i is ItineraryItem & { day: string } => i.day !== null);
+  //
+  // Shopping is excluded by tag rather than by having no day, because an item
+  // retagged to Shopping keeps whatever day it used to have. Filtering here
+  // rather than clearing that day on write means retagging is reversible: tag
+  // it back and it returns to the day it was planned for.
+  const dated = items.filter(
+    (i): i is ItineraryItem & { day: string } => i.day !== null && i.tag !== "shopping",
+  );
   const isCarried = (i: ItineraryItem & { day: string }) =>
     !i.done && i.day < today && days.includes(i.day) && i.day !== target;
 
@@ -410,4 +421,27 @@ function bucketBy(
 /** Areas already used on a trip, for the add/edit form's suggestions. */
 export function tripAreas(items: ItineraryItem[]): string[] {
   return [...new Set(items.map((i) => i.area?.trim()).filter((a): a is string => Boolean(a)))].sort();
+}
+
+/* --------------------------------------------------------- shopping ------ */
+
+/**
+ * The shopping list, split into what you still need and what you already have.
+ *
+ * There is deliberately no "group by" control here, unlike the Food view.
+ * A shopping list has exactly one question — have I bought this yet — and the
+ * answer is the grouping. Bought items sort below rather than disappearing, so
+ * you can see what you already picked up without untick-and-retick.
+ *
+ * A group with nothing in it is dropped rather than rendered empty: an empty
+ * "Bought" heading on a fresh list is noise, and the view shows its own empty
+ * state when there is nothing at all.
+ */
+export function groupShopping(items: ItineraryItem[]): FoodGroup[] {
+  const shopping = items.filter((i) => i.tag === "shopping");
+
+  return [
+    { key: "to-buy", label: "To buy", items: sortItems(shopping.filter((i) => !i.done)) },
+    { key: "bought", label: "Bought", items: sortItems(shopping.filter((i) => i.done)) },
+  ].filter((g) => g.items.length > 0);
 }

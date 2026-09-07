@@ -163,9 +163,11 @@ export async function PATCH(req: Request) {
   if (typeof patch.sortOrder === "number") update.sort_order = patch.sortOrder;
   if (isItemTag(patch.tag)) {
     update.tag = patch.tag;
-    // Retagging to an activity clears the meal kind, keeping the DB check
-    // constraint's rule (meal_kind only on food) true from the app side too.
-    if (patch.tag === "activity") update.meal_kind = null;
+    // Retagging to anything but food clears the meal kind, keeping the DB
+    // check constraint's rule (meal_kind only on food) true from the app side
+    // too. Written as "not food" rather than naming the other tags, so adding
+    // a fourth tag later cannot silently leave a stale meal kind behind.
+    if (patch.tag !== "food") update.meal_kind = null;
   }
   if (patch.mealKind === null) update.meal_kind = null;
   else if (isMealKind(patch.mealKind)) update.meal_kind = patch.mealKind;
