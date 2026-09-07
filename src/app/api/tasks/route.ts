@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase, selectAll } from "@/lib/supabase";
 import {
   isCadence,
   periodStartFor,
@@ -37,56 +37,64 @@ export async function GET() {
   since.setDate(since.getDate() - HISTORY_DAYS);
   const sinceIso = `${since.getFullYear()}-${String(since.getMonth() + 1).padStart(2, "0")}-${String(since.getDate()).padStart(2, "0")}`;
 
-  const tasks = await supabase
-    .from("tasks")
-    .select("id, title, cadence, link, sort_order, archived, created_at, due_date")
-    .order("sort_order");
+  // Every one of these pages. The two completion tables always did; `tasks`
+  // and `task_subtasks` did not, and would have started silently truncating
+  // the moment either passed 1000 rows.
+  //
+  // Each orders by `id` last. `sort_order` and `period_start` both tie freely
+  // — a whole month of ticks shares very few distinct period_starts — and
+  // paging over a non-deterministic order can hand back one row twice and
+  // skip another, which would corrupt every streak and percentage on the
+  // board without erroring anywhere.
+  const [tasks, completions, subtasks, subtaskCompletions] = await Promise.all([
+    selectAll<TaskRow>((from, to) =>
+      supabase
+        .from("tasks")
+        .select("id, title, cadence, link, sort_order, archived, created_at, due_date")
+        .order("sort_order")
+        .order("id")
+        .range(from, to),
+    ),
+    selectAll<CompletionRow>((from, to) =>
+      supabase
+        .from("task_completions")
+        .select("task_id, period_start, completed_at")
+        .gte("period_start", sinceIso)
+        .order("period_start")
+        .order("id")
+        .range(from, to),
+    ),
+    selectAll<SubtaskRow>((from, to) =>
+      supabase
+        .from("task_subtasks")
+        .select("id, task_id, title, group_key, sort_order, archived")
+        .order("sort_order")
+        .order("id")
+        .range(from, to),
+    ),
+    selectAll<SubtaskCompletionRow>((from, to) =>
+      supabase
+        .from("subtask_completions")
+        .select("subtask_id, period_start")
+        .gte("period_start", sinceIso)
+        .order("period_start")
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+
   if (tasks.error) return NextResponse.json({ error: tasks.error.message }, { status: 500 });
-
-  // PostgREST caps a single response at 1000 rows, so this must page or the
-  // history silently truncates once enough completions accumulate - which
-  // would quietly corrupt every streak and percentage on the board.
-  const PAGE = 1000;
-  const completionRows: CompletionRow[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const page = await supabase
-      .from("task_completions")
-      .select("task_id, period_start, completed_at")
-      .gte("period_start", sinceIso)
-      .order("period_start")
-      .range(from, from + PAGE - 1);
-    if (page.error) return NextResponse.json({ error: page.error.message }, { status: 500 });
-    const rows = (page.data ?? []) as CompletionRow[];
-    completionRows.push(...rows);
-    if (rows.length < PAGE) break;
-  }
-
-  const subtasks = await supabase
-    .from("task_subtasks")
-    .select("id, task_id, title, group_key, sort_order, archived")
-    .order("sort_order");
+  if (completions.error) return NextResponse.json({ error: completions.error.message }, { status: 500 });
   if (subtasks.error) return NextResponse.json({ error: subtasks.error.message }, { status: 500 });
-
-  // Same 1000-row cap applies here as to task_completions.
-  const subtaskRows: SubtaskCompletionRow[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const page = await supabase
-      .from("subtask_completions")
-      .select("subtask_id, period_start")
-      .gte("period_start", sinceIso)
-      .order("period_start")
-      .range(from, from + PAGE - 1);
-    if (page.error) return NextResponse.json({ error: page.error.message }, { status: 500 });
-    const rows = (page.data ?? []) as SubtaskCompletionRow[];
-    subtaskRows.push(...rows);
-    if (rows.length < PAGE) break;
+  if (subtaskCompletions.error) {
+    return NextResponse.json({ error: subtaskCompletions.error.message }, { status: 500 });
   }
 
   return NextResponse.json({
-    tasks: (tasks.data as TaskRow[]).map(rowToTask),
-    completions: completionRows.map(rowToCompletion),
-    subtasks: (subtasks.data as SubtaskRow[]).map(rowToSubtask),
-    subtaskCompletions: subtaskRows.map(rowToSubtaskCompletion),
+    tasks: tasks.data.map(rowToTask),
+    completions: completions.data.map(rowToCompletion),
+    subtasks: subtasks.data.map(rowToSubtask),
+    subtaskCompletions: subtaskCompletions.data.map(rowToSubtaskCompletion),
   });
 }
 
@@ -149,13 +157,23 @@ export async function PATCH(req: Request) {
 
     if (current.data && current.data.cadence !== update.cadence) {
       const nextCadence = update.cadence as Cadence;
-      const existing = await supabase
-        .from("task_completions")
-        .select("period_start, completed_at")
-        .eq("task_id", id);
+      // This MUST page. Everything read here is deleted and rewritten below,
+      // so a plain select would read the first 1000 completions, delete all
+      // of them however many there are, and re-insert only the 1000 it saw —
+      // permanently destroying the rest of a history this app is otherwise
+      // careful never to delete.
+      const existing = await selectAll<{ period_start: string; completed_at: string | null }>((from, to) =>
+        supabase
+          .from("task_completions")
+          .select("period_start, completed_at")
+          .eq("task_id", id)
+          .order("period_start")
+          .order("id")
+          .range(from, to),
+      );
       if (existing.error) return NextResponse.json({ error: existing.error.message }, { status: 500 });
 
-      const rows = (existing.data ?? []) as { period_start: string; completed_at: string | null }[];
+      const rows = existing.data;
       if (rows.length > 0) {
         // Re-bucket on when it was actually done, then dedupe: several daily
         // ticks inside one week legitimately collapse to a single weekly tick.
