@@ -28,3 +28,44 @@ export function getSupabase(): SupabaseClient {
   });
   return client;
 }
+
+/** PostgREST caps a single response at 1000 rows, whether or not you asked. */
+const PAGE_SIZE = 1000;
+
+interface PageResult {
+  data: unknown[] | null;
+  error: { message: string } | null;
+}
+
+/**
+ * Read every row a query matches, a page at a time.
+ *
+ * A plain `select()` silently returns the first 1000 rows and no indication
+ * that it stopped there, which has now caused four real bugs in this app —
+ * the transactions import, getTransactions, the tasks GET and the itinerary
+ * GET. Silent truncation is the failure mode: the page still renders, it is
+ * just quietly missing data.
+ *
+ * Takes a callback rather than a query, because each caller needs its own
+ * columns, filters and ordering; only the ranging is shared. The result keeps
+ * Supabase's `{ data, error }` shape so call sites read exactly as they did
+ * with a single select.
+ */
+export async function selectAll<T>(
+  page: (from: number, to: number) => PromiseLike<PageResult>,
+): Promise<{ data: T[]; error: null } | { data: null; error: { message: string } }> {
+  const all: T[] = [];
+
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await page(from, from + PAGE_SIZE - 1);
+    if (error) return { data: null, error };
+
+    const rows = (data ?? []) as T[];
+    all.push(...rows);
+    // A short page is the last page. Ordering must be stable for this to be
+    // correct across pages, so every caller orders by something.
+    if (rows.length < PAGE_SIZE) break;
+  }
+
+  return { data: all, error: null };
+}
