@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase, selectAll } from "@/lib/supabase";
 import { isValidItem, itemToRow, rowToItem, type IdeaRow } from "@/lib/ideas";
 
 /**
@@ -13,17 +13,29 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const supabase = getSupabase();
 
+  // Paged, with `id` breaking ties: several ideas captured in the same second
+  // share a created_at, and paging over a non-unique order can repeat one row
+  // and drop another.
   const [items, tags] = await Promise.all([
-    supabase.from("idea_board_items").select("*").order("created_at", { ascending: false }),
-    supabase.from("idea_board_tags").select("tag"),
+    selectAll<IdeaRow>((from, to) =>
+      supabase
+        .from("idea_board_items")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .order("id")
+        .range(from, to),
+    ),
+    selectAll<{ tag: string }>((from, to) =>
+      supabase.from("idea_board_tags").select("tag").order("tag").range(from, to),
+    ),
   ]);
 
   if (items.error) return NextResponse.json({ error: items.error.message }, { status: 500 });
   if (tags.error) return NextResponse.json({ error: tags.error.message }, { status: 500 });
 
   return NextResponse.json({
-    items: (items.data as IdeaRow[]).map(rowToItem),
-    tags: (tags.data as { tag: string }[]).map((t) => t.tag),
+    items: items.data.map(rowToItem),
+    tags: tags.data.map((t) => t.tag),
   });
 }
 

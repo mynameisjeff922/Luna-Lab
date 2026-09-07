@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase, selectAll } from "@/lib/supabase";
 import { isSettingKey } from "@/lib/settings-keys";
 
 /**
@@ -10,11 +10,18 @@ import { isSettingKey } from "@/lib/settings-keys";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const { data, error } = await getSupabase().from("app_settings").select("key, value");
+  const supabase = getSupabase();
+
+  // Bounded by the key whitelist, so this will never page more than once. It
+  // goes through selectAll regardless, so every read in the app looks the same
+  // and nobody has to work out which tables are "safe" to select plainly.
+  const { data, error } = await selectAll<{ key: string; value: unknown }>((from, to) =>
+    supabase.from("app_settings").select("key, value").order("key").range(from, to),
+  );
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
   const settings: Record<string, unknown> = {};
-  for (const row of data as { key: string; value: unknown }[]) settings[row.key] = row.value;
+  for (const row of data) settings[row.key] = row.value;
   return NextResponse.json({ settings });
 }
 

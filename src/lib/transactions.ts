@@ -1,5 +1,5 @@
 import "server-only";
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase, selectAll } from "@/lib/supabase";
 import { parseIsoDate } from "@/lib/payroll";
 import type { Transaction, TransactionType } from "@/lib/types";
 
@@ -45,9 +45,6 @@ export function rowToTransaction(row: TransactionRow): Transaction {
 const SELECT_COLUMNS =
   "sheet_index, year_month, raw_date, date, type, asset, category, sub_category, description, amount, status";
 
-/** PostgREST caps a single response at 1000 rows by default; page through it. */
-const PAGE_SIZE = 1000;
-
 /**
  * Full transaction history. Every consumer (dashboard, insights, transactions
  * table) computes over the whole set, so this deliberately returns everything
@@ -55,20 +52,21 @@ const PAGE_SIZE = 1000;
  */
 export async function getTransactions(): Promise<Transaction[]> {
   const supabase = getSupabase();
-  const all: Transaction[] = [];
 
-  for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await supabase
+  const { data, error } = await selectAll<TransactionRow>((from, to) =>
+    supabase
       .from("transactions")
       .select(SELECT_COLUMNS)
       .order("date", { ascending: true, nullsFirst: true })
-      .range(from, from + PAGE_SIZE - 1);
+      // `date` is nowhere near unique — most days carry several transactions,
+      // and some rows have no date at all. Paging over that alone can hand
+      // back a row twice and skip another, which would quietly skew every
+      // figure on the dashboard. `id` is the primary key, so it breaks every
+      // tie deterministically.
+      .order("id")
+      .range(from, to),
+  );
 
-    if (error) throw new Error(error.message);
-    const rows = (data ?? []) as TransactionRow[];
-    all.push(...rows.map(rowToTransaction));
-    if (rows.length < PAGE_SIZE) break;
-  }
-
-  return all;
+  if (error) throw new Error(error.message);
+  return data.map(rowToTransaction);
 }
