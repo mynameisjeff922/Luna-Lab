@@ -18,7 +18,13 @@ import { cn } from "@/lib/utils";
 import { FoodView } from "@/components/itinerary/food-view";
 import { ShoppingView } from "@/components/itinerary/shopping-view";
 import { ItemRow } from "@/components/itinerary/item-row";
-import { EMPTY_DRAFT, ItemForm, draftFromItem, type ItemDraft } from "@/components/itinerary/item-form";
+import {
+  EMPTY_DRAFT,
+  ItemForm,
+  draftFromItem,
+  filledShops,
+  type ItemDraft,
+} from "@/components/itinerary/item-form";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
@@ -203,6 +209,10 @@ export function ItineraryBoard() {
     notes: draft.notes || "",
     tag: draft.tag,
     mealKind: draft.tag === "food" ? draft.mealKind : null,
+    // Blank rows are stripped here rather than stored: the form keeps a
+    // fixed-length list so each row edits independently, but a hole is not a
+    // shop and has no business reaching the database.
+    shops: draft.tag === "shopping" ? filledShops(draft.shops) : [],
   });
 
   const addItem = async (draft: ItemDraft) => {

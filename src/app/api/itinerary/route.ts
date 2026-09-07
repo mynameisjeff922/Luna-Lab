@@ -3,6 +3,7 @@ import { getSupabase, selectAll } from "@/lib/supabase";
 import {
   isItemTag,
   isMealKind,
+  parseShops,
   rowToItem,
   rowToTrip,
   type ItineraryItemRow,
@@ -43,7 +44,9 @@ export async function GET() {
     selectAll<ItineraryItemRow>((from, to) =>
       supabase
         .from("itinerary_items")
-        .select("id, trip_id, day, start_time, title, notes, location, map_url, area, tag, meal_kind, done, sort_order")
+        .select(
+          "id, trip_id, day, start_time, title, notes, location, map_url, area, tag, meal_kind, shops, done, sort_order",
+        )
         .order("day")
         .order("id")
         .range(from, to),
@@ -106,6 +109,10 @@ export async function POST(req: Request) {
       // A meal kind only means anything on a food item; drop it otherwise so
       // it cannot linger if the item is later retagged.
       meal_kind: isItemTag(body.tag) && body.tag === "food" && isMealKind(body.mealKind) ? body.mealKind : null,
+      // Same rule for shops, which only mean anything on a shopping item.
+      // parseShops is the single gate: it drops non-objects and blank entries,
+      // trims names, and caps the list, so nothing unvalidated reaches jsonb.
+      shops: isItemTag(body.tag) && body.tag === "shopping" ? parseShops(body.shops) : [],
       sort_order: typeof body.sortOrder === "number" ? body.sortOrder : 0,
     };
     const { error } = await supabase.from("itinerary_items").insert(row);
@@ -161,6 +168,9 @@ export async function PATCH(req: Request) {
   if (patch.day === null) update.day = null;
   else if (typeof patch.day === "string" && ISO_DATE.test(patch.day)) update.day = patch.day;
   if (typeof patch.sortOrder === "number") update.sort_order = patch.sortOrder;
+  // Validated through the same gate as the POST path, so a shop list cannot
+  // enter the database by one route having looser rules than the other.
+  if (patch.shops !== undefined) update.shops = parseShops(patch.shops);
   if (isItemTag(patch.tag)) {
     update.tag = patch.tag;
     // Retagging to anything but food clears the meal kind, keeping the DB
@@ -168,6 +178,10 @@ export async function PATCH(req: Request) {
     // too. Written as "not food" rather than naming the other tags, so adding
     // a fourth tag later cannot silently leave a stale meal kind behind.
     if (patch.tag !== "food") update.meal_kind = null;
+    // Deliberately after the patch.shops handling above, so the tag wins: an
+    // item that stops being shopping loses its shops even if the same request
+    // tried to set them.
+    if (patch.tag !== "shopping") update.shops = [];
   }
   if (patch.mealKind === null) update.meal_kind = null;
   else if (isMealKind(patch.mealKind)) update.meal_kind = patch.mealKind;
