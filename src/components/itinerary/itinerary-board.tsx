@@ -15,6 +15,7 @@ import {
   type Trip,
 } from "@/lib/itinerary";
 import { cn } from "@/lib/utils";
+import { AreaGroups } from "@/components/itinerary/area-groups";
 import { FoodView } from "@/components/itinerary/food-view";
 import { ShoppingView } from "@/components/itinerary/shopping-view";
 import { ItemRow } from "@/components/itinerary/item-row";
@@ -678,8 +679,12 @@ export function ItineraryBoard() {
                   </span>
                 </div>
 
-                <ul>
-                  {unscheduled.map((item) =>
+                {/* Split by area: undated ideas pile up over a trip, and
+                    "what was I going to do in Shibuya" is how you actually
+                    come looking for one. */}
+                <AreaGroups
+                  items={unscheduled}
+                  renderItem={(item, headed) =>
                     editingId === item.id ? (
                       <li key={item.id}>{renderEditor()}</li>
                     ) : (
@@ -694,10 +699,12 @@ export function ItineraryBoard() {
                         // Shows "No day yet", or the out-of-range date that
                         // stranded it here.
                         showDay
+                        showArea={!headed}
                       />
-                    ),
-                  )}
-                </ul>
+                    )
+                  }
+                />
+
 
                 {draftDay === "" ? (
                   <ItemForm
