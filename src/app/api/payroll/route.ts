@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase, selectAll } from "@/lib/supabase";
 import { entryToRow, isValidEntry, rowToEntry, withRateDefaults, type PayrollEntry, type PayrollRow } from "@/lib/payroll";
 
 /**
@@ -10,13 +10,22 @@ import { entryToRow, isValidEntry, rowToEntry, withRateDefaults, type PayrollEnt
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const { data, error } = await getSupabase()
-    .from("payroll_entries")
-    .select("id, number, invoice_date, week, link, amount, rate, hours_per_day, paid, date_paid")
-    .order("invoice_date", { ascending: true });
+  const supabase = getSupabase();
+
+  // Two invoices a month will not reach 1000 rows this decade, but this pages
+  // anyway: "it can't get that big" is exactly the assumption that made the
+  // other four truncations invisible until they happened.
+  const { data, error } = await selectAll<PayrollRow>((from, to) =>
+    supabase
+      .from("payroll_entries")
+      .select("id, number, invoice_date, week, link, amount, rate, hours_per_day, paid, date_paid")
+      .order("invoice_date", { ascending: true })
+      .order("id")
+      .range(from, to),
+  );
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ entries: (data as PayrollRow[]).map(rowToEntry) });
+  return NextResponse.json({ entries: data.map(rowToEntry) });
 }
 
 /**

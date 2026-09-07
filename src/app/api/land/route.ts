@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase, selectAll } from "@/lib/supabase";
 import { isValidExpense, isValidPaidMap, type OtherExpense } from "@/lib/land";
 
 /**
@@ -31,22 +31,34 @@ function rowToExpense(row: ExpenseRow): OtherExpense {
 export async function GET() {
   const supabase = getSupabase();
 
+  // land_payment_status is bounded at 17 rows by the payment schedule, but it
+  // pages like everything else rather than relying on that staying true.
+  // Expenses are open-ended and genuinely can grow past 1000.
   const [status, expenses] = await Promise.all([
-    supabase.from("land_payment_status").select("payment_id, paid"),
-    supabase.from("land_expenses").select("id, date, description, amount").order("date", { ascending: true }),
+    selectAll<{ payment_id: string; paid: boolean }>((from, to) =>
+      supabase.from("land_payment_status").select("payment_id, paid").order("payment_id").range(from, to),
+    ),
+    selectAll<ExpenseRow>((from, to) =>
+      supabase
+        .from("land_expenses")
+        .select("id, date, description, amount")
+        .order("date", { ascending: true })
+        .order("id")
+        .range(from, to),
+    ),
   ]);
 
   if (status.error) return NextResponse.json({ error: status.error.message }, { status: 500 });
   if (expenses.error) return NextResponse.json({ error: expenses.error.message }, { status: 500 });
 
   const paid: Record<string, boolean> = {};
-  for (const row of status.data as { payment_id: string; paid: boolean }[]) {
+  for (const row of status.data) {
     paid[row.payment_id] = row.paid;
   }
 
   return NextResponse.json({
     paid,
-    expenses: (expenses.data as ExpenseRow[]).map(rowToExpense),
+    expenses: expenses.data.map(rowToExpense),
   });
 }
 
