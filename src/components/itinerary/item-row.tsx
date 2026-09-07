@@ -17,6 +17,8 @@ interface ItemRowProps {
   onEdit: (item: ItineraryItem) => void;
   /** The Food view groups by location or meal, where the date isn't otherwise shown. */
   showDay?: boolean;
+  /** Shopping items have no time, so the column would be a permanent dash. */
+  showTime?: boolean;
   /** When given, the row offers a day picker — used to schedule undated food. */
   days?: string[];
   onDayChange?: (item: ItineraryItem, day: string | null) => void;
@@ -29,6 +31,7 @@ export function ItemRow({
   onRemove,
   onEdit,
   showDay = false,
+  showTime = true,
   days,
   onDayChange,
 }: ItemRowProps) {
@@ -51,9 +54,11 @@ export function ItemRow({
         <Check size={15} strokeWidth={3} />
       </button>
 
-      <span className="w-16 shrink-0 pt-1 text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
-        {item.startTime ? timeLabel(item.startTime) : "—"}
-      </span>
+      {showTime && (
+        <span className="w-16 shrink-0 pt-1 text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
+          {item.startTime ? timeLabel(item.startTime) : "—"}
+        </span>
+      )}
 
       <div className="min-w-0 flex-1">
         <p

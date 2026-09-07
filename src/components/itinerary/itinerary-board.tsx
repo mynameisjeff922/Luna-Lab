@@ -16,12 +16,20 @@ import {
 } from "@/lib/itinerary";
 import { cn } from "@/lib/utils";
 import { FoodView } from "@/components/itinerary/food-view";
+import { ShoppingView } from "@/components/itinerary/shopping-view";
 import { ItemRow } from "@/components/itinerary/item-row";
 import { EMPTY_DRAFT, ItemForm, draftFromItem, type ItemDraft } from "@/components/itinerary/item-form";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
-type View = "plan" | "food";
+type View = "plan" | "food" | "shopping";
+
+const VIEWS: View[] = ["plan", "food", "shopping"];
+const VIEW_LABEL: Record<View, string> = {
+  plan: "Itinerary",
+  food: "Food",
+  shopping: "Shopping",
+};
 
 export function ItineraryBoard() {
   const [trips, setTrips] = useState<Trip[]>([]);
@@ -42,6 +50,7 @@ export function ItineraryBoard() {
   // bucket, and null means no add-form is open anywhere.
   const [draftDay, setDraftDay] = useState<string | null>(null);
   const [addingFood, setAddingFood] = useState(false);
+  const [addingShopping, setAddingShopping] = useState(false);
   const [itemDraft, setItemDraft] = useState<ItemDraft>(EMPTY_DRAFT);
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -118,14 +127,20 @@ export function ItineraryBoard() {
   // they would render nowhere at all — still counted in the header, still in
   // the API response, but invisible and so impossible to re-date. Food in that
   // state stays reachable under its date in the Food view.
+  //
+  // Tested positively, as `tag === "activity"`. The old form was `!== "food"`,
+  // which quietly meant "everything that isn't food" — so adding the Shopping
+  // tag would have dumped the entire shopping list into this bucket on the
+  // Itinerary tab, with no code change and no type error to point at it.
   const unscheduled = useMemo(
-    () => tripItems.filter((i) => i.tag !== "food" && (i.day === null || !days.includes(i.day))),
+    () => tripItems.filter((i) => i.tag === "activity" && (i.day === null || !days.includes(i.day))),
     [tripItems, days],
   );
 
   const closeForms = () => {
     setDraftDay(null);
     setAddingFood(false);
+    setAddingShopping(false);
     setEditingId(null);
   };
 
@@ -226,6 +241,7 @@ export function ItineraryBoard() {
   const startEdit = (item: ItineraryItem) => {
     setDraftDay(null);
     setAddingFood(false);
+    setAddingShopping(false);
     setEditingId(item.id);
     setEditDraft(draftFromItem(item));
   };
@@ -287,7 +303,12 @@ export function ItineraryBoard() {
   );
 
   const nights = trip ? tripNights(trip) : null;
-  const doneCount = tripItems.filter((i) => i.done).length;
+  // The header tally sits beside "5 nights" and reads as how much of the trip
+  // you have actually done, so shopping is left out of it: having bought a fan
+  // is not progress through an itinerary, and folding the two together makes
+  // the number mean neither. The Shopping view carries its own "x of y bought".
+  const plannedItems = tripItems.filter((i) => i.tag !== "shopping");
+  const doneCount = plannedItems.filter((i) => i.done).length;
 
   return (
     <div className="relative z-10 mx-auto flex min-h-screen max-w-4xl flex-col px-4 py-7 sm:px-6">
@@ -412,7 +433,7 @@ export function ItineraryBoard() {
                   ? `${dayLabel(trip.startDate)} – ${dayLabel(trip.endDate)}${nights ? ` · ${nights} night${nights === 1 ? "" : "s"}` : ""}`
                   : "No dates set"}
                 {" · "}
-                {doneCount}/{tripItems.length} done
+                {doneCount}/{plannedItems.length} done
               </p>
             </div>
             <button
@@ -443,7 +464,7 @@ export function ItineraryBoard() {
 
           {/* View switch */}
           <div className="mt-4 flex w-fit gap-1 rounded-xl border border-[var(--border-hairline)] bg-white/85 p-1 backdrop-blur">
-            {(["plan", "food"] as View[]).map((v) => (
+            {VIEWS.map((v) => (
               <button
                 key={v}
                 onClick={() => {
@@ -457,12 +478,41 @@ export function ItineraryBoard() {
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
                 )}
               >
-                {v === "plan" ? "Itinerary" : "Food"}
+                {VIEW_LABEL[v]}
               </button>
             ))}
           </div>
 
-          {view === "food" ? (
+          {view === "shopping" ? (
+            <ShoppingView
+              items={tripItems}
+              onToggleBought={toggleDone}
+              onRemove={removeItem}
+              onEdit={startEdit}
+              editingId={editingId}
+              renderEditor={renderEditor}
+              adding={addingShopping}
+              onStartAdd={() => {
+                setEditingId(null);
+                setDraftDay(null);
+                setAddingFood(false);
+                // Added here it is shopping by definition, and never dated.
+                setItemDraft({ ...EMPTY_DRAFT, tag: "shopping" });
+                setAddingShopping(true);
+              }}
+              renderAddForm={() => (
+                <ItemForm
+                  draft={itemDraft}
+                  onChange={setItemDraft}
+                  onCancel={() => setAddingShopping(false)}
+                  onSubmit={() => addItem(itemDraft)}
+                  submitLabel="Add item"
+                  areas={areas}
+                  lockTag
+                />
+              )}
+            />
+          ) : view === "food" ? (
             <FoodView
               items={tripItems}
               grouping={foodGrouping}
