@@ -3,12 +3,14 @@
 import { useId } from "react";
 import {
   ITEM_TAGS,
+  MAX_SHOPS,
   MEAL_KINDS,
   MEAL_LABEL,
   TAG_LABEL,
   dayLabel,
   type ItemTag,
   type MealKind,
+  type Shop,
 } from "@/lib/itinerary";
 import { cn } from "@/lib/utils";
 import { TimePicker } from "@/components/itinerary/time-picker";
@@ -25,8 +27,35 @@ export interface ItemDraft {
   mealKind: MealKind;
   /** yyyy-mm-dd, or "" for "not decided yet". */
   day: string;
+  /**
+   * Shopping only: up to three places to try, in order. Always MAX_SHOPS
+   * entries long while editing — blanks are stripped on save — so each row
+   * can be edited independently without the array shifting under it.
+   */
+  shops: ShopDraft[];
 }
 
+export interface ShopDraft {
+  name: string;
+  url: string;
+}
+
+const EMPTY_SHOPS = (): ShopDraft[] => Array.from({ length: MAX_SHOPS }, () => ({ name: "", url: "" }));
+
+/** Drop blank rows and collapse the holes, which is what actually gets saved. */
+export function filledShops(shops: ShopDraft[]): { name: string | null; url: string | null }[] {
+  return shops
+    .map((s) => ({ name: s.name.trim() || null, url: s.url.trim() || null }))
+    .filter((s) => s.name || s.url)
+    .slice(0, MAX_SHOPS);
+}
+
+/**
+ * Spread, never handed out directly — `{ ...EMPTY_DRAFT }` shares this one
+ * `shops` array with every draft made from it. Nothing here mutates a shop
+ * row in place (setShop and filledShops both map to fresh arrays), and nothing
+ * should start: an in-place write would silently edit every future draft too.
+ */
 export const EMPTY_DRAFT: ItemDraft = {
   title: "",
   startTime: "",
@@ -37,6 +66,7 @@ export const EMPTY_DRAFT: ItemDraft = {
   tag: "activity",
   mealKind: "meal",
   day: "",
+  shops: EMPTY_SHOPS(),
 };
 
 /** A draft prefilled from an existing item, for editing it in place. */
@@ -50,7 +80,15 @@ export function draftFromItem(item: {
   tag: ItemTag;
   mealKind: MealKind | null;
   day: string | null;
+  shops: Shop[];
 }): ItemDraft {
+  const shops = EMPTY_SHOPS();
+  // Padded back out to MAX_SHOPS so the stored list (which has no blanks) and
+  // the editable list (which is fixed-length) stay separate concerns.
+  item.shops.slice(0, MAX_SHOPS).forEach((s, i) => {
+    shops[i] = { name: s.name ?? "", url: s.url ?? "" };
+  });
+
   return {
     title: item.title,
     startTime: item.startTime ?? "",
@@ -61,6 +99,7 @@ export function draftFromItem(item: {
     tag: item.tag,
     mealKind: item.mealKind ?? "meal",
     day: item.day ?? "",
+    shops,
   };
 }
 
@@ -107,6 +146,43 @@ export function ItemForm({
   // clutter on a phone.
   const isShopping = draft.tag === "shopping";
 
+  // Guaranteed MAX_SHOPS long by EMPTY_SHOPS and draftFromItem, but normalised
+  // here too so a hand-built draft can never index past the end mid-render.
+  const shops: ShopDraft[] = EMPTY_SHOPS().map((blank, i) => draft.shops[i] ?? blank);
+  const hasContent = (s: ShopDraft) => Boolean(s.name.trim() || s.url.trim());
+
+  // Only the next empty row is offered, so the form is one field for the
+  // common case and grows only if you actually want alternatives.
+  let visibleShops = 1;
+  while (visibleShops < MAX_SHOPS && hasContent(shops[visibleShops - 1])) visibleShops += 1;
+
+  const setShop = (index: number, patch: Partial<ShopDraft>) =>
+    onChange({ ...draft, shops: shops.map((s, i) => (i === index ? { ...s, ...patch } : s)) });
+
+  /**
+   * Retagging must not quietly bin the place you already typed. A shopping
+   * item keeps its places in `shops`; every other tag keeps one in
+   * location/map_url. Switching between them carries the first entry across,
+   * so tagging a restaurant Shopping and back again still knows the restaurant.
+   */
+  const changeTag = (tag: ItemTag) => {
+    if (tag === draft.tag) return;
+
+    if (tag === "shopping" && !shops.some(hasContent) && (draft.location.trim() || draft.mapUrl.trim())) {
+      const seeded = EMPTY_SHOPS();
+      seeded[0] = { name: draft.location, url: draft.mapUrl };
+      onChange({ ...draft, tag, shops: seeded, location: "", mapUrl: "" });
+      return;
+    }
+
+    if (draft.tag === "shopping" && !draft.location.trim() && !draft.mapUrl.trim() && hasContent(shops[0])) {
+      onChange({ ...draft, tag, location: shops[0].name, mapUrl: shops[0].url, shops: EMPTY_SHOPS() });
+      return;
+    }
+
+    set({ tag });
+  };
+
   return (
     <div className="flex flex-col gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-page)] p-3">
       <input
@@ -125,7 +201,7 @@ export function ItemForm({
               <button
                 key={tag}
                 type="button"
-                onClick={() => set({ tag })}
+                onClick={() => changeTag(tag)}
                 className={cn(
                   "min-h-[32px] rounded-lg px-3 text-xs font-semibold transition-colors",
                   draft.tag === tag ? "bg-[var(--series-1)] text-white" : "text-[var(--text-secondary)]",
@@ -195,23 +271,69 @@ export function ItemForm({
         ))}
       </datalist>
 
-      <input
-        value={draft.location}
-        onChange={(e) => set({ location: e.target.value })}
-        onKeyDown={(e) => e.key === "Enter" && onSubmit()}
-        placeholder={isShopping ? "Store name (optional)" : "Place name"}
-        className={INPUT}
-      />
-      {/* Optional. With no link the name is searched on Google Maps, so
-          filling either one is enough to get a working button. */}
-      <input
-        value={draft.mapUrl}
-        onChange={(e) => set({ mapUrl: e.target.value })}
-        onKeyDown={(e) => e.key === "Enter" && onSubmit()}
-        placeholder="Google Maps link (optional)"
-        inputMode="url"
-        className={INPUT}
-      />
+      {isShopping ? (
+        <div className="flex flex-col gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+            Where to buy it — tried in order
+          </span>
+
+          {shops.slice(0, visibleShops).map((shop, i) => (
+            <div
+              key={i}
+              className="flex flex-col gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-white p-2"
+            >
+              <div className="flex items-center gap-2">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--surface-page)] text-[11px] font-bold text-[var(--text-secondary)]">
+                  {i + 1}
+                </span>
+                <input
+                  value={shop.name}
+                  onChange={(e) => setShop(i, { name: e.target.value })}
+                  onKeyDown={(e) => e.key === "Enter" && onSubmit()}
+                  placeholder={i === 0 ? "Shop name" : "Another shop to try"}
+                  className={cn(INPUT, "min-w-0 flex-1")}
+                />
+              </div>
+              {/* Optional. With no link the name is searched on Google Maps,
+                  so filling either one is enough to get a working button. */}
+              <input
+                value={shop.url}
+                onChange={(e) => setShop(i, { url: e.target.value })}
+                onKeyDown={(e) => e.key === "Enter" && onSubmit()}
+                placeholder="Google Maps link (optional)"
+                inputMode="url"
+                className={INPUT}
+              />
+            </div>
+          ))}
+
+          {visibleShops < MAX_SHOPS && (
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Fill this one in to add another — up to {MAX_SHOPS}.
+            </p>
+          )}
+        </div>
+      ) : (
+        <>
+          <input
+            value={draft.location}
+            onChange={(e) => set({ location: e.target.value })}
+            onKeyDown={(e) => e.key === "Enter" && onSubmit()}
+            placeholder="Place name"
+            className={INPUT}
+          />
+          {/* Optional. With no link the name is searched on Google Maps, so
+              filling either one is enough to get a working button. */}
+          <input
+            value={draft.mapUrl}
+            onChange={(e) => set({ mapUrl: e.target.value })}
+            onKeyDown={(e) => e.key === "Enter" && onSubmit()}
+            placeholder="Google Maps link (optional)"
+            inputMode="url"
+            className={INPUT}
+          />
+        </>
+      )}
       <textarea
         value={draft.notes}
         onChange={(e) => set({ notes: e.target.value })}

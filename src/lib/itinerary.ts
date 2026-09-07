@@ -52,9 +52,28 @@ export interface ItineraryItem {
   tag: ItemTag;
   /** Only ever set on a food item; null on an activity. */
   mealKind: MealKind | null;
+  /**
+   * Up to three places to buy this, in the order you'd try them. Only ever
+   * populated on a shopping item; always an array, never null.
+   */
+  shops: Shop[];
   done: boolean;
   sortOrder: number;
 }
+
+/**
+ * One place you might buy something: a name, a pasted Maps link, or both.
+ *
+ * The same pair `location` and `map_url` form for an activity, so `shopLink`
+ * resolves it with exactly the same rules.
+ */
+export interface Shop {
+  name: string | null;
+  url: string | null;
+}
+
+/** Three is plenty to try on foot, and the cap the DB constraint enforces. */
+export const MAX_SHOPS = 3;
 
 export interface ItineraryItemRow {
   id: string;
@@ -68,6 +87,8 @@ export interface ItineraryItemRow {
   area: string | null;
   tag: string;
   meal_kind: string | null;
+  /** jsonb — arrives as whatever was stored, so it is parsed, not cast. */
+  shops: unknown;
   done: boolean;
   sort_order: number;
 }
@@ -85,9 +106,46 @@ export const rowToItem = (r: ItineraryItemRow): ItineraryItem => ({
   area: r.area,
   tag: isItemTag(r.tag) ? r.tag : "activity",
   mealKind: isMealKind(r.meal_kind) ? r.meal_kind : null,
+  shops: parseShops(r.shops),
   done: Boolean(r.done),
   sortOrder: r.sort_order,
 });
+
+/**
+ * Read a `shops` value back out of jsonb.
+ *
+ * Postgres guarantees this is an array of at most three, and nothing more —
+ * the elements themselves could be anything, so every one is checked rather
+ * than cast. Junk is dropped instead of throwing: a malformed row should cost
+ * you one shop button, not the whole itinerary page.
+ */
+export function parseShops(value: unknown): Shop[] {
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .map((entry): Shop | null => {
+      if (typeof entry !== "object" || entry === null) return null;
+      const { name, url } = entry as { name?: unknown; url?: unknown };
+      const shop: Shop = {
+        name: typeof name === "string" && name.trim() ? name.trim() : null,
+        url: typeof url === "string" && url.trim() ? url.trim() : null,
+      };
+      // An entry with neither is not a shop, just a blank row that got saved.
+      return shop.name || shop.url ? shop : null;
+    })
+    .filter((s): s is Shop => s !== null)
+    .slice(0, MAX_SHOPS);
+}
+
+/**
+ * The maps button for one shop. Delegates to itemMapLink, because a shop is
+ * the same name/link pair an activity's location and map_url already form —
+ * including the rule that a non-http(s) scheme is discarded rather than
+ * reaching an href.
+ */
+export function shopLink(shop: Shop): MapLink | null {
+  return itemMapLink({ location: shop.name, mapUrl: shop.url });
+}
 
 /**
  * The http(s) form of a URL, or null for anything else.
