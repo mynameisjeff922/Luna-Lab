@@ -5,8 +5,10 @@ import {
   MEAL_LABEL,
   dayLabel,
   itemMapLink,
+  shopLink,
   timeLabel,
   type ItineraryItem,
+  type MapLink,
 } from "@/lib/itinerary";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +37,14 @@ export function ItemRow({
   days,
   onDayChange,
 }: ItemRowProps) {
+  // A shopping item carries its places in `shops`; everything else carries one
+  // in location/map_url. Both resolve through the same rules, so a shop with
+  // only a name still gets a working search link and a `javascript:` URL still
+  // gets discarded rather than reaching an href.
+  const shopLinks = item.shops
+    .map((shop, index) => ({ link: shopLink(shop), index }))
+    .filter((s): s is { link: MapLink; index: number } => s.link !== null);
+
   const map = itemMapLink(item);
 
   return (
@@ -90,6 +100,27 @@ export function ItemRow({
         )}
 
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          {/* Shops in the order you'd try them, so when the first place is out
+              of stock the next is already a tap away. Numbered only when
+              there is more than one — a lone "1" badge says nothing. */}
+          {shopLinks.map(({ link, index }) => (
+            <a
+              key={index}
+              href={link.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--series-1)_10%,white)] px-2.5 text-xs font-semibold text-[var(--series-1)]"
+            >
+              {shopLinks.length > 1 && (
+                <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--series-1)] text-[9px] font-bold text-white">
+                  {index + 1}
+                </span>
+              )}
+              <MapPin size={13} />
+              {link.label}
+            </a>
+          ))}
+
           {map && (
             // target=_blank so the app is still here afterwards; noreferrer
             // because this is an external destination.
