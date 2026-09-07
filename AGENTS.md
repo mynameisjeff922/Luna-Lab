@@ -97,7 +97,7 @@ Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps
 - **Renaming keeps the id**, so the streak survives; archiving and re-adding starts from zero.
 - **One-offs are not a grid** — no period to repeat. They get optional deadlines (`tasks.due_date`), sort soonest-first, disappear from the list when ticked (recoverable under "Completed"), and colour red when overdue or due today, orange when due tomorrow.
 - **The activity/best-day figures bucket on `completed_at`, not `period_start`** — a weekly task ticked on Thursday carries a Monday key, and counting that would mark Monday active when nothing happened.
-- **Known open issues:** the cadence re-key deletes before inserting with no transaction, reads at most 1000 completions before deleting all of them, and runs before the task update. Fixing it properly means moving it into a Postgres function so it's atomic.
+- **Changing cadence goes through Postgres, not the route.** `rekey_task_cadence()` (0016) locks the task, rebuilds its completions and its subtasks' completions, and applies the cadence in one transaction. It replaced a read / delete-all / insert sequence that could empty a task's history on a dropped connection, silently drop everything past 1000 completions, and leave the cadence disagreeing with the history it implies. Re-keying is still lossy in one direction by nature — several daily ticks in a week legitimately collapse into one weekly tick, and nothing can split them back apart.
 
 ## Itinerary rules (`/itinerary`)
 
