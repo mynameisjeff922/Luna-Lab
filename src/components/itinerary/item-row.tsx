@@ -104,8 +104,8 @@ export function ItemRow({
 
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
           {/* Shops in the order you'd try them, so when the first place is out
-              of stock the next is already a tap away. Numbered only when
-              there is more than one — a lone "1" badge says nothing. */}
+              of stock the next is already a tap away. The left-to-right order
+              carries the priority on its own; number badges were clutter. */}
           {shopLinks.map(({ link, index }) => (
             <a
               key={index}
@@ -114,11 +114,6 @@ export function ItemRow({
               rel="noopener noreferrer"
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[color-mix(in_srgb,var(--series-1)_10%,white)] px-2.5 text-xs font-semibold text-[var(--series-1)]"
             >
-              {shopLinks.length > 1 && (
-                <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--series-1)] text-[9px] font-bold text-white">
-                  {index + 1}
-                </span>
-              )}
               <MapPin size={13} />
               {link.label}
             </a>
