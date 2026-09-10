@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Archive, CalendarDays, CornerDownRight, Inbox, Plus } from "lucide-react";
+import { ArrowLeft, Archive, CalendarDays, CornerDownRight, Inbox, JapaneseYen, Plus } from "lucide-react";
 import {
   dayLabel,
   planDays,
@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { AreaGroups } from "@/components/itinerary/area-groups";
 import { FoodView } from "@/components/itinerary/food-view";
 import { ShoppingView } from "@/components/itinerary/shopping-view";
+import { YenConverter } from "@/components/itinerary/yen-converter";
 import { ItemRow } from "@/components/itinerary/item-row";
 import {
   EMPTY_DRAFT,
@@ -48,6 +49,9 @@ export function ItineraryBoard() {
 
   const [view, setView] = useState<View>("plan");
   const [foodGrouping, setFoodGrouping] = useState<FoodGrouping>("date");
+  // Survives switching tabs on purpose: the converter is used alongside the
+  // shopping list, so closing it whenever the view changes would get in the way.
+  const [showConverter, setShowConverter] = useState(false);
 
   const [tripDraft, setTripDraft] = useState({ name: "", startDate: "", endDate: "" });
   const [showNewTrip, setShowNewTrip] = useState(false);
@@ -473,26 +477,51 @@ export function ItineraryBoard() {
             </button>
           </div>
 
-          {/* View switch */}
-          <div className="mt-4 flex w-fit gap-1 rounded-xl border border-[var(--border-hairline)] bg-white/85 p-1 backdrop-blur">
-            {VIEWS.map((v) => (
-              <button
-                key={v}
-                onClick={() => {
-                  setView(v);
-                  closeForms();
-                }}
-                className={cn(
-                  "min-h-[36px] rounded-lg px-4 text-sm font-semibold transition-colors",
-                  view === v
-                    ? "bg-[var(--series-1)] text-white"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
-                )}
-              >
-                {VIEW_LABEL[v]}
-              </button>
-            ))}
+          {/* View switch, with the converter toggle beside it. The converter is
+              a panel rather than a fourth tab so it can stay open over the
+              shopping list — you convert a price tag while looking at what you
+              came to buy, not instead of it. */}
+          <div className="mt-4 flex items-center gap-2">
+            <div className="flex w-fit gap-1 rounded-xl border border-[var(--border-hairline)] bg-white/85 p-1 backdrop-blur">
+              {VIEWS.map((v) => (
+                <button
+                  key={v}
+                  onClick={() => {
+                    setView(v);
+                    closeForms();
+                  }}
+                  className={cn(
+                    // px-3 on a phone so the converter button still fits on the
+                    // same row as the three tabs at 375px.
+                    "min-h-[36px] rounded-lg px-3 text-sm font-semibold transition-colors sm:px-4",
+                    view === v
+                      ? "bg-[var(--series-1)] text-white"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                  )}
+                >
+                  {VIEW_LABEL[v]}
+                </button>
+              ))}
+            </div>
+            <button
+              onClick={() => setShowConverter((v) => !v)}
+              aria-pressed={showConverter}
+              aria-label="Yen to peso converter"
+              title="Yen to peso converter"
+              className={cn(
+                "flex min-h-[46px] min-w-[46px] items-center justify-center gap-1.5 rounded-xl border px-3 text-sm font-semibold transition-colors",
+                showConverter
+                  ? "border-transparent bg-[var(--series-5)] text-white"
+                  : "border-[var(--border-hairline)] bg-white/85 text-[var(--text-secondary)] backdrop-blur hover:text-[var(--text-primary)]",
+              )}
+            >
+              <JapaneseYen size={16} />
+              {/* Icon-only on a phone, where the row has no room for a label. */}
+              <span className="hidden sm:inline">Convert</span>
+            </button>
           </div>
+
+          {showConverter && <YenConverter onClose={() => setShowConverter(false)} />}
 
           {view === "shopping" ? (
             <ShoppingView
