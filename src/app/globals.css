@@ -1,6 +1,12 @@
 @import "tailwindcss";
 
 :root {
+  /* Light-only, declared in CSS as well as the <meta> tag from layout.tsx's
+     viewport export. Without it, a phone in dark mode force-darkens the whole
+     app. `only` is what forbids the browser from overriding it; it also keeps
+     native controls (selects, date pickers, scrollbars) in their light form. */
+  color-scheme: only light;
+
   --surface-page: #f4f6fa;
   --surface-card: #ffffff;
   --text-primary: #101828;
