@@ -51,6 +51,19 @@ export function parseAmount(text: string): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
+/** Japan's standard consumption tax. Food and non-alcoholic drinks are 8%. */
+export const JAPAN_CONSUMPTION_TAX = 0.1;
+
+/**
+ * What a tax-inclusive (税込) price comes to once a tax-free shop removes the
+ * consumption tax. The tax was ADDED to the base price, so it is taken back
+ * off by dividing: ¥11,000 is ¥10,000 + 10% tax, and tax-free is ¥10,000 —
+ * not ¥9,900, which is what knocking a flat 10% off the tag would give.
+ */
+export function taxFreePrice(taxIncluded: number, rate: number = JAPAN_CONSUMPTION_TAX): number {
+  return taxIncluded / (1 + rate);
+}
+
 const yenPlain = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const pesoPlain = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
