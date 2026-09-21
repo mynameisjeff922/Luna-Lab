@@ -4,10 +4,12 @@ import { useEffect, useState, type ChangeEvent, type FocusEvent } from "react";
 import { X } from "lucide-react";
 import {
   FALLBACK_RATE,
+  JAPAN_CONSUMPTION_TAX,
   formatPesoPlain,
   formatYenPlain,
   isPlausibleRate,
   parseAmount,
+  taxFreePrice,
   type FxRate,
 } from "@/lib/fx";
 import { parseIsoDate } from "@/lib/payroll";
@@ -88,6 +90,11 @@ export function YenConverter({ onClose }: { onClose: () => void }) {
   const yen = side === "jpy" ? amount : amount === null ? null : amount / rate.phpPerJpy;
   const peso = side === "php" ? amount : amount === null ? null : amount * rate.phpPerJpy;
 
+  // What the price tag comes to at a tax-free counter. Worked out from the yen
+  // side whichever field you typed in, since the tax is charged in yen.
+  const taxFreeYen = yen === null ? null : taxFreePrice(yen);
+  const taxFreePeso = taxFreeYen === null ? null : taxFreeYen * rate.phpPerJpy;
+
   const valueFor = (which: Side) => {
     if (side === which) return text;
     if (which === "jpy") return yen === null ? "" : formatYenPlain(yen);
@@ -122,6 +129,21 @@ export function YenConverter({ onClose }: { onClose: () => void }) {
         <AmountField symbol="¥" code="JPY" label="Amount in yen" inputMode="numeric" {...fieldProps("jpy")} />
         <AmountField symbol="₱" code="PHP" label="Amount in pesos" inputMode="decimal" {...fieldProps("php")} />
       </div>
+
+      {taxFreeYen !== null && taxFreePeso !== null && (
+        <div className="mt-2 rounded-xl bg-[color-mix(in_srgb,var(--series-2)_10%,white)] px-3 py-2.5">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-[var(--series-2)]">Tax-free</span>
+            <span className="text-lg font-semibold tabular-nums text-[var(--text-primary)]">
+              ₱{formatPesoPlain(taxFreePeso)}
+            </span>
+          </div>
+          <div className="mt-0.5 flex items-baseline justify-between gap-2 text-xs text-[var(--text-muted)]">
+            <span>Without Japan&apos;s {Math.round(JAPAN_CONSUMPTION_TAX * 100)}% tax</span>
+            <span className="tabular-nums">¥{formatYenPlain(taxFreeYen)}</span>
+          </div>
+        </div>
+      )}
 
       <p className="mt-3 text-xs text-[var(--text-muted)]">
         ¥1 = ₱{rate.phpPerJpy.toFixed(4)} · ₱1 = ¥{(1 / rate.phpPerJpy).toFixed(2)}
