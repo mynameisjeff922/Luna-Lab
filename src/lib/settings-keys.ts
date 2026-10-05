@@ -10,6 +10,7 @@
 
 export const SETTING_KEYS = [
   "invoice-settings",
+  "invoice-draft",
   "income-goal",
   "wheel-used-topics",
   "hide-amounts",
