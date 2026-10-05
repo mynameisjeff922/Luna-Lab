@@ -1,9 +1,14 @@
 "use client";
 
-import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { LabelList, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCompactCurrency, formatCurrency } from "@/lib/format";
 import type { MonthlyFlowPoint } from "@/lib/finance";
+import { dataLabel, labelStep, useChartWidth } from "./chart-data-labels";
+import { DateRangeSlicer, useRangeWindow } from "./date-range-slicer";
+
+/** Months shown before the slicer is touched — the chart's old fixed window. */
+const DEFAULT_MONTHS = 12;
 
 function TrendTooltip({ active, payload }: { active?: boolean; payload?: { value: number; payload: MonthlyFlowPoint }[] }) {
   if (!active || !payload?.length) return null;
@@ -35,7 +40,22 @@ function LegendKey({ color, label }: { color: string; label: string }) {
 }
 
 export function IncomeExpenseTrend({ data }: { data: MonthlyFlowPoint[] }) {
-  const hasData = data.some((d) => d.income > 0 || d.expense > 0);
+  const [range, setRange] = useRangeWindow(data.length, DEFAULT_MONTHS);
+  const [chartRef, chartWidth] = useChartWidth<HTMLDivElement>();
+  const visible = data.slice(range[0], range[1] + 1);
+  const hasData = visible.some((d) => d.income > 0 || d.expense > 0);
+
+  // Whichever line is higher at a point gets its label above it and the
+  // other below, so the two labels never land on top of each other.
+  const step = labelStep(visible.length, chartWidth);
+  const incomeAbove = (i: number) => (visible[i].income >= visible[i].expense ? "above" : "below");
+  const incomeLabel = dataLabel({ color: "var(--series-1)", step, count: visible.length, placement: incomeAbove });
+  const expenseLabel = dataLabel({
+    color: "var(--series-6)",
+    step,
+    count: visible.length,
+    placement: (i) => (incomeAbove(i) === "above" ? "below" : "above"),
+  });
 
   return (
     <Card className="h-full">
@@ -47,14 +67,19 @@ export function IncomeExpenseTrend({ data }: { data: MonthlyFlowPoint[] }) {
         </div>
       </CardHeader>
       <CardContent className="pt-2">
+        {data.length > 1 && (
+          <div className="mb-2">
+            <DateRangeSlicer labels={data.map((d) => d.label)} value={range} onChange={setRange} />
+          </div>
+        )}
         {!hasData ? (
-          <div className="flex h-[180px] items-center justify-center text-sm text-[var(--text-muted)]">
-            No income or expenses recorded yet.
+          <div className="flex h-[220px] items-center justify-center text-sm text-[var(--text-muted)]">
+            No income or expenses recorded in this range.
           </div>
         ) : (
-          <div className="h-[180px]">
+          <div ref={chartRef} className="h-[220px]">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+              <LineChart data={visible} margin={{ top: 20, right: 24, bottom: 4, left: 0 }}>
                 <XAxis
                   dataKey="label"
                   tick={{ fill: "var(--text-muted)", fontSize: 11 }}
@@ -69,7 +94,12 @@ export function IncomeExpenseTrend({ data }: { data: MonthlyFlowPoint[] }) {
                   tickLine={false}
                   width={54}
                 />
-                <Tooltip content={<TrendTooltip />} cursor={{ stroke: "var(--axis)", strokeWidth: 1 }} />
+                <Tooltip
+                  content={<TrendTooltip />}
+                  cursor={{ stroke: "var(--axis)", strokeWidth: 1 }}
+                  allowEscapeViewBox={{ x: true, y: true }}
+                  wrapperStyle={{ zIndex: 30 }}
+                />
                 <Line
                   type="monotone"
                   dataKey="income"
@@ -78,7 +108,9 @@ export function IncomeExpenseTrend({ data }: { data: MonthlyFlowPoint[] }) {
                   dot={false}
                   isAnimationActive={false}
                   activeDot={{ r: 5, stroke: "var(--surface-card)", strokeWidth: 2, fill: "var(--series-1)" }}
-                />
+                >
+                  <LabelList dataKey="income" content={incomeLabel} />
+                </Line>
                 <Line
                   type="monotone"
                   dataKey="expense"
@@ -87,7 +119,9 @@ export function IncomeExpenseTrend({ data }: { data: MonthlyFlowPoint[] }) {
                   dot={false}
                   isAnimationActive={false}
                   activeDot={{ r: 5, stroke: "var(--surface-card)", strokeWidth: 2, fill: "var(--series-6)" }}
-                />
+                >
+                  <LabelList dataKey="expense" content={expenseLabel} />
+                </Line>
               </LineChart>
             </ResponsiveContainer>
           </div>

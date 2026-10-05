@@ -157,3 +157,55 @@ export function withInvoiceDefaults(value: InvoiceSettings): InvoiceSettings {
       typeof value.paymentMethod === "string" ? value.paymentMethod : DEFAULT_INVOICE_SETTINGS.paymentMethod,
   };
 }
+
+/** Settings key for the invoice form as last written — see InvoiceDraft. */
+export const INVOICE_DRAFT_KEY = "invoice-draft";
+
+/**
+ * The invoice form exactly as it was last written, saved as you type so the
+ * next visit (on any device) starts from it rather than from blank defaults.
+ *
+ * Dates are yyyy-mm-dd input values. `description` and `notes` are null while
+ * they still follow the auto text, so a restored draft keeps tracking the
+ * period and hours instead of freezing a stale sentence.
+ */
+export interface InvoiceDraft {
+  invoiceNumber: string;
+  invoiceDate: string;
+  periodStart: string;
+  periodEnd: string;
+  rate: number;
+  hours: number;
+  description: string | null;
+  notes: string | null;
+  /** The invoice number that was last downloaded, if any. */
+  downloadedNumber: string | null;
+}
+
+export function isInvoiceDraft(value: unknown): value is InvoiceDraft {
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as Partial<InvoiceDraft>;
+  return (
+    typeof v.invoiceNumber === "string" &&
+    typeof v.invoiceDate === "string" &&
+    typeof v.periodStart === "string" &&
+    typeof v.periodEnd === "string" &&
+    typeof v.rate === "number" &&
+    typeof v.hours === "number" &&
+    (v.description === null || typeof v.description === "string") &&
+    (v.notes === null || typeof v.notes === "string") &&
+    (v.downloadedNumber === null || typeof v.downloadedNumber === "string")
+  );
+}
+
+/**
+ * The number after `previous`, keeping any prefix and zero-padding:
+ * "10" → "11", "INV-009" → "INV-010". Anything not ending in digits is
+ * returned unchanged, since there's no safe way to guess what comes next.
+ */
+export function nextInvoiceNumber(previous: string): string {
+  const match = previous.match(/^(.*?)(\d+)$/);
+  if (!match) return previous;
+  const [, prefix, digits] = match;
+  return prefix + String(Number(digits) + 1).padStart(digits.length, "0");
+}

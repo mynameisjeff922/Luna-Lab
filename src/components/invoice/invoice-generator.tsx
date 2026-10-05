@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, Download, RotateCcw, X } from "lucide-react";
 import {
   DISCLAIMER,
@@ -14,10 +14,14 @@ import {
   formatUsd,
   getBillingPeriod,
   invoiceFileName,
+  nextInvoiceNumber,
   DEFAULT_INVOICE_SETTINGS,
+  INVOICE_DRAFT_KEY,
+  isInvoiceDraft,
   isInvoiceSettings,
   withInvoiceDefaults,
   type BillingPeriod,
+  type InvoiceDraft,
   type InvoiceSettings,
 } from "@/lib/invoice";
 import { INVOICE_LINK_BASE, weekLabel } from "@/lib/payroll";
@@ -54,6 +58,14 @@ export function InvoiceGenerator() {
     DEFAULT_INVOICE_SETTINGS,
     isInvoiceSettings,
   );
+  const [draft, setDraft, draftLoaded] = useSyncedSetting<InvoiceDraft | null>(
+    INVOICE_DRAFT_KEY,
+    null,
+    isInvoiceDraft,
+  );
+  /** Set on the first edit; from then on the form saves and is never re-seeded. */
+  const touched = useRef(false);
+  const [downloadedNumber, setDownloadedNumber] = useState<string | null>(null);
 
   const [invoiceNumber, setInvoiceNumber] = useState("");
   const [invoiceDate, setInvoiceDate] = useState("");
@@ -69,33 +81,129 @@ export function InvoiceGenerator() {
   const [payrollPrompt, setPayrollPrompt] = useState<"ask" | "added" | null>(null);
   const [payrollError, setPayrollError] = useState<string | null>(null);
 
-  // Initialize from today's computed billing period + persisted settings. Waits
-  // for the cached settings read so the rate prefill isn't seeded from defaults
-  // and then silently overwritten a tick later.
+  // Seed the form from what was last written. Waits for the cached reads so
+  // nothing is seeded from defaults and then overwritten a tick later, and
+  // re-seeds when the server's copy arrives (a change made on another device)
+  // — but only until the first edit, so it can never clobber typing.
+  //
+  // A draft still inside the current billing period is restored exactly. Once
+  // a new period has begun, its dates and hours would be stale, so the period
+  // is recomputed and only what carries over is kept: the rate, and the
+  // invoice number — advanced by one if the last one was downloaded.
   useEffect(() => {
-    if (!settingsLoaded || loaded) return;
+    if (!settingsLoaded || !draftLoaded || touched.current) return;
     const stored = withInvoiceDefaults(settings);
     const period = getBillingPeriod();
-    const h = defaultHours(period);
-    setRate(stored.rate);
-    setPeriodStart(toInputDate(period.start));
-    setPeriodEnd(toInputDate(period.end));
-    setInvoiceDate(toInputDate(period.end));
-    setHours(h);
-    setDescription(defaultDescription(period));
-    setNotes(defaultNotes(period, h, stored.rate));
+    const currentStart = toInputDate(period.start);
+
+    if (draft && draft.periodEnd >= currentStart) {
+      const p = { start: fromInputDate(draft.periodStart), end: fromInputDate(draft.periodEnd) };
+      setInvoiceNumber(draft.invoiceNumber);
+      setInvoiceDate(draft.invoiceDate);
+      setPeriodStart(draft.periodStart);
+      setPeriodEnd(draft.periodEnd);
+      setRate(draft.rate);
+      setHours(draft.hours);
+      setDescription(draft.description ?? defaultDescription(p));
+      setDescriptionDirty(draft.description !== null);
+      setNotes(draft.notes ?? defaultNotes(p, draft.hours, draft.rate));
+      setNotesDirty(draft.notes !== null);
+      setDownloadedNumber(draft.downloadedNumber);
+    } else {
+      const r = draft && draft.rate > 0 ? draft.rate : stored.rate;
+      const h = defaultHours(period);
+      const lastNumber = draft?.invoiceNumber ?? "";
+      setInvoiceNumber(
+        draft && lastNumber && draft.downloadedNumber === lastNumber ? nextInvoiceNumber(lastNumber) : lastNumber,
+      );
+      setRate(r);
+      setPeriodStart(currentStart);
+      setPeriodEnd(toInputDate(period.end));
+      setInvoiceDate(toInputDate(period.end));
+      setHours(h);
+      setDescription(defaultDescription(period));
+      setDescriptionDirty(false);
+      setNotes(defaultNotes(period, h, r));
+      setNotesDirty(false);
+      setDownloadedNumber(null);
+    }
     setLoaded(true);
-  }, [settingsLoaded, loaded, settings]);
+  }, [settingsLoaded, draftLoaded, settings, draft]);
 
   const period: BillingPeriod | null = useMemo(() => {
     if (!periodStart || !periodEnd) return null;
     return { start: fromInputDate(periodStart), end: fromInputDate(periodEnd) };
   }, [periodStart, periodEnd]);
 
+  // With no draft saved yet (first use, or before this was saved at all), the
+  // invoice number can still be worked out: it follows the newest invoice on
+  // the PITC Payroll tracker — or IS that invoice, if it's for this period.
+  useEffect(() => {
+    if (!loaded || draft || touched.current || invoiceNumber || !period) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/payroll");
+        if (!res.ok) return;
+        const { entries } = (await res.json()) as { entries: { number: string; week: string }[] };
+        // The route returns them oldest invoice date first.
+        const latest = entries[entries.length - 1];
+        if (cancelled || touched.current || !latest?.number) return;
+        const samePeriod = latest.week === weekLabel(period.start, period.end);
+        setInvoiceNumber(samePeriod ? latest.number : nextInvoiceNumber(latest.number));
+      } catch {
+        // Offline — the field just stays blank, as it always used to.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loaded, draft, invoiceNumber, period]);
+
+  // Save the form as it's written, debounced so typing doesn't PUT per keystroke.
+  useEffect(() => {
+    if (!loaded || !touched.current) return;
+    const timer = setTimeout(() => {
+      setDraft({
+        invoiceNumber,
+        invoiceDate,
+        periodStart,
+        periodEnd,
+        rate,
+        hours,
+        description: descriptionDirty ? description : null,
+        notes: notesDirty ? notes : null,
+        downloadedNumber,
+      });
+    }, 600);
+    return () => clearTimeout(timer);
+    // setDraft is stable; listing the fields is the point.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    loaded,
+    invoiceNumber,
+    invoiceDate,
+    periodStart,
+    periodEnd,
+    rate,
+    hours,
+    description,
+    descriptionDirty,
+    notes,
+    notesDirty,
+    downloadedNumber,
+  ]);
+
+  /** Marks the form as edited, so it starts saving and stops being re-seeded. */
+  const touch = () => {
+    touched.current = true;
+  };
+
   const total = hours * rate;
 
   /** Recompute everything derived from the period; keep fields the user has hand-edited. */
   const applyPeriod = (startValue: string, endValue: string) => {
+    touch();
     setPeriodStart(startValue);
     setPeriodEnd(endValue);
     if (!startValue || !endValue) return;
@@ -113,11 +221,13 @@ export function InvoiceGenerator() {
   };
 
   const resetDescription = () => {
+    touch();
     if (period) setDescription(defaultDescription(period));
     setDescriptionDirty(false);
   };
 
   const resetNotes = () => {
+    touch();
     if (period) setNotes(defaultNotes(period, hours, rate));
     setNotesDirty(false);
   };
@@ -210,8 +320,11 @@ export function InvoiceGenerator() {
 
     doc.save(invoiceFileName(period));
 
-    // Persist the reusable pieces so the next invoice starts from them.
+    // Persist the reusable pieces so the next invoice starts from them. Noting
+    // which number went out lets the next period's prefill advance past it.
     setSettings({ ...settings, rate });
+    touch();
+    setDownloadedNumber(invoiceNumber);
 
     setPayrollPrompt("ask");
   };
@@ -270,7 +383,7 @@ export function InvoiceGenerator() {
           </Link>
           <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Invoice Generator</h1>
           <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
-            Semi-monthly invoice, pre-filled from today&apos;s billing period — tweak anything, then download.
+            Semi-monthly invoice, pre-filled from what you last wrote — tweak anything, then download.
           </p>
         </div>
         <button
@@ -290,13 +403,24 @@ export function InvoiceGenerator() {
               <input
                 type="text"
                 value={invoiceNumber}
-                onChange={(e) => setInvoiceNumber(e.target.value)}
+                onChange={(e) => {
+                  touch();
+                  setInvoiceNumber(e.target.value);
+                }}
                 placeholder="e.g. 10"
                 className={inputCls}
               />
             </Field>
             <Field label="Invoice date">
-              <input type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} className={inputCls} />
+              <input
+                type="date"
+                value={invoiceDate}
+                onChange={(e) => {
+                  touch();
+                  setInvoiceDate(e.target.value);
+                }}
+                className={inputCls}
+              />
             </Field>
             <Field label="Period start">
               <input type="date" value={periodStart} onChange={(e) => applyPeriod(e.target.value, periodEnd)} className={inputCls} />
@@ -311,6 +435,7 @@ export function InvoiceGenerator() {
                 step={0.5}
                 value={rate}
                 onChange={(e) => {
+                  touch();
                   const r = Number(e.target.value);
                   setRate(r);
                   syncNotes(hours, r);
@@ -324,6 +449,7 @@ export function InvoiceGenerator() {
                 min={0}
                 value={hours}
                 onChange={(e) => {
+                  touch();
                   const h = Number(e.target.value);
                   setHours(h);
                   syncNotes(h, rate);
@@ -342,6 +468,7 @@ export function InvoiceGenerator() {
             <textarea
               value={description}
               onChange={(e) => {
+                touch();
                 setDescription(e.target.value);
                 setDescriptionDirty(true);
               }}
@@ -359,6 +486,7 @@ export function InvoiceGenerator() {
             <textarea
               value={notes}
               onChange={(e) => {
+                touch();
                 setNotes(e.target.value);
                 setNotesDirty(true);
               }}
