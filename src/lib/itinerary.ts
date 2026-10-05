@@ -355,41 +355,38 @@ export function todayKey(now: Date = new Date()): string {
   return toIsoDate(todayInAppZone(now));
 }
 
-/**
- * Where an unfinished item from a past day should surface.
- *
- * Nothing is rewritten: the row keeps the day it was planned for, and this is
- * purely a display rule. Storing the move would overwrite what was originally
- * planned, and a timezone slip would then corrupt real dates with no way back.
- *
- * Target is the first day of the trip that has not already passed. A trip
- * entirely in the past has no such day, so its leftovers gather on its last
- * day rather than vanishing.
- */
-export function carryOverTarget(days: string[], today: string = todayKey()): string | null {
-  if (days.length === 0) return null;
-  return days.find((d) => d >= today) ?? days[days.length - 1];
-}
-
 export interface DayPlan {
   day: string;
-  /** Items actually planned for this day. */
+  /** Items planned for this day that are done, or whose day hasn't passed. */
   planned: ItineraryItem[];
-  /** Unfinished leftovers from earlier days, shown here as backups. */
-  carriedOver: ItineraryItem[];
+}
+
+export interface TripPlan {
+  days: DayPlan[];
+  /**
+   * Unfinished items whose day has passed, gathered in one bucket after the
+   * trip's last day rather than piled onto a real day.
+   */
+  leftovers: ItineraryItem[];
 }
 
 /**
- * Lay a trip's items out over its days, rolling unfinished past items forward.
+ * Lay a trip's items out over its days, pulling unfinished past items out
+ * into a separate leftovers bucket.
  *
- * An item is carried when its day has passed and it is not ticked. It is then
- * shown ONLY on the carry-over day — leaving it on its original day too would
- * double-count it and make "3 of 5 done" meaningless.
+ * Nothing is rewritten: a leftover keeps the day it was planned for, and this
+ * is purely a display rule. Storing the move would overwrite what was
+ * originally planned, and a timezone slip would then corrupt real dates with
+ * no way back. Ticking a leftover returns it to its own day.
+ *
+ * A leftover is shown ONLY in the bucket — leaving it on its original day too
+ * would double-count it and make "3 of 5 done" meaningless. It used to be
+ * carried onto the first day that hadn't passed (or the last day, once the
+ * trip was over), which mixed it in with that day's real plan.
  */
-export function planDays(days: string[], items: ItineraryItem[], today: string = todayKey()): DayPlan[] {
-  const target = carryOverTarget(days, today);
+export function planDays(days: string[], items: ItineraryItem[], today: string = todayKey()): TripPlan {
   // Undated items are not on the board at all — there is no day to carry them
-  // from or to. They live in the Food view until a day is chosen.
+  // from. They live in Unscheduled or the Food view until a day is chosen.
   //
   // Shopping is excluded by tag rather than by having no day, because an item
   // retagged to Shopping keeps whatever day it used to have. Filtering here
@@ -398,14 +395,17 @@ export function planDays(days: string[], items: ItineraryItem[], today: string =
   const dated = items.filter(
     (i): i is ItineraryItem & { day: string } => i.day !== null && i.tag !== "shopping",
   );
-  const isCarried = (i: ItineraryItem & { day: string }) =>
-    !i.done && i.day < today && days.includes(i.day) && i.day !== target;
+  // Out-of-range days are left alone: those items already surface in
+  // Unscheduled (activities) or under their date in the Food view.
+  const isLeftover = (i: ItineraryItem & { day: string }) => !i.done && i.day < today && days.includes(i.day);
 
-  return days.map((day) => ({
-    day,
-    planned: sortItems(dated.filter((i) => i.day === day && !isCarried(i))),
-    carriedOver: day === target ? sortItems(dated.filter(isCarried)) : [],
-  }));
+  return {
+    days: days.map((day) => ({
+      day,
+      planned: sortItems(dated.filter((i) => i.day === day && !isLeftover(i))),
+    })),
+    leftovers: sortItems(dated.filter(isLeftover)),
+  };
 }
 
 /* ------------------------------------------------------------- food ------ */

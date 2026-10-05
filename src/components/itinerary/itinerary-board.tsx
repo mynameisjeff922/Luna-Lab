@@ -128,7 +128,7 @@ export function ItineraryBoard() {
   // Computed with an explicit Asia/Manila boundary, so a laptop in another
   // timezone rolls the day over at the same moment this phone does.
   const today = todayKey();
-  const dayPlans = useMemo(() => planDays(days, tripItems, today), [days, tripItems, today]);
+  const tripPlan = useMemo(() => planDays(days, tripItems, today), [days, tripItems, today]);
 
   // Undated activities sit in their own bucket under the days. Undated food
   // lives in the Food view instead, which is where food is collected.
@@ -593,9 +593,12 @@ export function ItineraryBoard() {
                 </p>
               )}
 
-              {dayPlans.map((plan, index) => {
-                const total = plan.planned.length + plan.carriedOver.length;
-                const done = [...plan.planned, ...plan.carriedOver].filter((i) => i.done).length;
+              {tripPlan.days.map((plan, index) => {
+                // A leftover is still part of its own day's tally — it moved
+                // to the bucket for display, but the day did leave it undone.
+                const skipped = tripPlan.leftovers.filter((i) => i.day === plan.day).length;
+                const total = plan.planned.length + skipped;
+                const done = plan.planned.filter((i) => i.done).length;
                 return (
                   <section
                     key={plan.day}
@@ -635,38 +638,6 @@ export function ItineraryBoard() {
                       )}
                     </ul>
 
-                    {plan.carriedOver.length > 0 && (
-                      <>
-                        <div className="flex items-center gap-1.5 border-t border-[var(--border-hairline)] bg-[color-mix(in_srgb,var(--series-7)_8%,white)] px-4 py-1.5">
-                          <CornerDownRight size={13} className="text-[var(--series-7)]" />
-                          <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--series-7)]">
-                            Carried over
-                          </span>
-                          <span className="text-[11px] text-[var(--text-muted)]">— unfinished, kept as backup</span>
-                        </div>
-                        <ul>
-                          {plan.carriedOver.map((item) =>
-                            editingId === item.id ? (
-                              <li key={item.id}>{renderEditor()}</li>
-                            ) : (
-                              <ItemRow
-                                key={item.id}
-                                item={item}
-                                onToggleDone={toggleDone}
-                                onRemove={removeItem}
-                                onEdit={startEdit}
-                                // A leftover is exactly the thing you want to
-                                // re-date in one tap, so it gets the picker.
-                                onDayChange={changeDay}
-                                days={days}
-                                showDay
-                              />
-                            ),
-                          )}
-                        </ul>
-                      </>
-                    )}
-
                     {draftDay === plan.day ? (
                       <ItemForm
                         draft={itemDraft}
@@ -694,6 +665,43 @@ export function ItineraryBoard() {
                   </section>
                 );
               })}
+
+              {/* Unfinished items from days that have passed, gathered after
+                  the last day instead of piled onto a real one. Ticking one
+                  sends it back to the day it was planned for; re-dating it to
+                  a day still ahead moves it there. */}
+              {tripPlan.leftovers.length > 0 && (
+                <section className="overflow-hidden rounded-2xl border border-[color-mix(in_srgb,var(--series-7)_40%,white)] bg-white/85 backdrop-blur">
+                  <div className="flex items-center gap-2 bg-[color-mix(in_srgb,var(--series-7)_8%,white)] px-4 pb-2 pt-3">
+                    <CornerDownRight size={15} className="text-[var(--series-7)]" />
+                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">Not done</h2>
+                    <span className="ml-auto text-xs text-[var(--text-muted)]">
+                      {tripPlan.leftovers.length} left from past days
+                    </span>
+                  </div>
+                  <ul>
+                    {tripPlan.leftovers.map((item) =>
+                      editingId === item.id ? (
+                        <li key={item.id}>{renderEditor()}</li>
+                      ) : (
+                        <ItemRow
+                          key={item.id}
+                          item={item}
+                          onToggleDone={toggleDone}
+                          onRemove={removeItem}
+                          onEdit={startEdit}
+                          // A leftover is exactly the thing you want to
+                          // re-date in one tap, so it gets the picker, and
+                          // shows the day it was originally planned for.
+                          onDayChange={changeDay}
+                          days={days}
+                          showDay
+                        />
+                      ),
+                    )}
+                  </ul>
+                </section>
+              )}
 
               {/* Undated activities. Giving one a day moves it up into that day;
                   clearing the day brings it back here. */}

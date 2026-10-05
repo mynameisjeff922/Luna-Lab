@@ -94,7 +94,10 @@ export default async function DashboardPage({
   const spendingCategories = getSpendingByCategory(transactions, reference);
   const incomeCategories = getIncomeByCategory(transactions, reference);
   const netWorthHistory = withNetWorthGoal(getNetWorthOverTime(transactions, reference));
-  const monthlyFlow = getMonthlyIncomeExpense(transactions, 12, reference);
+  // The whole history (at least a year), so the chart's slicer can zoom out
+  // past the 12 months it opens on. Net worth history already starts at the
+  // first transaction's month, so its length is that span.
+  const monthlyFlow = getMonthlyIncomeExpense(transactions, Math.max(12, netWorthHistory.length), reference);
   const assetBalances = getAssetBalances(transactions);
 
   return (
