@@ -43,13 +43,20 @@ export function NetWorthChart({ data }: { data: NetWorthPoint[] }) {
   const visible = data.slice(range[0], range[1] + 1);
   const hasGoal = visible.some((point) => point.goal !== undefined);
 
-  // Only net worth is labelled. Labelling the goal too would double the
-  // clutter for a line that rises by a fixed step; its value is in the tooltip.
-  const netWorthLabel = dataLabel({
-    color: "var(--series-1)",
-    step: labelStep(visible.length, chartWidth),
+  // Whichever line is higher at a point gets its label above it and the
+  // other below, so the two never land on top of each other. Before the goal
+  // starts there is no goal value, and net worth just sits above its line.
+  const step = labelStep(visible.length, chartWidth);
+  const netWorthAbove = (i: number) => {
+    const goal = visible[i].goal;
+    return goal === undefined || visible[i].netWorth >= goal ? "above" : "below";
+  };
+  const netWorthLabel = dataLabel({ color: "var(--series-1)", step, count: visible.length, placement: netWorthAbove });
+  const goalLabel = dataLabel({
+    color: GOAL_COLOR,
+    step,
     count: visible.length,
-    placement: () => "above",
+    placement: (i) => (netWorthAbove(i) === "above" ? "below" : "above"),
   });
 
   return (
@@ -114,7 +121,9 @@ export function NetWorthChart({ data }: { data: NetWorthPoint[] }) {
                   dot={false}
                   isAnimationActive={false}
                   activeDot={{ r: 5, stroke: "var(--surface-card)", strokeWidth: 2, fill: GOAL_COLOR }}
-                />
+                >
+                  <LabelList dataKey="goal" content={goalLabel} />
+                </Area>
                 <Area
                   type="monotone"
                   dataKey="netWorth"

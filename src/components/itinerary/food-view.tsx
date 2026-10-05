@@ -6,11 +6,13 @@ import {
   FOOD_GROUPINGS,
   NO_DATE,
   groupFood,
+  isLeftover,
   type FoodGrouping,
   type ItineraryItem,
 } from "@/lib/itinerary";
 import { cn } from "@/lib/utils";
 import { ItemRow } from "@/components/itinerary/item-row";
+import { LeftoversBucket } from "@/components/itinerary/leftovers-bucket";
 
 interface FoodViewProps {
   items: ItineraryItem[];
@@ -51,9 +53,31 @@ export function FoodView({
   onStartAdd,
   renderAddForm,
 }: FoodViewProps) {
-  const groups = groupFood(items, grouping);
-  const total = groups.reduce((n, g) => n + g.items.length, 0);
+  // Leftovers come out of the groups and into "For next time" at the bottom,
+  // the same rule the Itinerary tab uses.
+  const leftovers = items.filter((i) => i.tag === "food" && isLeftover(i, days));
+  const groups = groupFood(
+    items.filter((i) => !leftovers.includes(i)),
+    grouping,
+  );
+  const total = groups.reduce((n, g) => n + g.items.length, 0) + leftovers.length;
   const undated = items.filter((i) => i.tag === "food" && i.day === null).length;
+
+  const renderRow = (item: ItineraryItem, showDay: boolean) =>
+    editingId === item.id ? (
+      <li key={item.id}>{renderEditor()}</li>
+    ) : (
+      <ItemRow
+        key={item.id}
+        item={item}
+        onToggleDone={onToggleDone}
+        onRemove={onRemove}
+        onEdit={onEdit}
+        onDayChange={onDayChange}
+        days={days}
+        showDay={showDay}
+      />
+    );
 
   return (
     <div className="mt-4 flex flex-col gap-3">
@@ -114,28 +138,13 @@ export function FoodView({
             </h2>
             <span className="text-xs text-[var(--text-muted)]">{group.items.length}</span>
           </div>
-          <ul>
-            {group.items.map((item) =>
-              editingId === item.id ? (
-                <li key={item.id}>{renderEditor()}</li>
-              ) : (
-                <ItemRow
-                  key={item.id}
-                  item={item}
-                  onToggleDone={onToggleDone}
-                  onRemove={onRemove}
-                  onEdit={onEdit}
-                  onDayChange={onDayChange}
-                  days={days}
-                  // The date is the group heading when grouping by date; every
-                  // other grouping mixes days, so show it on the row instead.
-                  showDay={grouping !== "date"}
-                />
-              ),
-            )}
-          </ul>
+          {/* The date is the group heading when grouping by date; every other
+              grouping mixes days, so show it on the row instead. */}
+          <ul>{group.items.map((item) => renderRow(item, grouping !== "date"))}</ul>
         </section>
       ))}
+
+      <LeftoversBucket items={leftovers} renderItem={(item) => renderRow(item, true)} />
     </div>
   );
 }
