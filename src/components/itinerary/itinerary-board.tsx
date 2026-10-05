@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Archive, CalendarDays, CornerDownRight, Inbox, JapaneseYen, Plus } from "lucide-react";
+import { ArrowLeft, Archive, CalendarDays, Inbox, JapaneseYen, Plus } from "lucide-react";
 import {
   dayLabel,
+  isLeftover,
   planDays,
   todayKey,
   tripAreas,
@@ -20,6 +21,7 @@ import { FoodView } from "@/components/itinerary/food-view";
 import { ShoppingView } from "@/components/itinerary/shopping-view";
 import { YenConverter } from "@/components/itinerary/yen-converter";
 import { ItemRow } from "@/components/itinerary/item-row";
+import { LeftoversBucket } from "@/components/itinerary/leftovers-bucket";
 import {
   EMPTY_DRAFT,
   ItemForm,
@@ -143,9 +145,15 @@ export function ItineraryBoard() {
   // which quietly meant "everything that isn't food" — so adding the Shopping
   // tag would have dumped the entire shopping list into this bucket on the
   // Itinerary tab, with no code change and no type error to point at it.
+  //
+  // Once the trip is over, the unticked ones move on to "For next time" with
+  // everything else that didn't happen (see isLeftover).
   const unscheduled = useMemo(
-    () => tripItems.filter((i) => i.tag === "activity" && (i.day === null || !days.includes(i.day))),
-    [tripItems, days],
+    () =>
+      tripItems.filter(
+        (i) => i.tag === "activity" && (i.day === null || !days.includes(i.day)) && !isLeftover(i, days, today),
+      ),
+    [tripItems, days, today],
   );
 
   const closeForms = () => {
@@ -526,6 +534,7 @@ export function ItineraryBoard() {
           {view === "shopping" ? (
             <ShoppingView
               items={tripItems}
+              days={days}
               onToggleBought={toggleDone}
               onRemove={removeItem}
               onEdit={startEdit}
@@ -666,43 +675,6 @@ export function ItineraryBoard() {
                 );
               })}
 
-              {/* Unfinished items from days that have passed, gathered after
-                  the last day instead of piled onto a real one. Ticking one
-                  sends it back to the day it was planned for; re-dating it to
-                  a day still ahead moves it there. */}
-              {tripPlan.leftovers.length > 0 && (
-                <section className="overflow-hidden rounded-2xl border border-[color-mix(in_srgb,var(--series-7)_40%,white)] bg-white/85 backdrop-blur">
-                  <div className="flex items-center gap-2 bg-[color-mix(in_srgb,var(--series-7)_8%,white)] px-4 pb-2 pt-3">
-                    <CornerDownRight size={15} className="text-[var(--series-7)]" />
-                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">Not done</h2>
-                    <span className="ml-auto text-xs text-[var(--text-muted)]">
-                      {tripPlan.leftovers.length} left from past days
-                    </span>
-                  </div>
-                  <ul>
-                    {tripPlan.leftovers.map((item) =>
-                      editingId === item.id ? (
-                        <li key={item.id}>{renderEditor()}</li>
-                      ) : (
-                        <ItemRow
-                          key={item.id}
-                          item={item}
-                          onToggleDone={toggleDone}
-                          onRemove={removeItem}
-                          onEdit={startEdit}
-                          // A leftover is exactly the thing you want to
-                          // re-date in one tap, so it gets the picker, and
-                          // shows the day it was originally planned for.
-                          onDayChange={changeDay}
-                          days={days}
-                          showDay
-                        />
-                      ),
-                    )}
-                  </ul>
-                </section>
-              )}
-
               {/* Undated activities. Giving one a day moves it up into that day;
                   clearing the day brings it back here. */}
               <section className="overflow-hidden rounded-2xl border border-dashed border-[var(--border-hairline-strong)] bg-white/85 backdrop-blur">
@@ -768,6 +740,33 @@ export function ItineraryBoard() {
                   </button>
                 )}
               </section>
+
+              {/* Unticked items the trip has moved past — from days that have
+                  ended, and once the trip is over, unscheduled ideas too. Kept
+                  as a list to start from on a return visit. Ticking one sends
+                  it back to where it normally shows; re-dating one to a day
+                  still ahead moves it there. */}
+              <LeftoversBucket
+                items={tripPlan.leftovers}
+                renderItem={(item) =>
+                  editingId === item.id ? (
+                    <li key={item.id}>{renderEditor()}</li>
+                  ) : (
+                    <ItemRow
+                      key={item.id}
+                      item={item}
+                      onToggleDone={toggleDone}
+                      onRemove={removeItem}
+                      onEdit={startEdit}
+                      // Shows the day it was planned for, with the picker to
+                      // re-date it in one tap.
+                      onDayChange={changeDay}
+                      days={days}
+                      showDay
+                    />
+                  )
+                }
+              />
             </div>
           )}
         </>

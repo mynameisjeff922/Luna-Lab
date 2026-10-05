@@ -2,13 +2,16 @@
 
 import type { ReactNode } from "react";
 import { Plus, ShoppingBag } from "lucide-react";
-import { groupShopping, type ItineraryItem } from "@/lib/itinerary";
+import { groupShopping, isLeftover, type ItineraryItem } from "@/lib/itinerary";
 import { cn } from "@/lib/utils";
 import { AreaGroups } from "@/components/itinerary/area-groups";
 import { ItemRow } from "@/components/itinerary/item-row";
+import { LeftoversBucket } from "@/components/itinerary/leftovers-bucket";
 
 interface ShoppingViewProps {
   items: ItineraryItem[];
+  /** The trip's days — only used to tell whether the trip is over. */
+  days: string[];
   onToggleBought: (item: ItineraryItem) => void;
   onRemove: (item: ItineraryItem) => void;
   onEdit: (item: ItineraryItem) => void;
@@ -29,6 +32,7 @@ interface ShoppingViewProps {
  */
 export function ShoppingView({
   items,
+  days,
   onToggleBought,
   onRemove,
   onEdit,
@@ -38,8 +42,11 @@ export function ShoppingView({
   onStartAdd,
   renderAddForm,
 }: ShoppingViewProps) {
-  const groups = groupShopping(items);
-  const total = groups.reduce((n, g) => n + g.items.length, 0);
+  // Once the trip is over, whatever wasn't bought moves out of "To buy" and
+  // into "For next time" at the bottom.
+  const leftovers = items.filter((i) => i.tag === "shopping" && isLeftover(i, days));
+  const groups = groupShopping(items.filter((i) => !leftovers.includes(i)));
+  const total = groups.reduce((n, g) => n + g.items.length, 0) + leftovers.length;
   const bought = groups.find((g) => g.key === "bought")?.items.length ?? 0;
 
   // Shared by both branches below so a row renders identically whether it sits
@@ -127,6 +134,8 @@ export function ShoppingView({
           )}
         </section>
       ))}
+
+      <LeftoversBucket items={leftovers} renderItem={(item) => renderRow(item)} />
     </div>
   );
 }
