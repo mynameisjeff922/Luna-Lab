@@ -87,8 +87,65 @@ body {
   align-items: center;
 }
 
-.privacy-on .recharts-yAxis text {
+.privacy-on .recharts-yAxis text,
+.privacy-on .chart-data-label {
   opacity: 0;
+}
+
+/* Two-handle date slicer (DateRangeSlicer): two range inputs stacked on one
+   track. The inputs ignore the pointer and only their thumbs take it, so
+   either handle can be grabbed wherever it sits. */
+.dual-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  pointer-events: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.dual-range::-webkit-slider-runnable-track {
+  background: transparent;
+}
+
+.dual-range::-moz-range-track {
+  background: transparent;
+}
+
+.dual-range::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--series-1);
+  border-radius: 9999px;
+  background: var(--surface-card);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
+  cursor: grab;
+  pointer-events: auto;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.dual-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--series-1);
+  border-radius: 9999px;
+  background: var(--surface-card);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
+  cursor: grab;
+  pointer-events: auto;
+}
+
+.dual-range:active::-webkit-slider-thumb {
+  cursor: grabbing;
+}
+
+.dual-range:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid color-mix(in srgb, var(--series-1) 40%, transparent);
+  outline-offset: 2px;
 }
 
 /* Animated blob background (landing + games) */
