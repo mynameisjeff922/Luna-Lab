@@ -364,30 +364,60 @@ export interface DayPlan {
 export interface TripPlan {
   days: DayPlan[];
   /**
-   * Unfinished items whose day has passed, gathered in one bucket after the
-   * trip's last day rather than piled onto a real day.
+   * Unfinished items the trip has moved past, gathered in one bucket after
+   * the last day rather than piled onto a real day. See `isLeftover`.
    */
   leftovers: ItineraryItem[];
 }
 
+/** Heading for the leftovers bucket, shared by all three views. */
+export const LEFTOVERS_LABEL = "For next time";
+export const LEFTOVERS_HINT = "not done this trip";
+
+/** True once the trip's last day is behind us. */
+export function isTripOver(days: string[], today: string = todayKey()): boolean {
+  return days.length > 0 && days[days.length - 1] < today;
+}
+
 /**
- * Lay a trip's items out over its days, pulling unfinished past items out
- * into a separate leftovers bucket.
+ * Whether an unticked item belongs in the "For next time" bucket.
+ *
+ * - A dated item whose day has passed is a leftover as soon as that day ends,
+ *   even mid-trip.
+ * - Anything else — undated ideas, food, the shopping list, and items dated
+ *   outside the trip — is still a live option until the trip is over, and
+ *   only becomes a leftover then. Mid-trip, "no day yet" means "maybe
+ *   tomorrow", not "skipped".
+ * - Shopping ignores its day entirely: it is never scheduled, and a day left
+ *   over from before it was retagged means nothing here.
+ *
+ * Purely a display rule — nothing is rewritten. Ticking a leftover returns it
+ * to wherever it normally shows.
+ */
+export function isLeftover(item: ItineraryItem, days: string[], today: string = todayKey()): boolean {
+  if (item.done) return false;
+  if (isTripOver(days, today)) return true;
+  if (item.tag === "shopping") return false;
+  return item.day !== null && days.includes(item.day) && item.day < today;
+}
+
+/**
+ * Lay a trip's items out over its days, pulling leftovers out into a
+ * separate bucket after the last day.
  *
  * Nothing is rewritten: a leftover keeps the day it was planned for, and this
  * is purely a display rule. Storing the move would overwrite what was
  * originally planned, and a timezone slip would then corrupt real dates with
- * no way back. Ticking a leftover returns it to its own day.
+ * no way back.
  *
  * A leftover is shown ONLY in the bucket — leaving it on its original day too
- * would double-count it and make "3 of 5 done" meaningless. It used to be
- * carried onto the first day that hadn't passed (or the last day, once the
- * trip was over), which mixed it in with that day's real plan.
+ * would double-count it and make "3 of 5 done" meaningless.
+ *
+ * The bucket holds what this tab shows: items on the day board (activities and
+ * dated food) plus unscheduled activities. Undated food and the shopping list
+ * get the same bucket in their own views instead.
  */
 export function planDays(days: string[], items: ItineraryItem[], today: string = todayKey()): TripPlan {
-  // Undated items are not on the board at all — there is no day to carry them
-  // from. They live in Unscheduled or the Food view until a day is chosen.
-  //
   // Shopping is excluded by tag rather than by having no day, because an item
   // retagged to Shopping keeps whatever day it used to have. Filtering here
   // rather than clearing that day on write means retagging is reversible: tag
@@ -395,16 +425,15 @@ export function planDays(days: string[], items: ItineraryItem[], today: string =
   const dated = items.filter(
     (i): i is ItineraryItem & { day: string } => i.day !== null && i.tag !== "shopping",
   );
-  // Out-of-range days are left alone: those items already surface in
-  // Unscheduled (activities) or under their date in the Food view.
-  const isLeftover = (i: ItineraryItem & { day: string }) => !i.done && i.day < today && days.includes(i.day);
+  const onBoard = (i: ItineraryItem) => i.tag !== "shopping" && i.day !== null && days.includes(i.day);
+  const unscheduled = (i: ItineraryItem) => i.tag === "activity" && (i.day === null || !days.includes(i.day));
 
   return {
     days: days.map((day) => ({
       day,
-      planned: sortItems(dated.filter((i) => i.day === day && !isLeftover(i))),
+      planned: sortItems(dated.filter((i) => i.day === day && !isLeftover(i, days, today))),
     })),
-    leftovers: sortItems(dated.filter(isLeftover)),
+    leftovers: sortItems(items.filter((i) => (onBoard(i) || unscheduled(i)) && isLeftover(i, days, today))),
   };
 }
 
