@@ -3,22 +3,12 @@ import { getTransactions } from "@/lib/transactions";
 import type { Transaction } from "@/lib/types";
 import {
   getAvailableMonths,
-  getCategoryChanges,
-  getCategoryStability,
-  getConsecutiveTrendMonths,
-  getEssentialDiscretionarySplit,
-  getExpenseInsights,
-  getIncomeByCategory,
-  getIncomeInsights,
-  getIncomeOpportunities,
   getMonthlyIncome,
   getMonthlyIncomeExpense,
   getMonthlySpending,
   getNetSavings,
-  getSavingsOpportunities,
   getSavingsRate,
   getSavingsSeries,
-  getSpendingByCategory,
   pctChange,
 } from "@/lib/finance";
 import { formatCurrency, formatMonthYearShort } from "@/lib/format";
@@ -28,8 +18,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { PrivacyProvider } from "@/components/dashboard/privacy";
 import { AnalysisToggle, type AnalysisView } from "@/components/insights/analysis-toggle";
 import { FadeSection } from "@/components/insights/fade-section";
-import { IncomeAnalysis } from "@/components/insights/income-analysis";
-import { ExpenseAnalysis } from "@/components/insights/expense-analysis";
+import { FlowExplorer } from "@/components/insights/flow-explorer";
 
 export const revalidate = 60;
 
@@ -104,28 +93,18 @@ export default async function InsightsPage({
   // never used for the actual displayed rate above.
   const savingsRateSparkline = savings6.map((p) => p.savingsRate ?? 0);
 
-  // --- Income Analysis: trend series for each selectable range, plus source breakdown.
+  // --- Trend series for each selectable range.
   const flow12 = getMonthlyIncomeExpense(transactions, 12, reference);
   const monthsThroughReference = getAvailableMonths(transactions, reference).length || 1;
   const flowAll = getMonthlyIncomeExpense(transactions, monthsThroughReference, reference);
   const trendSeries = { "6M": flow6, "12M": flow12, All: flowAll };
-  const incomeCategories = getIncomeByCategory(transactions, reference);
-  const incomeStability = getCategoryStability(transactions, "Income", 6, reference);
-  const incomeGrowth = {
-    changePct: incomeChange,
-    prevMonthLabel,
-    consecutiveMonths: getConsecutiveTrendMonths(flow6.map((p) => p.income), "up"),
-    data: flow6.map((p) => ({ label: p.label, value: p.income })),
-  };
-  const incomeInsights = getIncomeInsights(transactions, reference);
-  const incomeOpportunities = getIncomeOpportunities(transactions, reference);
 
-  // --- Expense Analysis: mirrors Income Analysis, plus the essential/discretionary split.
-  const spendingCategories = getSpendingByCategory(transactions, reference);
-  const expenseChanges = getCategoryChanges(transactions, "Expense", 4, reference);
-  const expenseSplit = getEssentialDiscretionarySplit(spendingCategories);
-  const expenseInsights = getExpenseInsights(transactions, reference);
-  const savingsOpportunities = getSavingsOpportunities(transactions, reference);
+  // The Sankey and the table filter their own period client-side.
+  const flowTransactions = transactions.filter((t) => t.type === "Income" || t.type === "Expense");
+  const monthOptions =
+    availableMonths.length > 0
+      ? availableMonths
+      : [{ value: currentMonthValue, label: now.toLocaleDateString("en-US", { month: "long", year: "numeric" }) }];
 
   return (
     <PrivacyProvider>
@@ -138,11 +117,7 @@ export default async function InsightsPage({
             </p>
           </div>
           <MonthPicker
-            months={
-              availableMonths.length > 0
-                ? availableMonths
-                : [{ value: currentMonthValue, label: now.toLocaleDateString("en-US", { month: "long", year: "numeric" }) }]
-            }
+            months={monthOptions}
             selected={selectedValue}
             currentMonth={currentMonthValue}
           />
@@ -201,25 +176,14 @@ export default async function InsightsPage({
         <div className="mt-4 flex flex-col gap-4">
           <AnalysisToggle view={view} />
           <FadeSection viewKey={view}>
-            {view === "income" ? (
-              <IncomeAnalysis
-                series={trendSeries}
-                incomeCategories={incomeCategories}
-                stability={incomeStability}
-                growth={incomeGrowth}
-                insights={incomeInsights}
-                opportunities={incomeOpportunities}
-              />
-            ) : (
-              <ExpenseAnalysis
-                series={trendSeries}
-                spendingCategories={spendingCategories}
-                changes={expenseChanges}
-                split={expenseSplit}
-                insights={expenseInsights}
-                opportunities={savingsOpportunities}
-              />
-            )}
+            <FlowExplorer
+              key={selectedValue}
+              transactions={flowTransactions}
+              view={view}
+              months={monthOptions}
+              initialMonth={selectedValue}
+              trendSeries={trendSeries}
+            />
           </FadeSection>
         </div>
       </div>

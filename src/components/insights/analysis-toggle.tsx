@@ -8,7 +8,7 @@ export type AnalysisView = "income" | "expense";
 
 /**
  * The page's central mode switch. Colors mirror the pairing already used
- * elsewhere in the app (BreakdownDonut's "blue"/"red" palettes, the
+ * elsewhere in the app (the Sankey's blue/red category palettes, the
  * Income/Expense trend line colors) so Income and Expense mode feel like
  * variations of one page rather than a third color language.
  */
