@@ -23,7 +23,8 @@ Single-user personal dashboard. Next.js 15 (App Router) + TypeScript + Tailwind 
 | Route | Feature | Component |
 |---|---|---|
 | `/` | Hub — app cards from `src/lib/apps.ts`, blob background | `src/app/page.tsx` |
-| `/dashboard` | Finance dashboard: net worth, income/expense charts (each with a two-handle date-range slicer with 3M/6M/12M/YTD presets, and data labels — net worth and goal both labelled), breakdown donuts, month slicer (`?month=YYYY-MM`), privacy toggle | `src/components/dashboard/*` |
+| `/dashboard` | Finance dashboard: net worth, income/expense charts (each with a two-handle date-range slicer with 3M/6M/12M/YTD presets, and data labels — net worth and goal both labelled), cash-flow Sankey (income → expenses + saved, with its own Month/YTD/Last year/All time filter), month slicer (`?month=YYYY-MM`), privacy toggle | `src/components/dashboard/*` |
+| `/dashboard/insights` | Financial Insights: KPI cards, Income/Expense toggle (`?view=`), trend chart, the same cash-flow Sankey, and a line-by-line income or expense table under it with asset/category/sub category/description dropdowns. The Sankey and table share one period filter (`FlowExplorer`), so the table always lists what the diagram sums | `src/components/insights/*` |
 | `/dashboard/transactions` | Full transaction table: search + type/category/asset filters, filtered stat cards, sortable sticky headers, scrollable body (only the table scrolls, all rows, no pagination). "Sync from Sheet" button re-imports from Google Sheets | `src/components/dashboard/transactions-table.tsx` |
 | `/dashboard/land` | Land payment tracker (fixed 17-payment schedule: ₱300k down + 16×₱50k) | `src/components/land/land-payments.tsx` |
 | `/dashboard/pitc-payroll` | PITC Payroll — invoice submission/payment tracker | `src/components/payroll/payroll-tracker.tsx` |

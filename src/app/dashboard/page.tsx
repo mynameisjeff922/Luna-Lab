@@ -4,14 +4,12 @@ import type { Transaction } from "@/lib/types";
 import {
   getAssetBalances,
   getAvailableMonths,
-  getIncomeByCategory,
   getMonthlyIncome,
   getMonthlyIncomeExpense,
   getMonthlySpending,
   getNetWorth,
   getNetWorthAsOf,
   getNetWorthOverTime,
-  getSpendingByCategory,
   pctChange,
   withNetWorthGoal,
 } from "@/lib/finance";
@@ -21,7 +19,7 @@ import { StatCard } from "@/components/dashboard/stat-card";
 import { IncomeGoalCard } from "@/components/dashboard/income-goal-card";
 import { NetWorthChart } from "@/components/dashboard/net-worth-chart";
 import { IncomeExpenseTrend } from "@/components/dashboard/income-expense-trend";
-import { BreakdownDonut } from "@/components/dashboard/breakdown-donut";
+import { DashboardCashFlow } from "@/components/dashboard/dashboard-cash-flow";
 import { AssetsList } from "@/components/dashboard/assets-list";
 import { MonthPicker } from "@/components/dashboard/month-picker";
 import { Card, CardContent } from "@/components/ui/card";
@@ -91,14 +89,20 @@ export default async function DashboardPage({
   const prevSpending = getMonthlySpending(transactions, prevMonth);
   const spendingChange = pctChange(monthlySpending, prevSpending);
 
-  const spendingCategories = getSpendingByCategory(transactions, reference);
-  const incomeCategories = getIncomeByCategory(transactions, reference);
+  // The Sankey filters its own period client-side, so it gets every income and
+  // expense row — transfers would only be filtered out again.
+  const flowTransactions = transactions.filter((t) => t.type === "Income" || t.type === "Expense");
   const netWorthHistory = withNetWorthGoal(getNetWorthOverTime(transactions, reference));
   // The whole history (at least a year), so the chart's slicer can zoom out
   // past the 12 months it opens on. Net worth history already starts at the
   // first transaction's month, so its length is that span.
   const monthlyFlow = getMonthlyIncomeExpense(transactions, Math.max(12, netWorthHistory.length), reference);
   const assetBalances = getAssetBalances(transactions);
+
+  const monthOptions =
+    availableMonths.length > 0
+      ? availableMonths
+      : [{ value: currentMonthValue, label: now.toLocaleDateString("en-US", { month: "long", year: "numeric" }) }];
 
   return (
     <PrivacyProvider>
@@ -110,11 +114,7 @@ export default async function DashboardPage({
         </div>
         <div className="flex items-center gap-3">
           <MonthPicker
-            months={
-              availableMonths.length > 0
-                ? availableMonths
-                : [{ value: currentMonthValue, label: now.toLocaleDateString("en-US", { month: "long", year: "numeric" }) }]
-            }
+            months={monthOptions}
             selected={selectedValue}
             currentMonth={currentMonthValue}
           />
@@ -159,19 +159,15 @@ export default async function DashboardPage({
           <IncomeExpenseTrend data={monthlyFlow} />
         </div>
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <BreakdownDonut
-            title="Income breakdown"
-            data={incomeCategories}
-            palette="blue"
-            detailsHref={`/dashboard/insights?view=income&month=${selectedValue}`}
-          />
-          <BreakdownDonut
-            title="Expense breakdown"
-            data={spendingCategories}
-            palette="red"
-            detailsHref={`/dashboard/insights?view=expense&month=${selectedValue}`}
-          />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="min-w-0 lg:col-span-2">
+            <DashboardCashFlow
+              key={selectedValue}
+              transactions={flowTransactions}
+              months={monthOptions}
+              initialMonth={selectedValue}
+            />
+          </div>
           <AssetsList assets={assetBalances} />
         </div>
       </div>
