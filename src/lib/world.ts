@@ -207,8 +207,10 @@ const SIDEWALK_C = "#f2e8c6";
 const PEBBLE = "#cfb173";
 const FENCE = "#ffffff";
 const HEDGE = "#3f9d58";
-const DOOR = "#5a4632";
-const WINDOW = "#fdf6dc";
+const DOOR = "#4a3222";
+const DOOR_WOOD = "#a0623a";
+/** Ruby's window glass: a clear mid blue, always set in a white frame (`rubyWindow`). */
+const WINDOW = "#4f86c6";
 const GLASS = "#bfe0f2";
 const TRUNK = "#8a5a32";
 const LEAVES = ["#3f9d58", "#4aa862", "#378f4e"];
@@ -218,8 +220,9 @@ const GOLD = "#f2c14e";
 const WHITE = "#ffffff";
 const CLOUD = "#ffffff";
 
-const HOUSE_WALLS = ["#fbe8c8", "#d8efe0", "#fde0d2", "#dbe9f7", "#e8def5", "#fff3b8"];
-const HOUSE_ROOFS = ["#c0583f", "#4a6f9c", "#3f7a55", "#8c5a8f", "#b8743a", "#556070"];
+// Hoenn houses: cream walls under strongly coloured roofs.
+const HOUSE_WALLS = ["#f8efd4", "#f4ecd2", "#f7ead6", "#f1ead4", "#f8f1dc", "#f3e7c8"];
+const HOUSE_ROOFS = ["#d24a32", "#3f72c8", "#3f9a4e", "#8a5ab8", "#c9762e", "#5a6a88"];
 
 /** Mix a hex colour towards black (amount < 0) or white (amount > 0). */
 export function shade(hex: string, amount: number): string {
@@ -263,29 +266,69 @@ function enlarged(put: Put, k = CONTENT_SCALE): Put {
   return (dx, y0, dz, sx, sy, sz, color) => put(dx * k, G + (y0 - G) * k, dz * k, sx * k, sy * k, sz * k, color);
 }
 
-/** Blocky gable: slabs stepping in towards a ridge that runs along x. */
+// ── Pokémon Ruby (Gen 3) building style ─────────────────────────────────────
+// Hoenn's buildings read by a few traits, copied here in boxes: big roofs
+// that overhang the walls on a dark eave line, with horizontal tile stripes;
+// cream walls on a darker foundation band with trimmed corners; blue-glass
+// windows in white frames; dark-framed doors on a little stone step.
+
+/** Ruby roof: a dark overhanging eave, then striped slabs stepping in to a dark ridge along x. */
 function gable(put: Put, dx: number, y0: number, dz: number, w: number, d: number, color: string, steps = 3) {
+  put(dx, y0, dz, w + 0.55, 0.1, d + 0.55, shade(color, -0.4));
   for (let k = 0; k < steps; k++) {
-    const depth = (d + 0.3) * (1 - k / steps);
-    put(dx, y0 + k * 0.28, dz, w + 0.3, 0.28, depth, k === steps - 1 ? shade(color, -0.12) : color);
+    const depth = (d + 0.5) * (1 - k / steps);
+    const tone = k === steps - 1 ? shade(color, -0.25) : k % 2 ? shade(color, -0.1) : color;
+    put(dx, y0 + 0.1 + k * 0.28, dz, w + 0.45, 0.28, depth, tone);
   }
 }
 
-/** Windows on a front (+z) face from y0 to y1: one row per storey, as many columns as fit. */
-function windows(put: Put, dx: number, zFront: number, w: number, y0: number, y1: number, color = WINDOW, skipMiddle = false) {
+/** Ruby walls: the body, a darker foundation band and darker corner trim. */
+function walls(put: Put, dx: number, y0: number, dz: number, w: number, h: number, d: number, color: string) {
+  put(dx, y0, dz, w, h, d, color);
+  put(dx, y0, dz, w + 0.04, 0.22, d + 0.04, shade(color, -0.32));
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) put(dx + (sx * w) / 2, y0, dz + (sz * d) / 2, 0.12, h, 0.12, shade(color, -0.15));
+  }
+}
+
+/** One Ruby window: blue glass set in a white frame, facing +z (or -z with `back`). */
+function rubyWindow(put: Put, x: number, y: number, z: number, glass: string, back = false) {
+  const out = back ? -1 : 1;
+  put(x, y - 0.05, z, 0.42, 0.46, 0.05, WHITE);
+  put(x, y, z + 0.02 * out, 0.3, 0.34, 0.05, glass);
+}
+
+/**
+ * Windows on a face from y0 to y1: one row per storey, as many columns as
+ * fit. Faces +z at `zFront`; pass `back` for the -z face at that z.
+ */
+function windows(
+  put: Put,
+  dx: number,
+  zFront: number,
+  w: number,
+  y0: number,
+  y1: number,
+  color = WINDOW,
+  skipMiddle = false,
+  back = false,
+) {
   const cols = Math.max(1, Math.floor(w / 0.65));
   const rows = Math.max(0, Math.floor((y1 - y0) / 0.8));
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       // Leave room for the door on the ground floor.
       if (skipMiddle && r === 0 && cols % 2 === 1 && c === (cols - 1) / 2) continue;
-      put(dx - w / 2 + (w / cols) * (c + 0.5), y0 + 0.25 + r * 0.8, zFront, 0.3, 0.36, 0.06, color);
+      rubyWindow(put, dx - w / 2 + (w / cols) * (c + 0.5), y0 + 0.3 + r * 0.8, zFront, color, back);
     }
   }
 }
 
-function door(put: Put, dx: number, zFront: number, color = DOOR) {
-  put(dx, G, zFront, 0.5, 0.8, 0.06, color);
+/** Ruby door: a dark frame round a wooden door, on a pale stone step. */
+function door(put: Put, dx: number, zFront: number, color = DOOR_WOOD) {
+  put(dx, G, zFront, 0.6, 0.9, 0.05, DOOR);
+  put(dx, G, zFront + 0.02, 0.46, 0.8, 0.05, color);
+  put(dx, G, zFront + 0.2, 0.72, 0.06, 0.34, "#d8d0c0");
 }
 
 /**
@@ -401,10 +444,11 @@ function buildHome(lotPut: Put, put: Put, tier: number, wall: string, roof: stri
       // Shack: weathered boards, a tin roof, one window.
       lot(lotPut, shade(LAWN, -0.08));
       const boards = "#c8a477";
-      put(0, G, -0.6, 2.1, 1.3, 1.8, boards);
+      walls(put, 0, G, -0.6, 2.1, 1.3, 1.8, boards);
       gable(put, 0, G + 1.3, -0.6, 2.1, 1.8, "#8b939c", 2);
       door(put, -0.4, 0.33, "#6d5236");
-      put(0.5, G + 0.6, 0.33, 0.4, 0.36, 0.06, WINDOW);
+      rubyWindow(put, 0.5, G + 0.75, 0.33, WINDOW);
+      rubyWindow(put, 0, G + 0.75, -1.53, WINDOW, true);
       path(lotPut, -0.4 * k, 0.3 * k);
       return;
     }
@@ -412,14 +456,15 @@ function buildHome(lotPut: Put, put: Put, tier: number, wall: string, roof: stri
       // Cottage: chimney, flower boxes, a tree, a picket fence.
       lot(lotPut, LAWN);
       picketFence(lotPut);
-      put(0, G, -0.8, 2.8, 1.6, 2.2, wall);
+      walls(put, 0, G, -0.8, 2.8, 1.6, 2.2, wall);
       gable(put, 0, G + 1.6, -0.8, 2.8, 2.2, roof);
       put(0.9, G + 1.6, -1.3, 0.35, 1.1, 0.35, "#9a8f84");
       door(put, 0, 0.33);
       for (const x of [-0.85, 0.85]) {
-        put(x, G + 0.65, 0.33, 0.45, 0.42, 0.06, WINDOW);
+        rubyWindow(put, x, G + 0.8, 0.33, WINDOW);
         put(x, G + 0.5, 0.42, 0.55, 0.14, 0.16, "#f28fb0");
       }
+      windows(put, 0, -1.93, 2.8, G + 0.1, G + 1.5, WINDOW, false, true);
       path(lotPut, 0, 0.3 * k);
       tree(put, -2.2, 1.6, 0.9, 1);
       return;
@@ -428,11 +473,12 @@ function buildHome(lotPut: Put, put: Put, tier: number, wall: string, roof: stri
       // Family house: two storeys, porch, two trees, mailbox.
       lot(lotPut, LAWN);
       picketFence(lotPut);
-      put(0, G, -0.9, 3.2, 2.8, 2.4, wall);
+      walls(put, 0, G, -0.9, 3.2, 2.8, 2.4, wall);
       put(0, G + 1.4, -0.9, 3.3, 0.12, 2.5, shade(wall, -0.15));
       gable(put, 0, G + 2.8, -0.9, 3.2, 2.4, roof, 4);
       put(1.0, G + 2.8, -1.5, 0.38, 1.3, 0.38, "#9a8f84");
       windows(put, 0, 0.32, 3.2, G + 0.1, G + 2.7, WINDOW, true);
+      windows(put, 0, -2.13, 3.2, G + 0.1, G + 2.7, WINDOW, false, true);
       door(put, 0, 0.32);
       // Porch roof on two posts.
       put(0, G + 1.1, 0.75, 1.6, 0.12, 0.9, roof);
@@ -449,13 +495,14 @@ function buildHome(lotPut: Put, put: Put, tier: number, wall: string, roof: stri
       // Villa: wider two storeys, garage wing, car on the drive, hedges.
       lot(lotPut, LAWN);
       hedge(lotPut);
-      put(-0.9, G, -0.9, 3.2, 3.0, 2.6, wall);
+      walls(put, -0.9, G, -0.9, 3.2, 3.0, 2.6, wall);
       put(-0.9, G + 1.5, -0.9, 3.3, 0.14, 2.7, shade(wall, -0.15));
       gable(put, -0.9, G + 3.0, -0.9, 3.2, 2.6, roof, 4);
       windows(put, -0.9, 0.42, 3.2, G + 0.1, G + 2.9, WINDOW, true);
+      windows(put, -0.9, -2.23, 3.2, G + 0.1, G + 2.9, WINDOW, false, true);
       door(put, -0.9, 0.42);
       put(-0.9, G + 1.2, 0.85, 1.4, 0.12, 0.8, roof);
-      put(1.6, G, -0.7, 1.5, 1.6, 2.2, shade(wall, -0.06));
+      walls(put, 1.6, G, -0.7, 1.5, 1.6, 2.2, shade(wall, -0.06));
       put(1.6, G + 1.6, -0.7, 1.65, 0.16, 2.35, roof);
       put(1.6, G, 0.42, 1.2, 1.1, 0.06, "#c9ccd1");
       put(1.6, G, 1.5, 1.3, 0.02, 2.0, SIDEWALK_C);
@@ -468,13 +515,15 @@ function buildHome(lotPut: Put, put: Put, tier: number, wall: string, roof: stri
       // Mansion: centre block with columns and a gold pediment, two wings, a pool.
       lot(lotPut, shade(LAWN, 0.05));
       hedge(lotPut);
-      put(0, G, -1.0, 2.8, 3.6, 2.2, wall);
+      walls(put, 0, G, -1.0, 2.8, 3.6, 2.2, wall);
       gable(put, 0, G + 3.6, -1.0, 2.8, 2.2, roof, 4);
       put(0, G + 3.6, 0.02, 3.1, 0.14, 0.12, GOLD);
+      windows(put, 0, -2.13, 2.8, G + 0.1, G + 3.5, WINDOW, false, true);
       for (const side of [-1, 1]) {
-        put(side * 1.95, G, -1.0, 1.1, 2.5, 2.0, wall);
+        walls(put, side * 1.95, G, -1.0, 1.1, 2.5, 2.0, wall);
         put(side * 1.95, G + 2.5, -1.0, 1.25, 0.2, 2.15, roof);
         windows(put, side * 1.95, 0.02, 1.1, G + 0.1, G + 2.4);
+        windows(put, side * 1.95, -2.03, 1.1, G + 0.1, G + 2.4, WINDOW, false, true);
       }
       // Portico: columns under a roof slab.
       put(0, G + 2.4, 0.45, 2.8, 0.2, 0.9, WHITE);
@@ -499,16 +548,24 @@ interface Theme {
   build: (put: Put, s: number, sign: string) => void;
 }
 
-/** A plain shopfront: body, door, windows, sign band over the door. */
+/**
+ * A Ruby shopfront: trimmed walls, a low roof in the shop's colour on a dark
+ * overhanging eave, framed windows front and back, door, sign band. The roof
+ * stays low so the props some themes stand on it still sit at `G + h + 0.18`.
+ */
 function shopfront(put: Put, w: number, h: number, d: number, body: string, sign: string, glass = false) {
   const z = -0.6;
   const front = z + d / 2 + 0.03;
-  put(0, G, z, w, h, d, body);
-  put(0, G + h, z, w + 0.2, 0.18, d + 0.2, shade(body, -0.25));
-  if (glass) put(0, G + 0.15, front, w * 0.8, 0.95, 0.06, GLASS);
-  else windows(put, 0, front, w, G + 0.1, G + h - 0.4, WINDOW, true);
-  door(put, 0, front + 0.01);
-  put(0, G + Math.min(h - 0.5, 1.25), front + 0.02, w * 0.7, 0.32, 0.08, sign);
+  walls(put, 0, G, z, w, h, d, body);
+  put(0, G + h, z, w + 0.45, 0.08, d + 0.45, shade(sign, -0.45));
+  put(0, G + h + 0.06, z, w + 0.3, 0.14, d + 0.3, shade(sign, -0.1));
+  if (glass) {
+    put(0, G + 0.1, front, w * 0.8 + 0.1, 1.05, 0.05, WHITE);
+    put(0, G + 0.15, front + 0.02, w * 0.8, 0.95, 0.05, GLASS);
+  } else windows(put, 0, front, w, G + 0.1, G + h - 0.4, WINDOW, true);
+  windows(put, 0, z - d / 2 - 0.03, w, G + 0.1, G + h - 0.2, WINDOW, false, true);
+  door(put, 0, front + 0.03);
+  put(0, G + Math.min(h - 0.5, 1.25), front + 0.04, w * 0.7, 0.32, 0.08, sign);
   return front;
 }
 
@@ -598,19 +655,27 @@ const THEMES: Record<string, Theme> = {
     // Healthcare is the Pokémon Center: always the red roof, whatever the palette.
     label: "Pokémon Center",
     build: (put, s) => {
+      // Ruby's Center: cream walls under a big striped red roof, the Poké
+      // Ball on the roof's front, a white "PC" board over glass doors.
       const w = 3.4 * s;
       const h = 1.9 * s;
       const z = -0.6;
-      const front = z + 1.1 + 0.03;
-      put(0, G, z, w, h, 2.2, "#fbf3e4");
-      put(0, G + h, z, w + 0.3, 0.3, 2.5, "#e3352f");
-      put(0, G + h + 0.3, z, w - 0.6, 0.22, 1.8, shade("#e3352f", -0.15));
-      // Wide sliding glass doors under the emblem.
-      put(0, G, front, 1.3, 0.95, 0.06, GLASS);
-      put(0, G, front + 0.01, 0.06, 0.95, 0.06, WHITE);
-      pokeBallEmblem(put, 0, G + 1.05, front + 0.02, 0.62);
+      const d = 2.2;
+      const front = z + d / 2 + 0.03;
+      walls(put, 0, G, z, w, h, d, "#fbf3e4");
+      gable(put, 0, G + h, z, w, d, "#e3352f", 3);
+      put(0, G + h + 0.02, z + (d + 0.55) / 2, w + 0.55, 0.08, 0.04, WHITE);
+      pokeBallEmblem(put, 0, G + h + 0.18, z + (d + 0.5) / 2 + 0.04, 0.6);
+      // Glass double doors in a white frame, a red awning stripe above.
+      put(0, G, front, 1.5, 1.05, 0.05, WHITE);
+      put(0, G, front + 0.02, 1.3, 0.95, 0.05, GLASS);
+      put(0, G, front + 0.04, 0.06, 0.95, 0.05, WHITE);
+      put(0, G + 1.1, front + 0.12, 1.7, 0.1, 0.3, "#e3352f");
+      put(0, G + 1.28, front + 0.03, 0.7, 0.3, 0.06, WHITE);
+      put(0, G + 1.34, front + 0.07, 0.5, 0.16, 0.02, "#e3352f");
       windows(put, -w / 2 + 0.55, front, 0.8, G + 0.1, G + 0.95);
       windows(put, w / 2 - 0.55, front, 0.8, G + 0.1, G + 0.95);
+      windows(put, 0, z - d / 2 - 0.03, w, G + 0.1, G + h - 0.2, WINDOW, false, true);
       flowers(put, -1.8, 1.7, 5);
       flowers(put, 1.8, 1.7, 6);
     },
@@ -739,16 +804,19 @@ const THEMES: Record<string, Theme> = {
     // Anything without its own look is a Poké Mart: always the blue roof.
     label: "Poké Mart",
     build: (put, s) => {
+      // Ruby's Mart: cream walls, a striped blue roof, a blue "MART" board.
       const w = 3.0 * s;
       const h = 1.7 * s;
       const z = -0.6;
-      const front = z + 1.1 + 0.03;
-      put(0, G, z, w, h, 2.2, "#fbf3e4");
-      put(0, G + h, z, w + 0.3, 0.3, 2.5, "#3a78d4");
-      put(0, G + h + 0.3, z, w - 0.6, 0.2, 1.8, shade("#3a78d4", -0.15));
-      put(0, G, front, 1.2, 0.95, 0.06, GLASS);
-      put(0, G + 1.08, front + 0.02, w * 0.75, 0.32, 0.08, "#3a78d4");
-      put(0, G + 1.14, front + 0.07, w * 0.5, 0.2, 0.02, WHITE);
+      const d = 2.2;
+      const front = z + d / 2 + 0.03;
+      walls(put, 0, G, z, w, h, d, "#fbf3e4");
+      gable(put, 0, G + h, z, w, d, "#3a78d4", 2);
+      put(0, G, front, 1.4, 1.05, 0.05, WHITE);
+      put(0, G, front + 0.02, 1.2, 0.95, 0.05, GLASS);
+      put(0, G + 1.12, front + 0.03, w * 0.75, 0.34, 0.08, "#3a78d4");
+      put(0, G + 1.19, front + 0.08, w * 0.5, 0.2, 0.02, WHITE);
+      windows(put, 0, z - d / 2 - 0.03, w, G + 0.1, G + h - 0.2, WINDOW, false, true);
       put(1.9, G, 0.8, 0.5, 0.5, 0.5, "#c79a6b");
     },
   },
@@ -805,63 +873,43 @@ function buildTownHall(lotPut: Put, put: Put, tier: number, progress: number | n
     lotPut(x, G, z, 1.0, 0.2, 0.35, "#a07650");
     lotPut(x, G + 0.2, z - 0.15, 1.0, 0.25, 0.06, "#a07650");
   }
-  const stone = "#f3ecdc";
-  const roof = "#4a6f9c";
   const z = -0.9;
-  switch (tier) {
-    case 0:
-      put(0, G, z, 2.0, 1.2, 1.6, "#b9ada0");
-      gable(put, 0, G + 1.2, z, 2.0, 1.6, "#8b939c", 2);
-      door(put, 0, z + 0.83);
-      break;
-    case 1:
-      put(0, G, z, 3.0, 1.8, 2.2, stone);
-      gable(put, 0, G + 1.8, z, 3.0, 2.2, "#b8473a", 3);
-      windows(put, 0, z + 1.13, 3.0, G + 0.1, G + 1.7, WINDOW, true);
-      door(put, 0, z + 1.13);
-      pokeBallEmblem(put, 0, G + 0.95, z + 1.14, 0.5);
-      break;
-    case 2: {
-      put(0, G, z, 3.4, 2.6, 2.4, stone);
-      gable(put, 0, G + 2.6, z, 3.4, 2.4, roof, 3);
-      windows(put, 0, z + 1.23, 3.4, G + 0.1, G + 2.5, WINDOW, true);
-      door(put, 0, z + 1.23);
-      pokeBallEmblem(put, 0, G + 0.95, z + 1.24, 0.6);
-      // Clock tower.
-      put(0, G + 2.6, z, 1.0, 1.6, 1.0, stone);
-      put(0, G + 3.5, z + 0.52, 0.55, 0.55, 0.04, WHITE);
-      put(0, G + 3.75, z + 0.55, 0.06, 0.25, 0.02, "#2f2f35");
-      gable(put, 0, G + 4.2, z, 1.0, 1.0, roof, 3);
-      break;
+  const d = 2.4;
+  if (tier === 0) {
+    // A closed gym: a shuttered grey shed.
+    walls(put, 0, G, z, 2.0, 1.2, 1.6, "#b9ada0");
+    gable(put, 0, G + 1.2, z, 2.0, 1.6, "#8b939c", 2);
+    door(put, 0, z + 0.83, "#8b939c");
+  } else {
+    // A Ruby Gym: wide cream walls under a big striped slate roof, a white
+    // GYM board over double doors with the Poké Ball above it. Each tier is
+    // wider and taller; the top two get gold trim, the League corner towers.
+    const w = [0, 3.0, 3.4, 3.8, 4.2, 4.4][tier];
+    const h = [0, 1.6, 2.0, 2.4, 2.8, 3.2][tier];
+    const front = z + d / 2 + 0.03;
+    const slate = "#66789c";
+    walls(put, 0, G, z, w, h, d, "#f2e6c8");
+    gable(put, 0, G + h, z, w, d, slate, tier >= 3 ? 4 : 3);
+    if (tier >= 4) {
+      put(0, G + h, z, w + 0.6, 0.06, d + 0.6, GOLD);
+      // A gold cap along the ridge (four roof steps at these tiers).
+      put(0, G + h + 0.1 + 4 * 0.28, z, w + 0.5, 0.08, 0.2, GOLD);
     }
-    default: {
-      // City hall and up: columns, a dome; capitols add wings, the grandest towers.
-      const w = tier >= 4 ? 2.6 : 3.6;
-      const h = tier >= 4 ? 3.4 : 3.0;
-      put(0, G, z, w, h, 2.4, stone);
-      put(0, G + h, z, w + 0.2, 0.2, 2.6, "#e2d8c3");
-      windows(put, 0, z + 1.23, w, G + 1.0, G + h - 0.1);
-      put(0, G + 0.3 + 2.2, z + 1.65, w, 0.25, 0.9, WHITE);
-      const cols = tier >= 4 ? 4 : 5;
-      for (let i = 0; i < cols; i++) put(-w / 2 + 0.25 + ((w - 0.5) / (cols - 1)) * i, G, z + 1.9, 0.2, 2.5, 0.2, WHITE);
-      put(0, G, z + 1.5, w, 0.3, 1.0, "#e2d8c3");
-      door(put, 0, z + 1.23, tier >= 4 ? GOLD : DOOR);
-      // The emblem sits on the front of the portico roof, above the columns.
-      pokeBallEmblem(put, 0, G + 2.55, z + 2.12, 0.5);
-      const dome = tier >= 4 ? GOLD : "#9fb7d1";
-      [1.8, 1.3, 0.8, 0.35].forEach((s, k) => put(0, G + h + 0.2 + k * 0.32, z, s, 0.32, s, k === 3 ? GOLD : dome));
-      if (tier >= 4) {
-        for (const side of [-1, 1]) {
-          put(side * 1.95, G, z + 0.1, 1.2, 2.4, 2.0, stone);
-          put(side * 1.95, G + 2.4, z + 0.1, 1.35, 0.18, 2.15, "#e2d8c3");
-          windows(put, side * 1.95, z + 1.13, 1.2, G + 0.1, G + 2.3);
-        }
-      }
-      if (tier >= 5) {
-        for (const side of [-1, 1]) {
-          put(side * 1.95, G + 2.6, z + 0.1, 0.7, 1.4, 0.7, stone);
-          put(side * 1.95, G + 4.0, z + 0.1, 0.4, 0.4, 0.4, GOLD);
-        }
+    put(0, G, front, 1.2, 1.0, 0.05, DOOR);
+    put(-0.29, G, front + 0.02, 0.52, 0.9, 0.05, DOOR_WOOD);
+    put(0.29, G, front + 0.02, 0.52, 0.9, 0.05, DOOR_WOOD);
+    put(0, G, front + 0.2, 1.4, 0.06, 0.34, "#d8d0c0");
+    put(0, G + 1.1, front + 0.02, Math.min(2.2, w * 0.6), 0.36, 0.06, WHITE);
+    put(0, G + 1.18, front + 0.06, Math.min(1.6, w * 0.45), 0.2, 0.02, "#3a3f55");
+    pokeBallEmblem(put, 0, G + 1.55, front + 0.02, 0.5);
+    windows(put, -w / 2 + 0.6, front, 0.9, G + 0.1, G + h - 0.1);
+    windows(put, w / 2 - 0.6, front, 0.9, G + 0.1, G + h - 0.1);
+    windows(put, 0, z - d / 2 - 0.03, w, G + 0.1, G + h - 0.1, WINDOW, false, true);
+    if (tier >= 5) {
+      for (const side of [-1, 1]) {
+        walls(put, side * (w / 2), G, z + 0.6, 0.8, h + 1.2, 0.8, "#f2e6c8");
+        gable(put, side * (w / 2), G + h + 1.2, z + 0.6, 0.8, 0.8, slate, 2);
+        put(side * (w / 2), G + h + 1.8, z + 0.6, 0.3, 0.3, 0.3, GOLD);
       }
     }
   }
@@ -931,7 +979,7 @@ function buildLand(lotPut: Put, put: Put, paid: number) {
   if (paid >= 15) gable(put, 0, floor + 2.0, z, w, d, "#c0583f", paid >= 16 ? 4 : 2);
   if (paid >= 17) {
     door(put, 0, z + d / 2 - 0.02);
-    for (const x of [-0.95, 0.95]) put(x, floor + 0.7, z + d / 2 + 0.01, 0.45, 0.42, 0.06, WINDOW);
+    for (const x of [-0.95, 0.95]) rubyWindow(put, x, floor + 0.75, z + d / 2 + 0.01, WINDOW);
     put(1.0, floor + 2.0, z - 0.5, 0.35, 1.1, 0.35, "#9a8f84");
     tree(put, -2.2, 1.6, 0.9, 11);
     path(lotPut, 0, (z + d / 2) * CONTENT_SCALE);
