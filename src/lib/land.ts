@@ -40,6 +40,33 @@ export const DEFAULT_PAID: Record<string, boolean> = Object.fromEntries(
   SCHEDULE.slice(0, -2).map((p) => [p.id, true]),
 );
 
+export interface LandProgress {
+  /** Scheduled payments marked paid (and, with `asOf`, due on or before it). */
+  paidCount: number;
+  paidAmount: number;
+  total: number;
+  payable: number;
+  /** The first unpaid payment's date, or null once everything is paid. */
+  nextDue: Date | null;
+}
+
+/**
+ * Progress through the schedule. With `asOf`, only payments dated on or
+ * before it count — the time-lapse's view of a past month — while nextDue
+ * still means the earliest payment not yet counted.
+ */
+export function getLandProgress(paid: Record<string, boolean>, asOf?: Date): LandProgress {
+  const counted = SCHEDULE.filter((p) => paid[p.id] && (!asOf || p.date <= asOf));
+  const countedIds = new Set(counted.map((p) => p.id));
+  return {
+    paidCount: counted.length,
+    paidAmount: counted.reduce((sum, p) => sum + p.amount, 0),
+    total: SCHEDULE.length,
+    payable: PAYABLE_TOTAL,
+    nextDue: SCHEDULE.find((p) => !countedIds.has(p.id))?.date ?? null,
+  };
+}
+
 export const SEED_EXPENSES: OtherExpense[] = [
   { id: "seed-notary", date: "2025-06-25", description: "Notary Fee", amount: 2050 },
 ];

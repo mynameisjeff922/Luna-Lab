@@ -13,6 +13,11 @@ interface TownSceneProps {
   onSelect: (id: string | null) => void;
   /** The Traffic on/off toggle. Still nothing moves under prefers-reduced-motion. */
   traffic: boolean;
+  /**
+   * Whether a data change replays the pop-up grow. Off in the time-lapse, so
+   * each month swaps in place rather than every lot rising from zero again.
+   */
+  animate: boolean;
 }
 
 function prefersReducedMotion() {
@@ -78,7 +83,7 @@ function StaticBlocks({ blocks, shadows = true, opacity = 1 }: { blocks: Block[]
  * back to its building; selection dims everything else rather than adding
  * meshes, so a tap costs no extra draw calls.
  */
-function Buildings({ world, selectedId, onSelect }: Omit<TownSceneProps, "traffic">) {
+function Buildings({ world, selectedId, onSelect, animate }: Omit<TownSceneProps, "traffic">) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((s) => s.invalidate);
   const [hovered, setHovered] = useState<number | null>(null);
@@ -99,8 +104,11 @@ function Buildings({ world, selectedId, onSelect }: Omit<TownSceneProps, "traffi
     mesh.count = blocks.length;
     mesh.computeBoundingSphere();
     mesh.instanceMatrix.needsUpdate = true;
-    growStart.current = reducedMotion ? null : -1;
+    growStart.current = reducedMotion || !animate ? null : -1;
     invalidate();
+    // `animate` is read at the moment the data changes, not reacted to:
+    // flipping it must not replay the grow on the current town.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [blocks, reducedMotion, invalidate]);
 
   useLayoutEffect(() => {
@@ -339,7 +347,7 @@ function CameraRig({ halfW, halfD }: { halfW: number; halfD: number }) {
   // Seen at an angle, the depth adds a little to the width on screen, and
   // the width a little to the height.
   const distance = Math.max(
-    (halfW * 0.9 + halfD * 0.25) / (halfTan * aspect),
+    (halfW * 0.9 + halfD * 0.35) / (halfTan * aspect),
     (halfD * 0.72 + halfW * 0.1 + 3.5) / halfTan,
   );
 
@@ -370,7 +378,7 @@ function CameraRig({ halfW, halfD }: { halfW: number; halfD: number }) {
   );
 }
 
-export default function TownScene({ world, selectedId, onSelect, traffic }: TownSceneProps) {
+export default function TownScene({ world, selectedId, onSelect, traffic, animate }: TownSceneProps) {
   const down = useRef<{ x: number; y: number } | null>(null);
   const shadowReach = world.radius + 4;
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -410,7 +418,7 @@ export default function TownScene({ world, selectedId, onSelect, traffic }: Town
       />
       <StaticBlocks blocks={world.terrain} />
       <StaticBlocks blocks={world.clouds} shadows={false} opacity={0.92} />
-      <Buildings world={world} selectedId={selectedId} onSelect={onSelect} />
+      <Buildings world={world} selectedId={selectedId} onSelect={onSelect} animate={animate} />
       <Traffic routes={world.routes} selectedId={selectedId} running={traffic && onScreen && !reducedMotion} />
       <SelectedLabel world={world} selectedId={selectedId} />
       <CameraRig halfW={world.halfW} halfD={world.halfD} />

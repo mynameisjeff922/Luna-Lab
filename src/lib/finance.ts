@@ -99,6 +99,14 @@ export function getAssetBalances(transactions: Transaction[]): AssetBalance[] {
     .sort((a, b) => b.balance - a.balance);
 }
 
+/**
+ * Asset balances at the end of `date` — the time-lapse's homes. Undated rows
+ * are left out, as getNetWorthAsOf does, since they can't be placed in time.
+ */
+export function getAssetBalancesAsOf(transactions: Transaction[], date: Date): AssetBalance[] {
+  return getAssetBalances(transactions.filter((t) => t.date !== null && t.date <= date));
+}
+
 export function getNetWorth(transactions: Transaction[]): number {
   return transactions.reduce((sum, t) => sum + signedAmount(t), 0);
 }

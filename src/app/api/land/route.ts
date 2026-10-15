@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabase, selectAll } from "@/lib/supabase";
 import { isValidExpense, isValidPaidMap, type OtherExpense } from "@/lib/land";
+import { readLandPaid } from "@/lib/land-server";
 
 /**
  * Land Payments persistence. GET is public; writes are gated by
@@ -31,13 +32,11 @@ function rowToExpense(row: ExpenseRow): OtherExpense {
 export async function GET() {
   const supabase = getSupabase();
 
-  // land_payment_status is bounded at 17 rows by the payment schedule, but it
-  // pages like everything else rather than relying on that staying true.
-  // Expenses are open-ended and genuinely can grow past 1000.
+  // The paid map comes back exactly as stored (empty if never saved) — the
+  // client applies DEFAULT_PAID itself. Expenses are open-ended and
+  // genuinely can grow past 1000.
   const [status, expenses] = await Promise.all([
-    selectAll<{ payment_id: string; paid: boolean }>((from, to) =>
-      supabase.from("land_payment_status").select("payment_id, paid").order("payment_id").range(from, to),
-    ),
+    readLandPaid(),
     selectAll<ExpenseRow>((from, to) =>
       supabase
         .from("land_expenses")
@@ -51,13 +50,8 @@ export async function GET() {
   if (status.error) return NextResponse.json({ error: status.error.message }, { status: 500 });
   if (expenses.error) return NextResponse.json({ error: expenses.error.message }, { status: 500 });
 
-  const paid: Record<string, boolean> = {};
-  for (const row of status.data) {
-    paid[row.payment_id] = row.paid;
-  }
-
   return NextResponse.json({
-    paid,
+    paid: status.data,
     expenses: expenses.data.map(rowToExpense),
   });
 }
