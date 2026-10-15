@@ -1,0 +1,860 @@
+/**
+ * Money Town — turns balances and category totals into a little voxel
+ * neighbourhood, one lot per thing.
+ *
+ * Plain data, no three.js and no "use client": the scene renders whatever
+ * this produces as unit boxes, and the page's HTML panel reads the same
+ * `Building` list, so the 3D view and the text can't disagree.
+ *
+ * Coordinates: x runs left→right, z runs back→front (towards the camera),
+ * y is up with the grass at 0. Every lot faces +z, onto its own street.
+ */
+import {
+  condenseCategories,
+  type AssetBalance,
+  type CategorySpending,
+  type SubCategoryAmount,
+} from "@/lib/finance";
+import { CATEGORY_PALETTES } from "@/lib/insights-colors";
+
+export type BuildingKind = "home" | "income" | "expense";
+
+export interface Building {
+  id: string;
+  kind: BuildingKind;
+  name: string;
+  amount: number;
+  /** Share of total income, total spending, or total positive balances. Null for an account in debt. */
+  share: number | null;
+  color: string;
+  /** What stands on the lot: "Cottage", "Restaurant", "Office tower"… */
+  style: string;
+  /** Subcategories; for a folded "Other", the categories it folded. */
+  subs: SubCategoryAmount[];
+  x: number;
+  z: number;
+  /** Top of the tallest part, for the floating label. */
+  height: number;
+}
+
+/** One box. Position is the box's centre. `building` indexes `World.buildings`; scenery has none. */
+export interface Block {
+  x: number;
+  y: number;
+  z: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  color: string;
+  building?: number;
+}
+
+export interface World {
+  buildings: Building[];
+  /** Lots and everything on them, one instanced mesh, pickable. */
+  blocks: Block[];
+  /** Ground, streets, street trees and lamps — one instanced mesh, static. */
+  terrain: Block[];
+  clouds: Block[];
+  /** Half-extents of the ground along x and z, for camera framing. */
+  halfW: number;
+  halfD: number;
+  /** The larger of the two, for the shadow frustum. */
+  radius: number;
+}
+
+// ── House tiers ─────────────────────────────────────────────────────────────
+
+/**
+ * The bigger the balance, the nicer the house. Absolute peso thresholds, not
+ * ranks, so a house means the same thing month to month: your RCBC account
+ * reads as a family house whether or not another account outgrows it.
+ */
+export const HOUSE_TIERS = [
+  { min: -Infinity, label: "Tent" }, // in debt
+  { min: 0, label: "Shack" },
+  { min: 10_000, label: "Cottage" },
+  { min: 50_000, label: "Family house" },
+  { min: 250_000, label: "Villa" },
+  { min: 1_000_000, label: "Mansion" },
+] as const;
+
+export function houseTier(balance: number): number {
+  if (balance < 0) return 0;
+  let tier = 1;
+  for (let i = 1; i < HOUSE_TIERS.length; i++) if (balance >= HOUSE_TIERS[i].min) tier = i;
+  return tier;
+}
+
+/** The next house up and what it takes, or null at the top (or in debt, where the goal is ₱0). */
+export function nextHouse(balance: number): { label: string; min: number } | null {
+  const next = HOUSE_TIERS[houseTier(balance) + 1];
+  return next ? { label: next.label, min: next.min } : null;
+}
+
+// ── Layout constants ────────────────────────────────────────────────────────
+
+const LOT_W = 6.5;
+const LOT_D = 6;
+const LOT_GAP = 0.6;
+const SIDEWALK = 0.6;
+const ROAD = 2.0;
+/** Back verge between a street and the backs of the next row's lots. */
+const VERGE = 0.3;
+const ROW_PITCH = LOT_D + SIDEWALK + ROAD + VERGE;
+/** Lots per street on a wide screen; a phone passes fewer so the town is tall, not wide. */
+const MAX_PER_ROW = 5;
+
+// Categories beyond these fold into "Other", so the street stays readable.
+const MAX_INCOME = 5;
+const MAX_EXPENSE = 10;
+
+/** Lot surface height — everything on a lot stands on this. */
+const G = 0.06;
+
+const GRASS = "#9fd38a";
+const LAWN = "#b4e39c";
+const DIRT_LOT = "#d9c39a";
+const PAVED = "#dedbd2";
+const CONCRETE = "#d2d0c8";
+const DIRT = "#b98b5e";
+const ROCK = "#9a948a";
+const ASPHALT = "#7d8591";
+const SIDEWALK_C = "#ebe7dc";
+const LINE = "#f7f3e6";
+const FENCE = "#ffffff";
+const HEDGE = "#6fb36a";
+const DOOR = "#5a4632";
+const WINDOW = "#fdf6dc";
+const GLASS = "#bfe0f2";
+const TRUNK = "#8a6440";
+const LEAVES = ["#6fb36a", "#5ea65c", "#7cbf6f"];
+const GOLD = "#f2c14e";
+const WHITE = "#ffffff";
+const CLOUD = "#ffffff";
+
+const HOUSE_WALLS = ["#fbe8c8", "#d8efe0", "#fde0d2", "#dbe9f7", "#e8def5", "#fff3b8"];
+const HOUSE_ROOFS = ["#c0583f", "#4a6f9c", "#3f7a55", "#8c5a8f", "#b8743a", "#556070"];
+
+/** Mix a hex colour towards black (amount < 0) or white (amount > 0). */
+export function shade(hex: string, amount: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const target = amount < 0 ? 0 : 255;
+  const t = Math.abs(amount);
+  const mix = (c: number) => Math.round(c + (target - c) * t);
+  const r = mix((n >> 16) & 255);
+  const g = mix((n >> 8) & 255);
+  const b = mix(n & 255);
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, "0")}`;
+}
+
+/** Deterministic 0–1 noise, so the town looks the same on every load. */
+function hash(x: number, z: number, seed = 0): number {
+  const s = Math.sin(x * 127.1 + z * 311.7 + seed * 74.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+/** Square-root scale: small amounts stay visible beside a big one, order is preserved. */
+function scaled(amount: number, max: number, lo: number, hi: number): number {
+  if (max <= 0) return lo;
+  return lo + (hi - lo) * Math.sqrt(Math.max(0, amount) / max);
+}
+
+// ── Drawing helpers ─────────────────────────────────────────────────────────
+
+/** Puts a box on a lot: offsets from the lot centre, `y0` is the box's bottom. */
+type Put = (dx: number, y0: number, dz: number, sx: number, sy: number, sz: number, color: string) => void;
+
+function putter(out: Block[], cx: number, cz: number, building?: number): Put {
+  return (dx, y0, dz, sx, sy, sz, color) =>
+    out.push({ x: cx + dx, y: y0 + sy / 2, z: cz + dz, sx, sy, sz, color, building });
+}
+
+/** Buildings are drawn a little over life size against their lot, so they read from the default zoom. */
+const CONTENT_SCALE = 1.12;
+
+/** Scales everything put through it about the lot centre, standing on the lot surface. */
+function enlarged(put: Put, k = CONTENT_SCALE): Put {
+  return (dx, y0, dz, sx, sy, sz, color) => put(dx * k, G + (y0 - G) * k, dz * k, sx * k, sy * k, sz * k, color);
+}
+
+/** Blocky gable: slabs stepping in towards a ridge that runs along x. */
+function gable(put: Put, dx: number, y0: number, dz: number, w: number, d: number, color: string, steps = 3) {
+  for (let k = 0; k < steps; k++) {
+    const depth = (d + 0.3) * (1 - k / steps);
+    put(dx, y0 + k * 0.28, dz, w + 0.3, 0.28, depth, k === steps - 1 ? shade(color, -0.12) : color);
+  }
+}
+
+/** Windows on a front (+z) face from y0 to y1: one row per storey, as many columns as fit. */
+function windows(put: Put, dx: number, zFront: number, w: number, y0: number, y1: number, color = WINDOW, skipMiddle = false) {
+  const cols = Math.max(1, Math.floor(w / 0.65));
+  const rows = Math.max(0, Math.floor((y1 - y0) / 0.8));
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      // Leave room for the door on the ground floor.
+      if (skipMiddle && r === 0 && cols % 2 === 1 && c === (cols - 1) / 2) continue;
+      put(dx - w / 2 + (w / cols) * (c + 0.5), y0 + 0.25 + r * 0.8, zFront, 0.3, 0.36, 0.06, color);
+    }
+  }
+}
+
+function door(put: Put, dx: number, zFront: number, color = DOOR) {
+  put(dx, G, zFront, 0.5, 0.8, 0.06, color);
+}
+
+function tree(put: Put, dx: number, dz: number, size = 1, seed = 0) {
+  const leaves = LEAVES[Math.floor(hash(dx, dz, seed) * LEAVES.length)];
+  const trunk = 0.6 * size;
+  put(dx, G, dz, 0.2 * size, trunk, 0.2 * size, TRUNK);
+  put(dx, G + trunk, dz, 0.85 * size, 0.7 * size, 0.85 * size, leaves);
+  put(dx, G + trunk + 0.7 * size, dz, 0.5 * size, 0.4 * size, 0.5 * size, shade(leaves, 0.12));
+}
+
+/** A car pointing along x. */
+function car(put: Put, dx: number, dz: number, color: string) {
+  for (const [wx, wz] of [[-0.45, -0.35], [0.45, -0.35], [-0.45, 0.35], [0.45, 0.35]]) {
+    put(dx + wx, G, dz + wz, 0.28, 0.28, 0.12, "#2f2f35");
+  }
+  put(dx, G + 0.12, dz, 1.5, 0.38, 0.78, color);
+  put(dx - 0.1, G + 0.5, dz, 0.8, 0.32, 0.7, GLASS);
+}
+
+/** White picket fence round a lot, with a gap at the front for the path. */
+function picketFence(put: Put, color = FENCE) {
+  const hw = LOT_W / 2 - 0.1;
+  const hd = LOT_D / 2 - 0.1;
+  const rail = (dx: number, dz: number, sx: number, sz: number) => put(dx, G + 0.28, dz, sx, 0.08, sz, color);
+  rail(0, -hd, LOT_W - 0.2, 0.06);
+  rail(-hw, 0, 0.06, LOT_D - 0.2);
+  rail(hw, 0, 0.06, LOT_D - 0.2);
+  const side = hw - 0.6;
+  rail(-(0.6 + side / 2), hd, side, 0.06);
+  rail(0.6 + side / 2, hd, side, 0.06);
+  for (let x = -hw; x <= hw + 0.01; x += (2 * hw) / 6) {
+    put(x, G, -hd, 0.1, 0.45, 0.1, color);
+    if (Math.abs(x) > 0.5) put(x, G, hd, 0.1, 0.45, 0.1, color);
+  }
+  for (let z = -hd; z <= hd + 0.01; z += (2 * hd) / 5) {
+    put(-hw, G, z, 0.1, 0.45, 0.1, color);
+    put(hw, G, z, 0.1, 0.45, 0.1, color);
+  }
+}
+
+/** A low hedge round a lot, open at the front. */
+function hedge(put: Put) {
+  const hw = LOT_W / 2 - 0.2;
+  const hd = LOT_D / 2 - 0.2;
+  put(0, G, -hd, LOT_W - 0.4, 0.45, 0.35, HEDGE);
+  put(-hw, G, 0, 0.35, 0.45, LOT_D - 0.4, HEDGE);
+  put(hw, G, 0, 0.35, 0.45, LOT_D - 0.4, HEDGE);
+}
+
+/** The lot itself — pickable, so tapping the yard selects what's on it. */
+function lot(put: Put, color: string) {
+  put(0, 0, 0, LOT_W, G, LOT_D, color);
+}
+
+/** Front path from the door to the sidewalk. */
+function path(put: Put, dx: number, fromZ: number) {
+  const len = LOT_D / 2 - fromZ;
+  put(dx, G, fromZ + len / 2, 0.8, 0.02, len, SIDEWALK_C);
+}
+
+// ── Homes ───────────────────────────────────────────────────────────────────
+
+/** `lotPut` draws at lot size (ground, fence, path); `put` draws the enlarged house. */
+function buildHome(lotPut: Put, put: Put, tier: number, wall: string, roof: string) {
+  const k = CONTENT_SCALE;
+  switch (tier) {
+    case 0: {
+      // Tent: a tarp over a pole, a campfire, no fence — the goal is ₱0.
+      lot(lotPut, DIRT_LOT);
+      const tarp = "#d0595a";
+      [1.9, 1.3, 0.7].forEach((w, k) => put(0, G + k * 0.35, -0.6, w, 0.35, 1.8, k === 2 ? shade(tarp, -0.15) : tarp));
+      put(0, G, 0.32, 0.5, 0.6, 0.04, "#3a2f2a");
+      put(1.6, G, 1.2, 0.6, 0.12, 0.6, ROCK);
+      put(1.6, G + 0.12, 1.2, 0.25, 0.3, 0.25, "#f2994a");
+      return;
+    }
+    case 1: {
+      // Shack: weathered boards, a tin roof, one window.
+      lot(lotPut, shade(LAWN, -0.08));
+      const boards = "#c8a477";
+      put(0, G, -0.6, 2.1, 1.3, 1.8, boards);
+      gable(put, 0, G + 1.3, -0.6, 2.1, 1.8, "#8b939c", 2);
+      door(put, -0.4, 0.33, "#6d5236");
+      put(0.5, G + 0.6, 0.33, 0.4, 0.36, 0.06, WINDOW);
+      path(lotPut, -0.4 * k, 0.3 * k);
+      return;
+    }
+    case 2: {
+      // Cottage: chimney, flower boxes, a tree, a picket fence.
+      lot(lotPut, LAWN);
+      picketFence(lotPut);
+      put(0, G, -0.8, 2.8, 1.6, 2.2, wall);
+      gable(put, 0, G + 1.6, -0.8, 2.8, 2.2, roof);
+      put(0.9, G + 1.6, -1.3, 0.35, 1.1, 0.35, "#9a8f84");
+      door(put, 0, 0.33);
+      for (const x of [-0.85, 0.85]) {
+        put(x, G + 0.65, 0.33, 0.45, 0.42, 0.06, WINDOW);
+        put(x, G + 0.5, 0.42, 0.55, 0.14, 0.16, "#f28fb0");
+      }
+      path(lotPut, 0, 0.3 * k);
+      tree(put, -2.2, 1.6, 0.9, 1);
+      return;
+    }
+    case 3: {
+      // Family house: two storeys, porch, two trees, mailbox.
+      lot(lotPut, LAWN);
+      picketFence(lotPut);
+      put(0, G, -0.9, 3.2, 2.8, 2.4, wall);
+      put(0, G + 1.4, -0.9, 3.3, 0.12, 2.5, shade(wall, -0.15));
+      gable(put, 0, G + 2.8, -0.9, 3.2, 2.4, roof, 4);
+      put(1.0, G + 2.8, -1.5, 0.38, 1.3, 0.38, "#9a8f84");
+      windows(put, 0, 0.32, 3.2, G + 0.1, G + 2.7, WINDOW, true);
+      door(put, 0, 0.32);
+      // Porch roof on two posts.
+      put(0, G + 1.1, 0.75, 1.6, 0.12, 0.9, roof);
+      put(-0.7, G, 1.1, 0.1, 1.1, 0.1, WHITE);
+      put(0.7, G, 1.1, 0.1, 1.1, 0.1, WHITE);
+      path(lotPut, 0, 1.2 * k);
+      tree(put, -2.3, 1.6, 1, 2);
+      tree(put, 2.3, -2.1, 1.1, 3);
+      put(1.6, G, 2.3, 0.08, 0.7, 0.08, "#6b6b6b");
+      put(1.6, G + 0.7, 2.3, 0.3, 0.22, 0.4, "#3f6fb0");
+      return;
+    }
+    case 4: {
+      // Villa: wider two storeys, garage wing, car on the drive, hedges.
+      lot(lotPut, LAWN);
+      hedge(lotPut);
+      put(-0.9, G, -0.9, 3.2, 3.0, 2.6, wall);
+      put(-0.9, G + 1.5, -0.9, 3.3, 0.14, 2.7, shade(wall, -0.15));
+      gable(put, -0.9, G + 3.0, -0.9, 3.2, 2.6, roof, 4);
+      windows(put, -0.9, 0.42, 3.2, G + 0.1, G + 2.9, WINDOW, true);
+      door(put, -0.9, 0.42);
+      put(-0.9, G + 1.2, 0.85, 1.4, 0.12, 0.8, roof);
+      put(1.6, G, -0.7, 1.5, 1.6, 2.2, shade(wall, -0.06));
+      put(1.6, G + 1.6, -0.7, 1.65, 0.16, 2.35, roof);
+      put(1.6, G, 0.42, 1.2, 1.1, 0.06, "#c9ccd1");
+      put(1.6, G, 1.5, 1.3, 0.02, 2.0, SIDEWALK_C);
+      car(put, 1.6, 1.6, "#3a7bd5");
+      path(lotPut, -0.9 * k, 1.25 * k);
+      tree(put, -2.2, 1.8, 1, 4);
+      return;
+    }
+    default: {
+      // Mansion: centre block with columns and a gold pediment, two wings, a pool.
+      lot(lotPut, shade(LAWN, 0.05));
+      hedge(lotPut);
+      put(0, G, -1.0, 2.8, 3.6, 2.2, wall);
+      gable(put, 0, G + 3.6, -1.0, 2.8, 2.2, roof, 4);
+      put(0, G + 3.6, 0.02, 3.1, 0.14, 0.12, GOLD);
+      for (const side of [-1, 1]) {
+        put(side * 1.95, G, -1.0, 1.1, 2.5, 2.0, wall);
+        put(side * 1.95, G + 2.5, -1.0, 1.25, 0.2, 2.15, roof);
+        windows(put, side * 1.95, 0.02, 1.1, G + 0.1, G + 2.4);
+      }
+      // Portico: columns under a roof slab.
+      put(0, G + 2.4, 0.45, 2.8, 0.2, 0.9, WHITE);
+      for (const x of [-1.2, -0.4, 0.4, 1.2]) put(x, G, 0.75, 0.2, 2.4, 0.2, WHITE);
+      windows(put, 0, 0.02, 2.8, G + 1.4, G + 3.5);
+      door(put, 0, 0.02, GOLD);
+      put(1.35, G, 1.85, 1.8, 0.1, 1.2, WHITE);
+      put(1.35, G + 0.05, 1.85, 1.5, 0.08, 0.9, "#5ec3ea");
+      path(lotPut, -0.3 * k, 0.9 * k);
+      put(-1.7, G, 1.9, 0.5, 0.35, 0.5, "#a9a39a");
+      put(-1.7, G + 0.35, 1.9, 0.18, 0.5, 0.18, "#8fd3f4");
+      return;
+    }
+  }
+}
+
+// ── Stores and workplaces ───────────────────────────────────────────────────
+
+interface Theme {
+  label: string;
+  /** `s` is a 0.8–1.2 size factor from the amount; `sign` is the category colour. */
+  build: (put: Put, s: number, sign: string) => void;
+}
+
+/** A plain shopfront: body, door, windows, sign band over the door. */
+function shopfront(put: Put, w: number, h: number, d: number, body: string, sign: string, glass = false) {
+  const z = -0.6;
+  const front = z + d / 2 + 0.03;
+  put(0, G, z, w, h, d, body);
+  put(0, G + h, z, w + 0.2, 0.18, d + 0.2, shade(body, -0.25));
+  if (glass) put(0, G + 0.15, front, w * 0.8, 0.95, 0.06, GLASS);
+  else windows(put, 0, front, w, G + 0.1, G + h - 0.4, WINDOW, true);
+  door(put, 0, front + 0.01);
+  put(0, G + Math.min(h - 0.5, 1.25), front + 0.02, w * 0.7, 0.32, 0.08, sign);
+  return front;
+}
+
+const THEMES: Record<string, Theme> = {
+  restaurant: {
+    label: "Restaurant",
+    build: (put, s, sign) => {
+      const w = 3.4 * s;
+      const front = shopfront(put, w, 1.9 * s, 2.4, "#fff1dc", sign);
+      // Striped awning.
+      const n = 6;
+      for (let i = 0; i < n; i++) {
+        put(-w / 2 + (w / n) * (i + 0.5), G + 1.05, front + 0.3, w / n, 0.1, 0.6, i % 2 ? WHITE : sign);
+      }
+      for (const x of [-1.5, 1.5]) {
+        put(x, G, 1.7, 0.7, 0.45, 0.7, "#c79a6b");
+        put(x, G + 0.45, 1.7, 0.06, 0.7, 0.06, "#6b6b6b");
+        put(x, G + 1.1, 1.7, 1.0, 0.1, 1.0, x < 0 ? sign : WHITE);
+      }
+    },
+  },
+  gas: {
+    label: "Gas station",
+    build: (put, s, sign) => {
+      shopfront(put, 2.0 * s, 1.4, 1.8, "#f4f4f2", sign);
+      // Canopy on four posts over two pumps.
+      for (const [x, z] of [[-1.5, 0.6], [1.5, 0.6], [-1.5, 2.0], [1.5, 2.0]]) put(x, G, z, 0.16, 1.6, 0.16, WHITE);
+      put(0, G + 1.6, 1.3, 3.5, 0.25, 1.9, WHITE);
+      put(0, G + 1.6, 2.26, 3.5, 0.25, 0.04, sign);
+      for (const x of [-0.6, 0.6]) {
+        put(x, G, 1.3, 0.3, 0.7, 0.3, sign);
+        put(x, G + 0.45, 1.47, 0.18, 0.15, 0.04, "#2f2f35");
+      }
+      car(put, 1.5, 2.35, "#f2c14e");
+    },
+  },
+  travel: {
+    label: "Travel agency",
+    build: (put, s, sign) => {
+      const h = 1.8 * s;
+      shopfront(put, 3.0 * s, h, 2.2, "#e3f2fb", sign, true);
+      // A little plane parked on the roof.
+      const y = G + h + 0.18;
+      put(0, y, -0.6, 2.0, 0.35, 0.38, WHITE);
+      put(0.15, y + 0.1, -0.6, 0.5, 0.08, 2.0, WHITE);
+      put(-0.85, y + 0.1, -0.6, 0.3, 0.55, 0.08, sign);
+      put(-0.85, y + 0.1, -0.6, 0.3, 0.06, 0.7, WHITE);
+      put(1.0, y + 0.05, -0.6, 0.12, 0.25, 0.3, "#2f2f35");
+      tree(put, 2.3, 1.8, 0.8, 7);
+    },
+  },
+  apartment: {
+    label: "Apartment block",
+    build: (put, s, sign) => {
+      const w = 3.0 * s;
+      const h = 3.4 * s;
+      const z = -0.7;
+      const front = z + 1.1 + 0.03;
+      put(0, G, z, w, h, 2.2, "#f0e2cf");
+      put(0, G + h, z, w + 0.2, 0.18, 2.4, "#a8826a");
+      windows(put, 0, front, w, G + 0.1, G + h - 0.1, WINDOW, true);
+      // Balconies every storey above the ground floor.
+      for (let y = G + 0.8; y < G + h - 0.5; y += 0.8) put(0, y, front + 0.2, w * 0.85, 0.08, 0.4, sign);
+      door(put, 0, front + 0.01);
+      // Rooftop water tank.
+      put(0.8, G + h + 0.18, z, 0.6, 0.6, 0.6, "#8f8a80");
+      put(-1.6, G, 1.6, 0.9, 0.02, 2.2, SIDEWALK_C);
+    },
+  },
+  mall: {
+    label: "Mall",
+    build: (put, s, sign) => {
+      const w = 4.4 * s;
+      const h = 1.9 * s;
+      const front = shopfront(put, w, h, 2.6, "#f6f1fb", sign, true);
+      put(0, G + h - 0.55, front + 0.04, w * 0.6, 0.35, 0.08, sign);
+      // A giant shopping bag on the roof.
+      const y = G + h + 0.18;
+      put(0, y, -0.6, 1.0, 0.9, 0.5, sign);
+      put(-0.3, y + 0.9, -0.6, 0.08, 0.35, 0.08, shade(sign, -0.3));
+      put(0.3, y + 0.9, -0.6, 0.08, 0.35, 0.08, shade(sign, -0.3));
+      put(0, y + 1.2, -0.6, 0.68, 0.08, 0.08, shade(sign, -0.3));
+      for (let i = 0; i < 3; i++) put(-1.8 + i * 0.9, G, 1.7, 0.06, 0.02, 1.2, WHITE);
+    },
+  },
+  clinic: {
+    label: "Clinic",
+    build: (put, s) => {
+      const h = 2.0 * s;
+      const front = shopfront(put, 3.0 * s, h, 2.2, WHITE, "#d03b3b");
+      // Red cross on the front and on the roof.
+      put(0, G + h - 0.1, front + 0.03, 0.5, 0.16, 0.06, "#d03b3b");
+      put(0, G + h - 0.27, front + 0.03, 0.16, 0.5, 0.06, "#d03b3b");
+      put(0, G + h + 0.18, -0.6, 1.2, 0.06, 0.35, "#d03b3b");
+      put(0, G + h + 0.18, -0.6, 0.35, 0.06, 1.2, "#d03b3b");
+      tree(put, -2.3, 1.7, 0.8, 5);
+    },
+  },
+  cinema: {
+    label: "Cinema",
+    build: (put, s, sign) => {
+      const w = 3.2 * s;
+      const h = 2.8 * s;
+      const z = -0.6;
+      const front = z + 1.2 + 0.03;
+      put(0, G, z, w, h, 2.4, "#4b3f6b");
+      put(0, G + h, z, w + 0.2, 0.18, 2.6, "#2f2747");
+      door(put, 0, front + 0.01, "#1f1a2e");
+      // Marquee with bulbs.
+      put(0, G + 1.2, front + 0.3, w + 0.2, 0.5, 0.6, sign);
+      for (let i = 0; i < 7; i++) put(-w / 2 + (w / 7) * (i + 0.5), G + 1.72, front + 0.55, 0.1, 0.1, 0.1, GOLD);
+      put(0, G + 1.9, front + 0.04, 0.6, h - 2.0, 0.08, GOLD);
+      put(-1.0, G + 0.3, front + 0.04, 0.5, 0.7, 0.04, "#e7b3d0");
+      put(1.0, G + 0.3, front + 0.04, 0.5, 0.7, 0.04, "#b3d6e7");
+    },
+  },
+  school: {
+    label: "School",
+    build: (put, s, sign) => {
+      const w = 4.4 * s;
+      const h = 1.9;
+      shopfront(put, w, h, 2.2, "#f5e1c8", sign);
+      gable(put, 0, G + h + 0.18, -0.6, 1.2, 1.2, "#b8473a", 2);
+      put(0, G + h, -0.6, 0.9, 0.9 * s, 0.9, "#f5e1c8");
+      put(0, G + h + 0.9 * s - 0.5, -0.6 + 0.47, 0.3, 0.3, 0.04, GOLD);
+      // Flagpole.
+      put(2.1, G, 1.7, 0.08, 2.6, 0.08, "#c9ccd1");
+      put(2.42, G + 2.1, 1.7, 0.56, 0.4, 0.04, sign);
+    },
+  },
+  gifts: {
+    label: "Gift shop",
+    build: (put, s, sign) => {
+      const h = 1.7 * s;
+      shopfront(put, 3.0 * s, h, 2.2, "#fdeef4", sign, true);
+      // A wrapped present on the roof.
+      const y = G + h + 0.18;
+      put(0, y, -0.6, 1.1, 0.9, 1.1, sign);
+      put(0, y, -0.6, 1.14, 0.94, 0.2, GOLD);
+      put(0, y, -0.6, 0.2, 0.94, 1.14, GOLD);
+      put(-0.18, y + 0.94, -0.6, 0.3, 0.22, 0.12, GOLD);
+      put(0.18, y + 0.94, -0.6, 0.3, 0.22, 0.12, GOLD);
+    },
+  },
+  bank: {
+    label: "Bank",
+    build: (put, s, sign) => {
+      const w = 3.4 * s;
+      const h = 2.4 * s;
+      const z = -0.9;
+      const front = z + 1.1 + 0.03;
+      put(0, G, z + 0.3, w + 0.4, 0.25, 2.8, "#e4e0d6");
+      put(0, G + 0.25, z, w, h, 2.2, "#f2efe7");
+      gable(put, 0, G + 0.25 + h, z, w, 2.2, "#d8d2c4", 3);
+      for (let i = 0; i < 4; i++) put(-w / 2 + 0.3 + ((w - 0.6) / 3) * i, G + 0.25, front + 0.35, 0.22, h, 0.22, WHITE);
+      door(put, 0, front + 0.01, "#6b5a3a");
+      put(0, G + 0.25 + h - 0.4, front + 0.04, w * 0.5, 0.25, 0.06, sign);
+      put(0, G + 0.25 + h + 0.95, z, 0.5, 0.5, 0.12, GOLD);
+    },
+  },
+  office: {
+    label: "Office tower",
+    build: (put, s, sign) => {
+      const w = 2.6;
+      const h = 5.4 * s;
+      const z = -0.8;
+      const front = z + 1.1 + 0.03;
+      put(0, G, z, w, h, 2.2, "#c7d9ec");
+      for (let y = G + 0.9; y < G + h; y += 0.9) put(0, y, z, w + 0.06, 0.1, 2.26, "#9fb7d1");
+      windows(put, 0, front, w, G + 1.0, G + h - 0.1, GLASS);
+      put(0, G, front + 0.01, 1.2, 0.9, 0.06, GLASS);
+      put(0, G + h, z, w + 0.15, 0.2, 2.35, sign);
+      put(0.7, G + h + 0.2, z, 0.06, 1.0, 0.06, "#8f8a80");
+      put(-1.6, G, 1.8, 1.2, 0.02, 1.8, SIDEWALK_C);
+    },
+  },
+  warehouse: {
+    label: "Warehouse",
+    build: (put, s, sign) => {
+      const w = 3.8 * s;
+      const h = 2.2 * s;
+      const z = -0.7;
+      const front = z + 1.2 + 0.03;
+      put(0, G, z, w, h, 2.4, "#d8d3c8");
+      gable(put, 0, G + h, z, w, 2.4, sign, 2);
+      put(-0.6, G, front, 1.6, 1.4, 0.06, "#a3a8ae");
+      for (let y = G + 0.2; y < G + 1.4; y += 0.25) put(-0.6, y, front + 0.02, 1.6, 0.03, 0.04, "#8a8f96");
+      door(put, 1.2, front);
+      for (const [x, z2, k] of [[1.6, 1.6, 0], [2.2, 1.7, 1], [1.9, 1.6, 2]] as const) {
+        put(x, G + (k === 2 ? 0.5 : 0), z2, 0.5, 0.5, 0.5, "#c79a6b");
+      }
+    },
+  },
+  foodtruck: {
+    label: "Food truck",
+    build: (put, s, sign) => {
+      put(0, G, -1.0, 3.0 * s, 1.6, 2.0, "#e8e4da");
+      gable(put, 0, G + 1.6, -1.0, 3.0 * s, 2.0, "#8b939c", 2);
+      put(0, G, 0.03, 2.4, 1.2, 0.06, "#a3a8ae");
+      // The truck itself, side on, serving hatch open.
+      const z = 1.4;
+      for (const x of [-0.8, 0.8]) for (const dz of [-0.45, 0.45]) put(x, G, z + dz, 0.34, 0.34, 0.12, "#2f2f35");
+      put(-0.2, G + 0.2, z, 2.0, 1.1, 0.9, sign);
+      put(1.15, G + 0.2, z, 0.7, 0.8, 0.9, shade(sign, -0.2));
+      put(1.3, G + 0.6, z, 0.35, 0.3, 0.92, GLASS);
+      put(-0.3, G + 0.65, z + 0.46, 1.1, 0.45, 0.02, "#2f2f35");
+      put(-0.3, G + 1.1, z + 0.6, 1.3, 0.06, 0.3, WHITE);
+    },
+  },
+  factory: {
+    label: "Workshop",
+    build: (put, s, sign) => {
+      const w = 3.2 * s;
+      const h = 2.0 * s;
+      shopfront(put, w, h, 2.4, sign, WHITE);
+      put(w / 2 - 0.3, G + h, -1.3, 0.4, 1.2, 0.4, "#8f8a80");
+    },
+  },
+  store: {
+    label: "Convenience store",
+    build: (put, s, sign) => {
+      shopfront(put, 3.0 * s, 1.6 * s, 2.2, "#f4f4f2", sign, true);
+      put(1.9, G, 0.8, 0.6, 0.8, 0.5, "#9fd0ea");
+      put(-1.9, G, 0.8, 0.5, 0.5, 0.5, "#c79a6b");
+    },
+  },
+};
+
+/** Pick a theme from the category name. Order matters: "Savings & Investments" must hit bank. */
+const THEME_RULES: [RegExp, string][] = [
+  [/food|dining|grocer|restaurant|meal/, "restaurant"],
+  [/transport|gas|fuel|car|commute|fare/, "gas"],
+  [/travel|trip|vacation|flight|hotel/, "travel"],
+  [/hous|rent|utilit|bill|home/, "apartment"],
+  [/shop|cloth|apparel/, "mall"],
+  [/health|medic|pharm|doctor|dental/, "clinic"],
+  [/entertain|leisure|fun|movie|subscri|game/, "cinema"],
+  [/educat|school|tuition|course|book/, "school"],
+  [/gift|donat|charit/, "gifts"],
+  [/saving|invest|crypto|stock/, "bank"],
+  [/salary|wage|job|payroll/, "office"],
+  [/business|sales|client/, "warehouse"],
+  [/side|hustle|freelance|gig/, "foodtruck"],
+];
+
+function themeFor(category: string, kind: "income" | "expense"): Theme {
+  const name = category.toLowerCase();
+  const hit = THEME_RULES.find(([re]) => re.test(name));
+  return THEMES[hit ? hit[1] : kind === "income" ? "factory" : "store"];
+}
+
+// ── Assembly ────────────────────────────────────────────────────────────────
+
+/** Split `n` lots into rows of at most `max`, as evenly as possible. */
+function rowSizes(n: number, max: number): number[] {
+  if (n === 0) return [];
+  const rows = Math.ceil(n / max);
+  const per = Math.ceil(n / rows);
+  return Array.from({ length: rows }, (_, i) => Math.min(per, n - per * i)).filter((k) => k > 0);
+}
+
+export function buildWorld(
+  assets: AssetBalance[],
+  income: CategorySpending[],
+  expenses: CategorySpending[],
+  maxPerRow = MAX_PER_ROW,
+): World {
+  const buildings: Building[] = [];
+  const blocks: Block[] = [];
+  const terrain: Block[] = [];
+
+  // An account at exactly zero is a closed one — no lot for it.
+  const accounts = assets.filter((a) => Math.abs(a.balance) >= 1);
+  const positiveTotal = accounts.reduce((sum, a) => sum + Math.max(0, a.balance), 0);
+
+  // Income and spending share one scale, so a salary dwarfs a coffee habit honestly.
+  const inc = condenseCategories(income, MAX_INCOME);
+  const exp = condenseCategories(expenses, MAX_EXPENSE);
+  const maxFlow = Math.max(0, ...inc.map((c) => c.amount), ...exp.map((c) => c.amount));
+  const totalIncome = income.reduce((sum, c) => sum + c.amount, 0);
+  const totalExpense = expenses.reduce((sum, c) => sum + c.amount, 0);
+
+  type Entry = { make: (x: number, z: number) => void };
+  const groups: Entry[][] = [];
+
+  // Back street: workplaces (they're the tallest, so they never hide a house).
+  groups.push(
+    inc.map((c, i) => ({
+      make: (x, z) => {
+        const theme = themeFor(c.category, "income");
+        const color = CATEGORY_PALETTES.blue[i % CATEGORY_PALETTES.blue.length];
+        const index = buildings.length;
+        buildings.push({
+          id: `income:${c.category}`,
+          kind: "income",
+          name: c.category,
+          amount: c.amount,
+          share: totalIncome > 0 ? c.amount / totalIncome : null,
+          color,
+          style: theme.label,
+          subs: c.subs,
+          x,
+          z,
+          height: 0,
+        });
+        const put = putter(blocks, x, z, index);
+        lot(put, CONCRETE);
+        hedge(put);
+        theme.build(enlarged(put), scaled(c.amount, maxFlow, 0.8, 1.2), color);
+      },
+    })),
+  );
+
+  // Middle street: a home per account.
+  groups.push(
+    accounts.map((a, i) => ({
+      make: (x, z) => {
+        const tier = houseTier(a.balance);
+        const roof = HOUSE_ROOFS[i % HOUSE_ROOFS.length];
+        const index = buildings.length;
+        buildings.push({
+          id: `home:${a.asset}`,
+          kind: "home",
+          name: a.asset,
+          amount: a.balance,
+          share: a.balance > 0 && positiveTotal > 0 ? a.balance / positiveTotal : null,
+          color: roof,
+          style: HOUSE_TIERS[tier].label,
+          subs: [],
+          x,
+          z,
+          height: 0,
+        });
+        const put = putter(blocks, x, z, index);
+        // The lot, fence and hedge stay lot-sized; only the buildings are enlarged.
+        buildHome(put, enlarged(put), tier, HOUSE_WALLS[i % HOUSE_WALLS.length], roof);
+      },
+    })),
+  );
+
+  // Front streets: a store per spending category.
+  groups.push(
+    exp.map((c, i) => ({
+      make: (x, z) => {
+        const theme = themeFor(c.category, "expense");
+        const color = CATEGORY_PALETTES.red[i % CATEGORY_PALETTES.red.length];
+        const index = buildings.length;
+        buildings.push({
+          id: `expense:${c.category}`,
+          kind: "expense",
+          name: c.category,
+          amount: c.amount,
+          share: totalExpense > 0 ? c.amount / totalExpense : null,
+          color,
+          style: theme.label,
+          subs: c.subs,
+          x,
+          z,
+          height: 0,
+        });
+        const put = putter(blocks, x, z, index);
+        lot(put, PAVED);
+        theme.build(enlarged(put), scaled(c.amount, maxFlow, 0.8, 1.2), color);
+      },
+    })),
+  );
+
+  // Lay the rows out back to front, each centred on x = 0.
+  const rows = groups.flatMap((g) => {
+    let start = 0;
+    return rowSizes(g.length, maxPerRow).map((size) => {
+      const row = g.slice(start, start + size);
+      start += size;
+      return row;
+    });
+  });
+  const pitchX = LOT_W + LOT_GAP;
+  const widest = Math.max(Math.min(3, maxPerRow), ...rows.map((r) => r.length));
+  const halfW = (widest * pitchX) / 2 + 2.9;
+  const depth = Math.max(1, rows.length) * ROW_PITCH;
+  const z0 = -depth / 2 + VERGE + LOT_D / 2 + 0.8;
+
+  const roadZs: number[] = [];
+  rows.forEach((row, r) => {
+    const z = z0 + r * ROW_PITCH;
+    row.forEach((entry, i) => entry.make((i - (row.length - 1) / 2) * pitchX, z));
+    roadZs.push(z + LOT_D / 2 + SIDEWALK + ROAD / 2);
+  });
+
+  // Label height: the top of each building's tallest part.
+  for (const b of blocks) {
+    if (b.building === undefined) continue;
+    const top = b.y + b.sy / 2;
+    if (top > buildings[b.building].height) buildings[b.building].height = top;
+  }
+
+  // ── Ground: a grass slab with a soil edge, like a diorama base ──
+  const minZ = z0 - LOT_D / 2 - 1.2;
+  const maxZ = (roadZs.length > 0 ? roadZs[roadZs.length - 1] : z0 + LOT_D / 2) + ROAD / 2 + SIDEWALK + 1.2;
+  const midZ = (minZ + maxZ) / 2;
+  const halfD = (maxZ - minZ) / 2;
+  const scenery = putter(terrain, 0, 0);
+  scenery(0, -0.5, midZ, halfW * 2, 0.5, halfD * 2, GRASS);
+  scenery(0, -1.6, midZ, halfW * 2 - 0.2, 1.1, halfD * 2 - 0.2, DIRT);
+  scenery(0, -2.2, midZ, halfW * 2 - 0.8, 0.6, halfD * 2 - 0.8, ROCK);
+
+  // Streets: asphalt, a sidewalk on the lot side, dashed centre line.
+  const crossX = -halfW + 1.6;
+  const walkFrom = crossX + ROAD / 2;
+  for (const rz of roadZs) {
+    scenery(0, 0, rz, halfW * 2, 0.03, ROAD, ASPHALT);
+    // The sidewalk stops at the cross street rather than running over it.
+    scenery((walkFrom + halfW) / 2, 0, rz - ROAD / 2 - SIDEWALK / 2, halfW - walkFrom, 0.1, SIDEWALK, SIDEWALK_C);
+    for (let x = -halfW + 3.4; x < halfW - 0.5; x += 1.6) scenery(x, 0.03, rz, 0.8, 0.01, 0.12, LINE);
+  }
+  // A cross street down the left side joins them up.
+  if (roadZs.length > 0) {
+    const top = minZ + 0.6;
+    const bottom = roadZs[roadZs.length - 1] + ROAD / 2;
+    scenery(crossX, 0.005, (top + bottom) / 2, ROAD, 0.03, bottom - top, ASPHALT);
+  }
+
+  // Street trees and lamps along each sidewalk, between lots.
+  rows.forEach((row, r) => {
+    const z = z0 + r * ROW_PITCH + LOT_D / 2 + SIDEWALK / 2;
+    for (let i = 0; i <= row.length; i++) {
+      const x = (i - row.length / 2) * pitchX;
+      const put = putter(terrain, x, z);
+      if (i % 2 === 0) {
+        put(0, 0.1, 0, 0.16, 0.6, 0.16, TRUNK);
+        put(0, 0.7, 0, 0.7, 0.6, 0.7, LEAVES[(i + r) % LEAVES.length]);
+      } else {
+        put(0, 0.1, 0, 0.08, 1.6, 0.08, "#6b7280");
+        put(0, 1.7, 0, 0.28, 0.14, 0.28, "#fff4c2");
+      }
+    }
+  });
+
+  // A few trees along the back and right-hand edges.
+  for (let x = -halfW + 4; x < halfW - 1; x += 2.3) {
+    if (hash(x, minZ, 1) < 0.65) tree(putter(terrain, x, minZ + 0.6), 0, 0, 0.9 + hash(x, 0, 2) * 0.4, x);
+  }
+  for (let z = minZ + 3; z < maxZ - 1; z += 2.6) {
+    if (hash(halfW, z, 3) < 0.5) tree(putter(terrain, halfW - 0.7, z), 0, 0, 0.8 + hash(z, 0, 4) * 0.4, z);
+  }
+
+  // Clouds drifting high over the back corners.
+  const radius = Math.max(halfW, halfD);
+  const clouds: Block[] = [];
+  [
+    [-0.8, 9, -1.1],
+    [0.7, 11, -1.0],
+    [1.15, 8, 0.2],
+  ].forEach(([fx, y, fz], i) => {
+    const x = fx * halfW;
+    const z = midZ + fz * halfD;
+    const w = 3 + hash(i, 3) * 2;
+    clouds.push(
+      { x, y, z, sx: w, sy: 0.7, sz: w * 0.6, color: CLOUD },
+      { x: x + w * 0.2, y: y + 0.5, z, sx: w * 0.55, sy: 0.55, sz: w * 0.4, color: CLOUD },
+    );
+  });
+
+  // Centre everything on z = 0 for the camera.
+  for (const list of [blocks, terrain, clouds]) for (const b of list) b.z -= midZ;
+  for (const b of buildings) b.z -= midZ;
+
+  return { buildings, blocks, terrain, clouds, halfW, halfD, radius };
+}

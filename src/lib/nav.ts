@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { ArrowLeftRight, Banknote, Landmark, LayoutDashboard, LineChart } from "lucide-react";
+import { ArrowLeftRight, Banknote, House, Landmark, LayoutDashboard, LineChart } from "lucide-react";
 
 export interface NavItem {
   label: string;
@@ -12,6 +12,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { label: "Financial Insights", href: "/dashboard/insights", icon: LineChart },
+  { label: "Money Town", href: "/dashboard/world", icon: House },
   { label: "Land Payments", href: "/dashboard/land", icon: Landmark },
   { label: "PITC Payroll", href: "/dashboard/pitc-payroll", icon: Banknote },
   { label: "Transactions", href: "/dashboard/transactions", icon: ArrowLeftRight },
