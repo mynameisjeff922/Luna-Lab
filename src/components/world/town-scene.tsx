@@ -1,16 +1,22 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import type { Block, World } from "@/lib/world";
+import type { Block, Route, World } from "@/lib/world";
 import { shade } from "@/lib/world";
 
 interface TownSceneProps {
   world: World;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  /** The Traffic on/off toggle. Still nothing moves under prefers-reduced-motion. */
+  traffic: boolean;
+}
+
+function prefersReducedMotion() {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 /** A tap that moved further than this (px) was an orbit drag, not a selection. */
@@ -72,7 +78,7 @@ function StaticBlocks({ blocks, shadows = true, opacity = 1 }: { blocks: Block[]
  * back to its building; selection dims everything else rather than adding
  * meshes, so a tap costs no extra draw calls.
  */
-function Buildings({ world, selectedId, onSelect }: TownSceneProps) {
+function Buildings({ world, selectedId, onSelect }: Omit<TownSceneProps, "traffic">) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((s) => s.invalidate);
   const [hovered, setHovered] = useState<number | null>(null);
@@ -82,10 +88,7 @@ function Buildings({ world, selectedId, onSelect }: TownSceneProps) {
 
   // Rise out of the ground whenever the data changes, a building at a time.
   const growStart = useRef<number | null>(null);
-  const reducedMotion = useMemo(
-    () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-    [],
-  );
+  const reducedMotion = useMemo(prefersReducedMotion, []);
 
   useLayoutEffect(() => {
     const mesh = ref.current;
@@ -166,7 +169,153 @@ function Buildings({ world, selectedId, onSelect }: TownSceneProps) {
   );
 }
 
-function SelectedLabel({ world, selectedId }: Omit<TownSceneProps, "onSelect">) {
+// ── Traffic ──────────────────────────────────────────────────────────────────
+
+/** Road speed, in tiles per second. */
+const SPEED = 2.6;
+/** Distance over which a vehicle grows out of (and shrinks into) its lot. */
+const RAMP = 0.8;
+const ROAD_Y = 0.03;
+
+/** One vehicle: a route, and where along it this one starts (0–1). */
+interface Vehicle {
+  route: Route;
+  phase: number;
+}
+
+/** Box parts per vehicle, in vehicle space (x forward). Vans are taller and boxier than cars. */
+const VAN_PARTS = [
+  { o: [-0.1, 0.33, 0], s: [0.85, 0.5, 0.48], body: true },
+  { o: [0.36, 0.24, 0], s: [0.26, 0.32, 0.46], body: false },
+];
+const CAR_PARTS = [
+  { o: [0, 0.2, 0], s: [0.86, 0.26, 0.46], body: true },
+  { o: [-0.06, 0.41, 0], s: [0.46, 0.2, 0.4], body: false },
+];
+const PARTS_PER_VEHICLE = 2;
+
+function partsFor(route: Route) {
+  return route.kind === "income" ? VAN_PARTS : CAR_PARTS;
+}
+
+/** Position and heading along a route at distance `d`. */
+function along(route: Route, d: number): [number, number, number] {
+  const { points, lengths } = route;
+  let k = 1;
+  while (k < lengths.length - 1 && lengths[k] < d) k++;
+  const [x0, z0] = points[k - 1];
+  const [x1, z1] = points[k];
+  const seg = lengths[k] - lengths[k - 1] || 1;
+  const t = Math.min(1, Math.max(0, (d - lengths[k - 1]) / seg));
+  // rotation.y maps local +x to (cos θ, -sin θ) in (x, z), so θ = atan2(-dz, dx).
+  return [x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, Math.atan2(-(z1 - z0), x1 - x0)];
+}
+
+/**
+ * Every vehicle in one instanced mesh, two boxes each. Matrices change every
+ * frame; colours only when the routes or the selection do. Picking is off so
+ * a tap always lands on the lot underneath.
+ */
+function Traffic({ routes, selectedId, running }: { routes: Route[]; selectedId: string | null; running: boolean }) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  const invalidate = useThree((s) => s.invalidate);
+  const vehicles = useMemo<Vehicle[]>(
+    () =>
+      routes.flatMap((route) =>
+        Array.from({ length: route.vehicles }, (_, j) => ({ route, phase: j / route.vehicles })),
+      ),
+    [routes],
+  );
+  const capacity = capacityFor(vehicles.length * PARTS_PER_VEHICLE);
+
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    vehicles.forEach((v, i) => {
+      const touches = selectedId === null || v.route.from === selectedId || v.route.to === selectedId;
+      const body = touches ? v.route.color : shade(v.route.color, 0.7);
+      partsFor(v.route).forEach((part, p) => {
+        mesh.setColorAt(i * PARTS_PER_VEHICLE + p, scratchColor.set(part.body ? body : shade(body, 0.55)));
+      });
+    });
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    invalidate();
+  }, [vehicles, selectedId, invalidate]);
+
+  // Nothing drawn while traffic is off; kick a frame when it comes back on.
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    mesh.count = running ? vehicles.length * PARTS_PER_VEHICLE : 0;
+    invalidate();
+  }, [running, vehicles, invalidate]);
+
+  useFrame(({ clock }) => {
+    const mesh = ref.current;
+    if (!mesh || !running) return;
+    const t = clock.elapsedTime;
+    vehicles.forEach((v, i) => {
+      const length = v.route.lengths[v.route.lengths.length - 1];
+      const d = (t * SPEED + v.phase * length) % length;
+      const [x, z, heading] = along(v.route, d);
+      const ramp = Math.min(1, d / RAMP, (length - d) / RAMP);
+      const cos = Math.cos(heading);
+      const sin = Math.sin(heading);
+      partsFor(v.route).forEach((part, p) => {
+        const [ox, oy, oz] = part.o;
+        // Rotate the part's offset by the heading, about y.
+        scratch.position.set(x + ox * cos + oz * sin, ROAD_Y + oy * ramp, z - ox * sin + oz * cos);
+        scratch.rotation.set(0, heading, 0);
+        scratch.scale.set(part.s[0] * ramp + 1e-3, part.s[1] * ramp + 1e-3, part.s[2] * ramp + 1e-3);
+        scratch.updateMatrix();
+        mesh.setMatrixAt(i * PARTS_PER_VEHICLE + p, scratch.matrix);
+      });
+    });
+    scratch.rotation.set(0, 0, 0);
+    mesh.instanceMatrix.needsUpdate = true;
+    // Continuous frames only while traffic runs; the scene goes back to
+    // on-demand rendering the moment it stops.
+    invalidate();
+  });
+
+  return (
+    <instancedMesh
+      key={capacity}
+      ref={ref}
+      args={[box, undefined, capacity]}
+      castShadow
+      frustumCulled={false}
+      raycast={() => null}
+    >
+      <meshLambertMaterial />
+    </instancedMesh>
+  );
+}
+
+/**
+ * Whether the canvas is worth animating: on screen, and the tab in front.
+ * Traffic is the only continuous animation, so this is its whole frame budget.
+ */
+function useOnScreen(ref: RefObject<HTMLElement | null>) {
+  const [inView, setInView] = useState(true);
+  const [tabVisible, setTabVisible] = useState(true);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting));
+    observer.observe(el);
+    const onVisibility = () => setTabVisible(document.visibilityState === "visible");
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [ref]);
+  return inView && tabVisible;
+}
+
+function SelectedLabel({ world, selectedId }: Pick<TownSceneProps, "world" | "selectedId">) {
   const building = world.buildings.find((b) => b.id === selectedId);
   if (!building) return null;
   const top = building.height + 0.9;
@@ -221,11 +370,15 @@ function CameraRig({ halfW, halfD }: { halfW: number; halfD: number }) {
   );
 }
 
-export default function TownScene({ world, selectedId, onSelect }: TownSceneProps) {
+export default function TownScene({ world, selectedId, onSelect, traffic }: TownSceneProps) {
   const down = useRef<{ x: number; y: number } | null>(null);
   const shadowReach = world.radius + 4;
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const onScreen = useOnScreen(wrapRef);
+  const reducedMotion = useMemo(prefersReducedMotion, []);
 
   return (
+    <div ref={wrapRef} className="h-full w-full">
     <Canvas
       shadows
       dpr={[1, 1.5]}
@@ -258,8 +411,10 @@ export default function TownScene({ world, selectedId, onSelect }: TownSceneProp
       <StaticBlocks blocks={world.terrain} />
       <StaticBlocks blocks={world.clouds} shadows={false} opacity={0.92} />
       <Buildings world={world} selectedId={selectedId} onSelect={onSelect} />
+      <Traffic routes={world.routes} selectedId={selectedId} running={traffic && onScreen && !reducedMotion} />
       <SelectedLabel world={world} selectedId={selectedId} />
       <CameraRig halfW={world.halfW} halfD={world.halfD} />
     </Canvas>
+    </div>
   );
 }

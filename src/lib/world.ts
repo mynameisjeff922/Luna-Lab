@@ -16,6 +16,7 @@ import {
   type SubCategoryAmount,
 } from "@/lib/finance";
 import { CATEGORY_PALETTES } from "@/lib/insights-colors";
+import type { Transaction } from "@/lib/types";
 
 export type BuildingKind = "home" | "income" | "expense";
 
@@ -49,6 +50,41 @@ export interface Block {
   building?: number;
 }
 
+/** Money moving between two lots over the period, by building id. */
+export interface MoneyFlow {
+  kind: "income" | "expense" | "transfer";
+  from: string;
+  to: string;
+  amount: number;
+}
+
+/**
+ * The street grid as plain data. Every street runs along x at `streets[i]`;
+ * the cross street runs along z at `crossX`, joining them all on the left.
+ * Each lot leaves by its front path onto the street in front of it.
+ */
+export interface RoadGraph {
+  streets: number[];
+  crossX: number;
+  /** Lane offset from a road's centre line; traffic keeps right. */
+  lane: number;
+  lots: Record<string, { x: number; frontZ: number; street: number }>;
+}
+
+/** A drivable route between two lots, with how many vehicles run it. */
+export interface Route {
+  kind: MoneyFlow["kind"];
+  from: string;
+  to: string;
+  amount: number;
+  color: string;
+  /** Lane-offset polyline [x, z] from inside the origin lot to inside the destination lot. */
+  points: [number, number][];
+  /** Cumulative distance at each point; the last entry is the route length. */
+  lengths: number[];
+  vehicles: number;
+}
+
 export interface World {
   buildings: Building[];
   /** Lots and everything on them, one instanced mesh, pickable. */
@@ -61,6 +97,11 @@ export interface World {
   halfD: number;
   /** The larger of the two, for the shadow frustum. */
   radius: number;
+  roads: RoadGraph;
+  /** Every flow, resolved to building ids (including endpoints not on the map), for the panel. */
+  flows: MoneyFlow[];
+  /** The flows that can be driven: both ends are lots in this layout. */
+  routes: Route[];
 }
 
 // ── House tiers ─────────────────────────────────────────────────────────────
@@ -640,6 +681,132 @@ function themeFor(category: string, kind: "income" | "expense"): Theme {
   return THEMES[hit ? hit[1] : kind === "income" ? "factory" : "store"];
 }
 
+// ── Money flows and routes ──────────────────────────────────────────────────
+
+/** Vehicles on screen at once, across every route — the phone's frame budget. */
+export const MAX_VEHICLES = 40;
+/** No single route hogs the street. */
+const MAX_PER_ROUTE = 6;
+const TRANSFER_COLOR = "#9aa1ab";
+
+function transferKey(t: Transaction) {
+  return `${t.date?.toDateString() ?? "undated"}|${Math.abs(t.amount).toFixed(2)}`;
+}
+
+/**
+ * Where the money went, aggregated per (from, to) pair: income lands in an
+ * account (workplace → home), spending leaves one (home → store), and a
+ * transfer moves between two (home → home).
+ *
+ * A transfer is two rows — a Transfer Out on one account and a Transfer In on
+ * another — with nothing linking them but the date and amount, so they are
+ * paired on exactly that. Anything unpaired is left out rather than guessed.
+ */
+export function getMoneyFlows(transactions: Transaction[]): MoneyFlow[] {
+  const totals = new Map<string, MoneyFlow>();
+  const add = (kind: MoneyFlow["kind"], from: string, to: string, amount: number) => {
+    if (amount <= 0 || from === to) return;
+    const key = `${from}→${to}`;
+    const entry = totals.get(key) ?? { kind, from, to, amount: 0 };
+    entry.amount += amount;
+    totals.set(key, entry);
+  };
+
+  const ins = new Map<string, Transaction[]>();
+  const outs: Transaction[] = [];
+  for (const t of transactions) {
+    if (!t.asset) continue;
+    const category = t.category || "Uncategorized";
+    if (t.type === "Income") add("income", `income:${category}`, `home:${t.asset}`, Math.abs(t.amount));
+    else if (t.type === "Expense") add("expense", `home:${t.asset}`, `expense:${category}`, Math.abs(t.amount));
+    else if (t.type === "Transfer In") ins.set(transferKey(t), [...(ins.get(transferKey(t)) ?? []), t]);
+    else outs.push(t);
+  }
+  for (const out of outs) {
+    const candidates = ins.get(transferKey(out));
+    const match = candidates?.findIndex((t) => t.asset !== out.asset) ?? -1;
+    if (!candidates || match < 0) continue;
+    const [into] = candidates.splice(match, 1);
+    add("transfer", `home:${out.asset}`, `home:${into.asset}`, Math.abs(out.amount));
+  }
+
+  return Array.from(totals.values()).sort((a, b) => b.amount - a.amount);
+}
+
+/** Offset `o` to the right of travelling along unit (dx, dz): forward × up = (-dz, dx). */
+function rightOf([dx, dz]: [number, number], o: number): [number, number] {
+  return [-dz * o, dx * o];
+}
+
+/**
+ * Out of the origin lot's front path, along its street to the cross street,
+ * down the cross street to the destination's street, along it, and in.
+ * Two lots on one street skip the cross street. Traffic keeps right.
+ */
+function routePoints(roads: RoadGraph, from: string, to: string): [number, number][] | null {
+  const a = roads.lots[from];
+  const b = roads.lots[to];
+  if (!a || !b) return null;
+  const za = roads.streets[a.street];
+  const zb = roads.streets[b.street];
+  const inset = 0.9;
+  const centre: [number, number][] =
+    a.street === b.street
+      ? [[a.x, a.frontZ - inset], [a.x, za], [b.x, zb], [b.x, b.frontZ - inset]]
+      : [
+          [a.x, a.frontZ - inset],
+          [a.x, za],
+          [roads.crossX, za],
+          [roads.crossX, zb],
+          [b.x, zb],
+          [b.x, b.frontZ - inset],
+        ];
+  const pts = centre.filter((p, i) => i === 0 || Math.hypot(p[0] - centre[i - 1][0], p[1] - centre[i - 1][1]) > 1e-6);
+  if (pts.length < 2) return null;
+
+  const dir = (i: number): [number, number] => {
+    const len = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+    return [(pts[i + 1][0] - pts[i][0]) / len, (pts[i + 1][1] - pts[i][1]) / len];
+  };
+  return pts.map(([x, z], i) => {
+    const last = pts.length - 1;
+    let offset: [number, number];
+    if (i === 0) offset = rightOf(dir(0), roads.lane);
+    else if (i === last) offset = rightOf(dir(last - 1), roads.lane);
+    else {
+      const before = dir(i - 1);
+      const after = dir(i);
+      const straight = Math.abs(before[0] * after[0] + before[1] * after[1]) > 0.99;
+      // On a right-angle corner the lane corner is both offsets added.
+      const [ax, az] = rightOf(after, roads.lane);
+      const [bx, bz] = straight ? [0, 0] : rightOf(before, roads.lane);
+      offset = [ax + bx, az + bz];
+    }
+    return [x + offset[0], z + offset[1]];
+  });
+}
+
+/**
+ * Share MAX_VEHICLES across routes by the square root of each amount; routes
+ * too small to earn a vehicle get none.
+ */
+function allocateVehicles(amounts: number[]): number[] {
+  const weights = amounts.map((a) => Math.sqrt(Math.max(0, a)));
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  if (total === 0) return amounts.map(() => 0);
+  const exact = weights.map((w) => Math.min(MAX_PER_ROUTE, (MAX_VEHICLES * w) / total));
+  const counts = exact.map(Math.floor);
+  let left = Math.round(exact.reduce((sum, e) => sum + e, 0)) - counts.reduce((sum, c) => sum + c, 0);
+  const byRemainder = exact.map((e, i) => [e - Math.floor(e), i] as const).sort((x, y) => y[0] - x[0]);
+  for (const [, i] of byRemainder) {
+    if (left <= 0) break;
+    if (counts[i] >= MAX_PER_ROUTE) continue;
+    counts[i]++;
+    left--;
+  }
+  return counts;
+}
+
 // ── Assembly ────────────────────────────────────────────────────────────────
 
 /** Split `n` lots into rows of at most `max`, as evenly as possible. */
@@ -650,10 +817,16 @@ function rowSizes(n: number, max: number): number[] {
   return Array.from({ length: rows }, (_, i) => Math.min(per, n - per * i)).filter((k) => k > 0);
 }
 
+export interface TownInput {
+  assets: AssetBalance[];
+  income: CategorySpending[];
+  expenses: CategorySpending[];
+  /** From getMoneyFlows() over the same period as income and expenses. */
+  flows?: MoneyFlow[];
+}
+
 export function buildWorld(
-  assets: AssetBalance[],
-  income: CategorySpending[],
-  expenses: CategorySpending[],
+  { assets, income, expenses, flows = [] }: TownInput,
   maxPerRow = MAX_PER_ROW,
 ): World {
   const buildings: Building[] = [];
@@ -772,9 +945,13 @@ export function buildWorld(
   const z0 = -depth / 2 + VERGE + LOT_D / 2 + 0.8;
 
   const roadZs: number[] = [];
+  const lotStreet = new Map<number, number>();
   rows.forEach((row, r) => {
     const z = z0 + r * ROW_PITCH;
-    row.forEach((entry, i) => entry.make((i - (row.length - 1) / 2) * pitchX, z));
+    row.forEach((entry, i) => {
+      lotStreet.set(buildings.length, r);
+      entry.make((i - (row.length - 1) / 2) * pitchX, z);
+    });
     roadZs.push(z + LOT_D / 2 + SIDEWALK + ROAD / 2);
   });
 
@@ -856,5 +1033,54 @@ export function buildWorld(
   for (const list of [blocks, terrain, clouds]) for (const b of list) b.z -= midZ;
   for (const b of buildings) b.z -= midZ;
 
-  return { buildings, blocks, terrain, clouds, halfW, halfD, radius };
+  // ── Roads and traffic ──
+  const roads: RoadGraph = {
+    streets: roadZs.map((z) => z - midZ),
+    crossX,
+    lane: ROAD / 4,
+    lots: Object.fromEntries(
+      buildings.map((b, i) => [b.id, { x: b.x, frontZ: b.z + LOT_D / 2, street: lotStreet.get(i) ?? 0 }]),
+    ),
+  };
+
+  // A category folded into "Other" sends its money to the Other lot.
+  const ids = new Set(buildings.map((b) => b.id));
+  const resolve = (id: string) => {
+    if (ids.has(id)) return id;
+    const kind = id.slice(0, id.indexOf(":"));
+    return (kind === "income" || kind === "expense") && ids.has(`${kind}:Other`) ? `${kind}:Other` : id;
+  };
+  const merged = new Map<string, MoneyFlow>();
+  for (const f of flows) {
+    const from = resolve(f.from);
+    const to = resolve(f.to);
+    const key = `${from}→${to}`;
+    const entry = merged.get(key) ?? { ...f, from, to, amount: 0 };
+    entry.amount += f.amount;
+    merged.set(key, entry);
+  }
+  const resolved = Array.from(merged.values()).sort((a, b) => b.amount - a.amount);
+
+  const byId = new Map(buildings.map((b) => [b.id, b]));
+  const drivable = resolved.flatMap((f) => {
+    const points = routePoints(roads, f.from, f.to);
+    return points ? [{ f, points }] : [];
+  });
+  const counts = allocateVehicles(drivable.map((r) => r.f.amount));
+  const routes: Route[] = drivable.map(({ f, points }, i) => {
+    const lengths = [0];
+    for (let k = 1; k < points.length; k++) {
+      lengths.push(lengths[k - 1] + Math.hypot(points[k][0] - points[k - 1][0], points[k][1] - points[k - 1][1]));
+    }
+    // Vans wear the workplace's blue, cars the store's red, transfers grey.
+    const color =
+      f.kind === "income"
+        ? (byId.get(f.from)?.color ?? TRANSFER_COLOR)
+        : f.kind === "expense"
+          ? (byId.get(f.to)?.color ?? TRANSFER_COLOR)
+          : TRANSFER_COLOR;
+    return { kind: f.kind, from: f.from, to: f.to, amount: f.amount, color, points, lengths, vehicles: counts[i] };
+  });
+
+  return { buildings, blocks, terrain, clouds, halfW, halfD, radius, roads, flows: resolved, routes };
 }
