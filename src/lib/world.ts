@@ -48,10 +48,22 @@ export interface Building {
   land?: LandProgress;
   /** PITC Payroll office only: invoices unpaid as of the day shown, oldest first. */
   unpaid?: UnpaidInvoice[];
-  /** Homes: where the name-and-balance poster hangs, on its post at the front of the lot. */
-  poster?: [number, number, number];
-  /** Workplaces, stores, payroll: where the LED name sign stands, on the roof's front edge. */
-  led?: [number, number, number];
+  /** Homes: the face of the garden signboard, where the name and balance are painted. */
+  poster?: SignPlacement;
+  /** Workplaces, stores, payroll: the band at the top of the front wall where the name letters are mounted. */
+  led?: SignPlacement;
+}
+
+/**
+ * A flat, +z-facing area on a lot where a sign's text goes: centre and the
+ * largest width/height it may fill. The scene fits the text inside it.
+ */
+export interface SignPlacement {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
 }
 
 /** A Pokémon waiting outside the payroll office: one per unpaid invoice. */
@@ -1007,6 +1019,11 @@ function buildLand(lotPut: Put, put: Put, paid: number) {
   }
 }
 
+// ── Signs ───────────────────────────────────────────────────────────────────
+
+/** A home's garden signboard, lot coordinates (unscaled): centre of the board. */
+const SIGNBOARD = { x: -1.9, z: 2.5 };
+
 // ── PITC Payroll office ─────────────────────────────────────────────────────
 
 /** Waiting spots in the payroll office's front yard, lot coordinates, nearest the door first. */
@@ -1333,8 +1350,10 @@ export function buildWorld(
         if (vacant) return buildVacant(put, roof);
         // The lot, fence and hedge stay lot-sized; only the buildings are enlarged.
         buildHome(put, enlarged(put), tier, HOUSE_WALLS[i % HOUSE_WALLS.length], roof);
-        // The post the name-and-balance poster hangs on (the poster itself is HTML).
-        put(-2.4, G, 2.6, 0.1, 0.95, 0.1, TRUNK);
+        // A wooden signboard in the front garden: two posts and a dark frame.
+        // The name and balance are painted onto its face by the scene.
+        for (const px of [-2.5, -1.3]) put(px, G, SIGNBOARD.z, 0.1, 1.0, 0.1, TRUNK);
+        put(SIGNBOARD.x, G + 0.5, SIGNBOARD.z, 1.62, 0.84, 0.08, "#6b4a2a");
       },
     })),
   );
@@ -1588,13 +1607,34 @@ export function buildWorld(
     return { kind: f.kind, from: f.from, to: f.to, amount: f.amount, color, points, lengths, vehicles: counts[i] };
   });
 
-  // Where the HTML signs go: a poster on each home's post, LED letters on
-  // the roof's front edge of every workplace, store and the payroll office.
-  for (const b of buildings) {
-    if (b.vacant) continue;
-    if (b.kind === "home") b.poster = [b.x - 2.4, G + 1.45, b.z + 2.6];
-    else if (b.kind === "income" || b.kind === "expense" || b.kind === "payroll") b.led = [b.x, b.height + 0.35, b.z + 0.1];
+  // Where the signs go. Homes: the face of the garden signboard. Workplaces,
+  // stores and the payroll office: a band across the top of the front wall,
+  // like hotel letters. The front wall is the building's biggest box (the
+  // walls() body) — the lot plate, hedges and roof slabs are all too thin
+  // to win — so each sign sits on the real facade whatever the theme.
+  const mainBox = new Map<number, Block>();
+  for (const block of blocks) {
+    if (block.building === undefined || block.sy < 0.9 || block.sx < 1) continue;
+    const best = mainBox.get(block.building);
+    if (!best || block.sx * block.sy * block.sz > best.sx * best.sy * best.sz) mainBox.set(block.building, block);
   }
+  buildings.forEach((b, i) => {
+    if (b.vacant) return;
+    if (b.kind === "home") {
+      // Just in front of the board's frame (G + 0.5 to G + 1.34, 0.08 thick).
+      b.poster = { x: b.x + SIGNBOARD.x, y: G + 0.92, z: b.z + SIGNBOARD.z + 0.05, w: 1.46, h: 0.7 };
+      return;
+    }
+    const main = mainBox.get(i);
+    if (!main || !(b.kind === "income" || b.kind === "expense" || b.kind === "payroll")) return;
+    const top = main.y + main.sy / 2;
+    // Big, like hotel letters, across the top of the facade just under the
+    // eave. They stand 0.16 proud of the wall: the shopfront sign band sticks
+    // out ~0.11 and window frames ~0.05, and anything nearer the wall is
+    // buried behind them.
+    const h = 0.62;
+    b.led = { x: main.x, y: top - h / 2 - 0.06, z: main.z + main.sz / 2 + 0.16, w: main.sx * 0.94, h };
+  });
 
   // The payroll queue: one Pokémon per unpaid invoice, oldest nearest the
   // door, facing it (-z). Two rows of six fill the yard; the panel lists the rest.
