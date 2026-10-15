@@ -2,11 +2,43 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Briefcase, House, Loader2, Store, X, type LucideIcon } from "lucide-react";
+import {
+  Briefcase,
+  Car,
+  House,
+  Landmark,
+  LandPlot,
+  Loader2,
+  Pause,
+  Play,
+  Store,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import type { Transaction } from "@/lib/types";
-import { getCategoryTotals, isInPeriod, periodLabel, type AssetBalance } from "@/lib/finance";
-import { formatCurrency, formatCurrencyPrecise } from "@/lib/format";
-import { buildWorld, nextHouse, type Building, type BuildingKind } from "@/lib/world";
+import {
+  getAssetBalancesAsOf,
+  getCategoryTotals,
+  getNetWorth,
+  getNetWorthAsOf,
+  getNetWorthOverTime,
+  isInPeriod,
+  monthLabel,
+  periodLabel,
+  withNetWorthGoal,
+  type AssetBalance,
+} from "@/lib/finance";
+import { formatCurrency, formatCurrencyPrecise, formatFullDate } from "@/lib/format";
+import { getLandProgress } from "@/lib/land";
+import {
+  buildWorld,
+  getMoneyFlows,
+  getTownRoster,
+  nextHouse,
+  type Building,
+  type BuildingKind,
+  type MoneyFlow,
+} from "@/lib/world";
 import { PeriodFilter, useFlowPeriod } from "@/components/dashboard/period-filter";
 import { PrivacyToggle } from "@/components/dashboard/privacy";
 import { cn } from "@/lib/utils";
@@ -22,17 +54,32 @@ const TownScene = dynamic(() => import("./town-scene"), {
   ),
 });
 
-const KIND_META: Record<BuildingKind, { label: string; plural: string; icon: LucideIcon; tint: string }> = {
-  home: { label: "Home", plural: "Homes", icon: House, tint: "#c0583f" },
-  income: { label: "Workplace", plural: "Income", icon: Briefcase, tint: "#2a78d6" },
-  expense: { label: "Store", plural: "Spending", icon: Store, tint: "#e34948" },
+const KIND_META: Record<BuildingKind, { label: string; icon: LucideIcon; tint: string }> = {
+  home: { label: "Home", icon: House, tint: "#c0583f" },
+  income: { label: "Workplace", icon: Briefcase, tint: "#2a78d6" },
+  expense: { label: "Store", icon: Store, tint: "#e34948" },
+  townhall: { label: "Landmark", icon: Landmark, tint: "#1e3a6e" },
+  land: { label: "Landmark", icon: LandPlot, tint: "#8a6440" },
 };
+
+const DIRECTORY: { title: string; kinds: BuildingKind[]; icon: LucideIcon; tint: string }[] = [
+  { title: "Homes", kinds: ["home"], icon: House, tint: KIND_META.home.tint },
+  { title: "Income", kinds: ["income"], icon: Briefcase, tint: KIND_META.income.tint },
+  { title: "Spending", kinds: ["expense"], icon: Store, tint: KIND_META.expense.tint },
+  { title: "Landmarks", kinds: ["townhall", "land"], icon: Landmark, tint: KIND_META.townhall.tint },
+];
+
+/** Time-lapse speed: one month per step. */
+const STEP_MS = 600;
 
 interface MoneyTownProps {
   transactions: Transaction[];
   assets: AssetBalance[];
+  /** Newest first, from the first transaction's month to now. */
   months: { value: string; label: string }[];
   initialMonth: string;
+  /** Land payment status, with DEFAULT_PAID already applied when nothing is saved. */
+  landPaid: Record<string, boolean>;
 }
 
 /** Signed effect on the account, for a home's recent-activity list. */
@@ -52,6 +99,12 @@ function pct(share: number | null) {
   return share === null ? null : `${Math.round(share * 100)}%`;
 }
 
+/** The last instant of a "YYYY-MM" month, as a local date. */
+function monthEnd(value: string): Date {
+  const [y, m] = value.split("-").map(Number);
+  return new Date(y, m, 0, 23, 59, 59, 999);
+}
+
 /** Below Tailwind's `sm`, streets hold fewer lots so the town suits a portrait canvas. */
 function useNarrowScreen() {
   const [narrow, setNarrow] = useState(false);
@@ -65,29 +118,108 @@ function useNarrowScreen() {
   return narrow;
 }
 
-export function MoneyTown({ transactions, assets, months, initialMonth }: MoneyTownProps) {
+export function MoneyTown({ transactions, assets, months, initialMonth, landPaid }: MoneyTownProps) {
   const { period, setPeriod, lastMonth } = useFlowPeriod(initialMonth);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [traffic, setTraffic] = useState(true);
   const sceneRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowScreen();
 
-  const periodRows = useMemo(() => {
+  // ── Time-lapse ──
+  // `replay` is an index into the timeline (oldest first); null means live.
+  const timeline = useMemo(() => [...months].reverse(), [months]);
+  const last = timeline.length - 1;
+  const [replay, setReplay] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+
+  useEffect(() => {
+    if (!playing) return;
+    const id = window.setInterval(() => setReplay((i) => Math.min(last, (i ?? -1) + 1)), STEP_MS);
+    return () => window.clearInterval(id);
+  }, [playing, last]);
+  // Stop on the last month rather than looping.
+  useEffect(() => {
+    if (playing && replay === last) setPlaying(false);
+  }, [playing, replay, last]);
+
+  const play = () => {
+    if (replay === null || replay >= last) setReplay(0);
+    setPlaying(true);
+  };
+  const pause = () => setPlaying(false);
+  const backToLive = () => {
+    setPlaying(false);
+    setReplay(null);
+  };
+
+  // Lots the time-lapse lays out, from the whole history, so nothing moves month to month.
+  const roster = useMemo(() => getTownRoster(transactions), [transactions]);
+  const goals = useMemo(() => {
+    const series = withNetWorthGoal(getNetWorthOverTime(transactions, new Date()));
+    return new Map(series.map((p) => [p.label, p.goal ?? null]));
+  }, [transactions]);
+
+  // Everything the town shows, live (the period filter) or as of a replayed month.
+  const view = useMemo(() => {
     const now = new Date();
-    return transactions.filter((t) => (t.type === "Income" || t.type === "Expense") && isInPeriod(t, period, now));
-  }, [transactions, period]);
+    if (replay === null) {
+      const flowRows = transactions.filter((t) => isInPeriod(t, period, now));
+      return {
+        label: periodLabel(period, now),
+        flowRows,
+        assets,
+        asOf: null as Date | null,
+        civic: {
+          netWorth: getNetWorth(transactions),
+          goal: goals.get(monthLabel(now.getFullYear(), now.getMonth())) ?? null,
+          land: getLandProgress(landPaid),
+        },
+      };
+    }
+    const month = timeline[replay].value;
+    const [y, m] = month.split("-").map(Number);
+    const end = monthEnd(month);
+    return {
+      label: monthLabel(y, m - 1),
+      flowRows: transactions.filter((t) => isInPeriod(t, { kind: "month", month }, now)),
+      assets: getAssetBalancesAsOf(transactions, end),
+      asOf: end,
+      civic: {
+        netWorth: getNetWorthAsOf(transactions, end),
+        goal: goals.get(monthLabel(y, m - 1)) ?? null,
+        land: getLandProgress(landPaid, end),
+      },
+    };
+  }, [replay, timeline, transactions, period, assets, goals, landPaid]);
+
+  // Transfers too: they don't count as income or spending, but they do drive.
+  const periodRows = useMemo(
+    () => view.flowRows.filter((t) => t.type === "Income" || t.type === "Expense"),
+    [view.flowRows],
+  );
 
   const { world, totals } = useMemo(() => {
     const income = getCategoryTotals(periodRows, "Income");
     const expenses = getCategoryTotals(periodRows, "Expense");
     return {
-      world: buildWorld(assets, income, expenses, narrow ? 3 : undefined),
+      world: buildWorld(
+        {
+          assets: view.assets,
+          income,
+          expenses,
+          flows: getMoneyFlows(view.flowRows),
+          civic: view.civic,
+          roster: replay === null ? undefined : roster,
+        },
+        narrow ? 3 : undefined,
+      ),
       totals: {
         income: income.reduce((sum, c) => sum + c.amount, 0),
         expense: expenses.reduce((sum, c) => sum + c.amount, 0),
-        homes: assets.reduce((sum, a) => sum + a.balance, 0),
+        homes: view.assets.reduce((sum, a) => sum + a.balance, 0),
       },
     };
-  }, [assets, periodRows, narrow]);
+  }, [view, periodRows, roster, replay, narrow]);
 
   // A period without that category simply closes the panel.
   const selected = world.buildings.find((b) => b.id === selectedId) ?? null;
@@ -98,8 +230,9 @@ export function MoneyTown({ transactions, assets, months, initialMonth }: MoneyT
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const label = periodLabel(period);
+  const label = view.label;
   const hasFlow = totals.income > 0 || totals.expense > 0;
+  const replaying = replay !== null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -110,18 +243,82 @@ export function MoneyTown({ transactions, assets, months, initialMonth }: MoneyT
             Each account is a home — the bigger the balance, the nicer the house. Workplaces earn your income; stores are where it goes.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <PeriodFilter value={period} onChange={setPeriod} months={months} lastMonth={lastMonth} />
+        <div className="flex flex-wrap items-center gap-2">
+          {replaying ? (
+            // The time-lapse overrides the period filter while it's on.
+            <span className="flex h-7 items-center rounded-lg bg-[var(--gridline)] px-2.5 text-xs font-semibold text-[var(--text-primary)]">
+              Replaying: {label}
+            </span>
+          ) : (
+            <PeriodFilter value={period} onChange={setPeriod} months={months} lastMonth={lastMonth} />
+          )}
+          <button
+            onClick={() => setTraffic(!traffic)}
+            aria-pressed={traffic}
+            title={traffic ? "Stop traffic" : "Show traffic"}
+            className={cn(
+              "flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors",
+              traffic
+                ? "border-transparent bg-[var(--text-primary)] text-white"
+                : "border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--text-muted)] hover:text-[var(--text-secondary)]",
+            )}
+          >
+            <Car size={13} />
+            Traffic {traffic ? "on" : "off"}
+          </button>
           <PrivacyToggle variant="light" />
         </div>
       </header>
 
+      <div className="flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 shadow-[var(--shadow-card)]">
+        <button
+          onClick={playing ? pause : play}
+          aria-label={playing ? "Pause time-lapse" : "Play time-lapse"}
+          disabled={timeline.length < 2}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--text-primary)] text-white transition-opacity disabled:opacity-40"
+        >
+          {playing ? <Pause size={14} /> : <Play size={14} className="ml-0.5" />}
+        </button>
+        <input
+          type="range"
+          min={0}
+          max={Math.max(0, last)}
+          value={replay ?? Math.max(0, last)}
+          onChange={(e) => {
+            // Dragging takes over from playback.
+            setPlaying(false);
+            setReplay(Number(e.target.value));
+          }}
+          aria-label="Time-lapse month"
+          className="min-w-0 flex-1 accent-[var(--text-primary)]"
+        />
+        <span className="w-[4.5rem] shrink-0 text-right text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
+          {replaying ? label : "Time-lapse"}
+        </span>
+        {replaying && (
+          <button
+            onClick={backToLive}
+            className="shrink-0 rounded-lg border border-[var(--border-hairline)] px-2 py-1 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            Live
+          </button>
+        )}
+      </div>
+
       <div
         ref={sceneRef}
-        className="relative h-[58vh] min-h-[400px] overflow-hidden rounded-2xl border border-[var(--border-hairline)] shadow-[var(--shadow-card)] lg:h-[calc(100dvh-170px)] lg:min-h-[560px]"
+        // Tapping the scene pauses the time-lapse (and can still select a lot).
+        onPointerDown={() => playing && pause()}
+        className="relative h-[58vh] min-h-[400px] overflow-hidden rounded-2xl border border-[var(--border-hairline)] shadow-[var(--shadow-card)] lg:h-[calc(100dvh-220px)] lg:min-h-[540px]"
         style={{ background: "linear-gradient(180deg, #cfe6fb 0%, #e9f3fc 55%, #f7fafd 100%)" }}
       >
-        <TownScene world={world} selectedId={selectedId} onSelect={setSelectedId} />
+        <TownScene
+          world={world}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          traffic={traffic}
+          animate={!replaying}
+        />
 
         <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap gap-1.5 pr-3">
           <Chip label={`Income · ${label}`} value={totals.income} color={KIND_META.income.tint} />
@@ -129,7 +326,7 @@ export function MoneyTown({ transactions, assets, months, initialMonth }: MoneyT
           <Chip label="Balances" value={totals.homes} color={KIND_META.home.tint} />
         </div>
 
-        {!hasFlow && (
+        {!hasFlow && !replaying && (
           <p className="pointer-events-none absolute inset-x-0 bottom-4 mx-auto w-fit rounded-full bg-white/85 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] shadow-sm backdrop-blur">
             No income or spending in {label} — only the homes are standing.
           </p>
@@ -138,9 +335,11 @@ export function MoneyTown({ transactions, assets, months, initialMonth }: MoneyT
         {selected && (
           <BuildingPanel
             building={selected}
+            flows={world.flows}
             transactions={transactions}
             periodRows={periodRows}
             periodLabel={label}
+            asOf={view.asOf}
             onClose={() => setSelectedId(null)}
           />
         )}
@@ -171,21 +370,142 @@ function Chip({ label, value, color }: { label: string; value: number; color: st
 
 interface BuildingPanelProps {
   building: Building;
+  flows: MoneyFlow[];
   transactions: Transaction[];
   periodRows: Transaction[];
   periodLabel: string;
+  /** Time-lapse: the end of the replayed month; a home's history stops there. */
+  asOf: Date | null;
   onClose: () => void;
 }
 
+/** "income:Salary" → "Salary". */
+function nameOf(id: string) {
+  return id.slice(id.indexOf(":") + 1);
+}
+
+/**
+ * Where this lot's money came from and went, worded from its side of the
+ * street: a home has money "From Salary" and "To Food", a store is "Paid
+ * from RCBC", a workplace "Paid into RCBC".
+ */
+function moneyFlowRows(building: Building, flows: MoneyFlow[]): { label: string; amount: number }[] {
+  const incoming = flows.filter((f) => f.to === building.id);
+  const outgoing = flows.filter((f) => f.from === building.id);
+  if (building.kind === "home") {
+    return [
+      ...incoming.map((f) => ({ label: `From ${nameOf(f.from)}`, amount: f.amount })),
+      ...outgoing.map((f) => ({ label: `To ${nameOf(f.to)}`, amount: f.amount })),
+    ];
+  }
+  if (building.kind === "expense") return incoming.map((f) => ({ label: `Paid from ${nameOf(f.from)}`, amount: f.amount }));
+  if (building.kind === "income") return outgoing.map((f) => ({ label: `Paid into ${nameOf(f.to)}`, amount: f.amount }));
+  return [];
+}
+
+/** A label/value row; `value` is a currency amount and is masked in privacy mode. */
+function Stat({ label, value, tone }: { label: string; value: number; tone?: "good" | "bad" }) {
+  return (
+    <li className="flex items-center gap-2 text-sm">
+      <span className="min-w-0 flex-1 text-[var(--text-secondary)]">{label}</span>
+      <span
+        className={cn(
+          "amount shrink-0 font-semibold tabular-nums",
+          tone === "good" ? "text-[var(--status-good-text)]" : tone === "bad" ? "text-[var(--status-critical)]" : "text-[var(--text-primary)]",
+        )}
+      >
+        {formatCurrency(value)}
+      </span>
+    </li>
+  );
+}
+
+function ProgressBar({ share, color }: { share: number; color: string }) {
+  return (
+    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--gridline)]">
+      <div className="h-full rounded-full" style={{ width: `${Math.min(1, Math.max(0, share)) * 100}%`, background: color }} />
+    </div>
+  );
+}
+
+function TownHallDetails({ building }: { building: Building }) {
+  const goal = building.goal ?? null;
+  const reached = goal && goal > 0 ? building.amount / goal : null;
+  return (
+    <>
+      <p className="text-xs text-[var(--text-muted)]">Net worth</p>
+      <p className="amount text-2xl font-semibold tabular-nums text-[var(--text-primary)]">{formatCurrency(building.amount)}</p>
+      {goal === null ? (
+        <p className="mt-3 rounded-lg bg-[var(--gridline)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+          No net-worth goal for this month — the flag flies white.
+        </p>
+      ) : (
+        <>
+          <ProgressBar share={reached ?? 0} color={reached !== null && reached >= 1 ? "#2e9e5b" : "#2a78d6"} />
+          <ul className="mt-3 flex flex-col gap-1.5">
+            <Stat label="Goal" value={goal} />
+            {building.amount >= goal ? (
+              <Stat label="Ahead of goal by" value={building.amount - goal} tone="good" />
+            ) : (
+              <Stat label="Gap to goal" value={goal - building.amount} tone="bad" />
+            )}
+            <li className="flex items-center gap-2 text-sm">
+              <span className="min-w-0 flex-1 text-[var(--text-secondary)]">Reached</span>
+              <span className="shrink-0 font-semibold tabular-nums text-[var(--text-primary)]">
+                {reached === null ? "—" : `${Math.round(reached * 100)}%`}
+              </span>
+            </li>
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
+function LandDetails({ building }: { building: Building }) {
+  const land = building.land;
+  if (!land) return null;
+  return (
+    <>
+      <p className="text-xs text-[var(--text-muted)]">Payments made</p>
+      <p className="text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
+        {land.paidCount} <span className="text-base font-medium text-[var(--text-muted)]">of {land.total}</span>
+      </p>
+      <ProgressBar share={land.paidCount / land.total} color={building.color} />
+      <ul className="mt-3 flex flex-col gap-1.5">
+        <li className="flex items-center gap-2 text-sm">
+          <span className="min-w-0 flex-1 text-[var(--text-secondary)]">Paid</span>
+          <span className="shrink-0 tabular-nums text-[var(--text-muted)]">
+            <span className="amount font-semibold text-[var(--text-primary)]">{formatCurrency(land.paidAmount)}</span> of{" "}
+            <span className="amount">{formatCurrency(land.payable)}</span>
+          </span>
+        </li>
+        <li className="flex items-center gap-2 text-sm">
+          <span className="min-w-0 flex-1 text-[var(--text-secondary)]">Next due</span>
+          <span className="shrink-0 font-semibold text-[var(--text-primary)]">
+            {land.nextDue ? formatFullDate(land.nextDue) : "Fully paid"}
+          </span>
+        </li>
+      </ul>
+    </>
+  );
+}
+
 /** Side panel on desktop, bottom sheet on a phone — both over the scene. */
-function BuildingPanel({ building, transactions, periodRows, periodLabel, onClose }: BuildingPanelProps) {
+function BuildingPanel({ building, flows, transactions, periodRows, periodLabel, asOf, onClose }: BuildingPanelProps) {
   const meta = KIND_META[building.kind];
   const Icon = meta.icon;
+  const flowRows = useMemo(() => moneyFlowRows(building, flows), [building, flows]);
+  const civic = building.kind === "townhall" || building.kind === "land";
 
   const recent = useMemo(() => {
     if (building.kind === "home") {
-      return transactions.filter((t) => t.asset === building.name).sort(newestFirst).slice(0, 6);
+      return transactions
+        .filter((t) => t.asset === building.name && (!asOf || (t.date !== null && t.date <= asOf)))
+        .sort(newestFirst)
+        .slice(0, 6);
     }
+    if (building.kind !== "income" && building.kind !== "expense") return [];
     const type = building.kind === "income" ? "Income" : "Expense";
     // "Other" stands for the categories it folded, which are its subs.
     const names =
@@ -196,10 +516,10 @@ function BuildingPanel({ building, transactions, periodRows, periodLabel, onClos
       .filter((t) => t.type === type && names.has(t.category || "Uncategorized"))
       .sort(newestFirst)
       .slice(0, building.subs.length > 0 ? 4 : 6);
-  }, [building, transactions, periodRows]);
+  }, [building, transactions, periodRows, asOf]);
 
   const share = pct(building.share);
-  const upgrade = building.kind === "home" ? nextHouse(building.amount) : null;
+  const upgrade = building.kind === "home" && !building.vacant ? nextHouse(building.amount) : null;
   const shareOf =
     building.kind === "home" ? "of positive balances" : building.kind === "income" ? `of ${periodLabel} income` : `of ${periodLabel} spending`;
 
@@ -216,7 +536,9 @@ function BuildingPanel({ building, transactions, periodRows, periodLabel, onClos
           <Icon size={17} strokeWidth={2.25} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{meta.label} · {building.style}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+            {meta.label} · {building.style}
+          </p>
           <h2 className="truncate text-base font-semibold text-[var(--text-primary)]">{building.name}</h2>
         </div>
         <button
@@ -229,33 +551,56 @@ function BuildingPanel({ building, transactions, periodRows, periodLabel, onClos
       </div>
 
       <div className="overflow-y-auto px-4 py-3">
-        <div className="flex items-baseline justify-between gap-2">
-          <span
-            className={cn(
-              "amount text-2xl font-semibold tabular-nums",
-              building.amount < 0 ? "text-[var(--status-critical)]" : "text-[var(--text-primary)]",
+        {building.kind === "townhall" ? (
+          <TownHallDetails building={building} />
+        ) : building.kind === "land" ? (
+          <LandDetails building={building} />
+        ) : (
+          <>
+            <div className="flex items-baseline justify-between gap-2">
+              <span
+                className={cn(
+                  "amount text-2xl font-semibold tabular-nums",
+                  building.amount < 0 ? "text-[var(--status-critical)]" : "text-[var(--text-primary)]",
+                )}
+              >
+                {formatCurrency(building.amount)}
+              </span>
+              {share ? (
+                <span className="text-xs text-[var(--text-muted)]">
+                  <span className="font-semibold text-[var(--text-secondary)]">{share}</span> {shareOf}
+                </span>
+              ) : building.kind === "home" && building.amount < 0 ? (
+                <span className="text-xs text-[var(--text-muted)]">Owed</span>
+              ) : null}
+            </div>
+            {building.share !== null && <ProgressBar share={building.share} color={building.color} />}
+            {building.vacant && (
+              <p className="mt-3 rounded-lg bg-[var(--gridline)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                Nothing here in {periodLabel} — the lot is kept so the street doesn&apos;t shift.
+              </p>
             )}
-          >
-            {formatCurrency(building.amount)}
-          </span>
-          {share ? (
-            <span className="text-xs text-[var(--text-muted)]">
-              <span className="font-semibold text-[var(--text-secondary)]">{share}</span> {shareOf}
-            </span>
-          ) : building.kind === "home" && building.amount < 0 ? (
-            <span className="text-xs text-[var(--text-muted)]">Owed</span>
-          ) : null}
-        </div>
-        {building.share !== null && (
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--gridline)]">
-            <div className="h-full rounded-full" style={{ width: `${building.share * 100}%`, background: building.color }} />
-          </div>
+            {upgrade && (
+              <p className="mt-3 rounded-lg bg-[var(--gridline)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+                {building.amount < 0 ? "Back to a shack at " : `Upgrades to a ${upgrade.label.toLowerCase()} at `}
+                <span className="amount font-semibold text-[var(--text-primary)]">{formatCurrency(upgrade.min)}</span>
+              </p>
+            )}
+          </>
         )}
-        {upgrade && (
-          <p className="mt-3 rounded-lg bg-[var(--gridline)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-            {building.amount < 0 ? "Back to a shack at " : `Upgrades to a ${upgrade.label.toLowerCase()} at `}
-            <span className="amount font-semibold text-[var(--text-primary)]">{formatCurrency(upgrade.min)}</span>
-          </p>
+
+        {flowRows.length > 0 && (
+          <section className="mt-4">
+            <h3 className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">Money flow · {periodLabel}</h3>
+            <ul className="flex flex-col gap-1.5">
+              {flowRows.map((row) => (
+                <li key={row.label} className="flex items-center gap-2 text-sm">
+                  <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{row.label}</span>
+                  <span className="amount shrink-0 tabular-nums text-[var(--text-secondary)]">{formatCurrency(row.amount)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
 
         {building.subs.length > 0 && (
@@ -277,43 +622,45 @@ function BuildingPanel({ building, transactions, periodRows, periodLabel, onClos
           </section>
         )}
 
-        <section className="mt-4">
-          <h3 className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">Recent transactions</h3>
-          {recent.length === 0 ? (
-            <p className="text-sm text-[var(--text-muted)]">Nothing yet.</p>
-          ) : (
-            <ul className="flex flex-col divide-y divide-[var(--border-hairline)]">
-              {recent.map((t, i) => {
-                const value = building.kind === "home" ? signed(t) : Math.abs(t.amount);
-                return (
-                  <li key={`${t.index}-${i}`} className="flex items-center gap-2 py-1.5 text-sm">
-                    <span className="w-12 shrink-0 text-xs tabular-nums text-[var(--text-muted)]">{shortDate(t.date)}</span>
-                    <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">
-                      {t.description || t.subCategory || t.category || t.type}
-                    </span>
-                    <span
-                      className={cn(
-                        "amount shrink-0 tabular-nums",
-                        building.kind === "home" && value > 0 && "text-[var(--status-good)]",
-                        building.kind === "home" && value < 0 && "text-[var(--status-critical)]",
-                        building.kind !== "home" && "text-[var(--text-secondary)]",
-                      )}
-                    >
-                      {building.kind === "home" && value > 0 ? "+" : ""}
-                      {formatCurrencyPrecise(value)}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
+        {!civic && (
+          <section className="mt-4">
+            <h3 className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">Recent transactions</h3>
+            {recent.length === 0 ? (
+              <p className="text-sm text-[var(--text-muted)]">Nothing yet.</p>
+            ) : (
+              <ul className="flex flex-col divide-y divide-[var(--border-hairline)]">
+                {recent.map((t, i) => {
+                  const value = building.kind === "home" ? signed(t) : Math.abs(t.amount);
+                  return (
+                    <li key={`${t.index}-${i}`} className="flex items-center gap-2 py-1.5 text-sm">
+                      <span className="w-12 shrink-0 text-xs tabular-nums text-[var(--text-muted)]">{shortDate(t.date)}</span>
+                      <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">
+                        {t.description || t.subCategory || t.category || t.type}
+                      </span>
+                      <span
+                        className={cn(
+                          "amount shrink-0 tabular-nums",
+                          building.kind === "home" && value > 0 && "text-[var(--status-good)]",
+                          building.kind === "home" && value < 0 && "text-[var(--status-critical)]",
+                          building.kind !== "home" && "text-[var(--text-secondary)]",
+                        )}
+                      >
+                        {building.kind === "home" && value > 0 ? "+" : ""}
+                        {formatCurrencyPrecise(value)}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        )}
       </div>
     </aside>
   );
 }
 
-/** Every building as a plain button — the same selection without needing to find it in 3D. */
+/** Every lot as a plain button — the same selection without needing to find it in 3D. */
 function Directory({
   buildings,
   selectedId,
@@ -323,21 +670,18 @@ function Directory({
   selectedId: string | null;
   onSelect: (id: string) => void;
 }) {
-  const kinds: BuildingKind[] = ["home", "income", "expense"];
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-      {kinds.map((kind) => {
-        const meta = KIND_META[kind];
-        const Icon = meta.icon;
-        const items = buildings.filter((b) => b.kind === kind);
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+      {DIRECTORY.map(({ title, kinds, icon: Icon, tint }) => {
+        const items = buildings.filter((b) => kinds.includes(b.kind));
         return (
           <section
-            key={kind}
+            key={title}
             className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-4 py-3 shadow-[var(--shadow-card)]"
           >
             <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-              <Icon size={15} style={{ color: meta.tint }} />
-              {meta.plural}
+              <Icon size={15} style={{ color: tint }} />
+              {title}
             </h2>
             {items.length === 0 ? (
               <p className="py-2 text-sm text-[var(--text-muted)]">None this period.</p>
@@ -351,13 +695,20 @@ function Directory({
                       className={cn(
                         "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-[var(--gridline)]",
                         b.id === selectedId && "bg-[var(--gridline)]",
+                        b.vacant && "opacity-60",
                       )}
                     >
                       <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: b.color }} />
                       <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{b.name}</span>
-                      <span className="amount shrink-0 tabular-nums text-[var(--text-secondary)]">
-                        {formatCurrency(b.amount)}
-                      </span>
+                      {b.kind === "land" && b.land ? (
+                        <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">
+                          {b.land.paidCount}/{b.land.total} paid
+                        </span>
+                      ) : (
+                        <span className="amount shrink-0 tabular-nums text-[var(--text-secondary)]">
+                          {formatCurrency(b.amount)}
+                        </span>
+                      )}
                     </button>
                   </li>
                 ))}
