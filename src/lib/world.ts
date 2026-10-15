@@ -11,14 +11,17 @@
  */
 import {
   condenseCategories,
+  getAssetBalances,
+  getCategoryTotals,
   type AssetBalance,
   type CategorySpending,
   type SubCategoryAmount,
 } from "@/lib/finance";
+import type { LandProgress } from "@/lib/land";
 import { CATEGORY_PALETTES } from "@/lib/insights-colors";
 import type { Transaction } from "@/lib/types";
 
-export type BuildingKind = "home" | "income" | "expense";
+export type BuildingKind = "home" | "income" | "expense" | "townhall" | "land";
 
 export interface Building {
   id: string;
@@ -36,6 +39,12 @@ export interface Building {
   z: number;
   /** Top of the tallest part, for the floating label. */
   height: number;
+  /** An empty lot in the time-lapse: this account or category had nothing that month. */
+  vacant?: boolean;
+  /** Town hall only: this month's net-worth goal, if one was set. */
+  goal?: number | null;
+  /** Land plot only. */
+  land?: LandProgress;
 }
 
 /** One box. Position is the box's centre. `building` indexes `World.buildings`; scenery has none. */
@@ -125,6 +134,37 @@ export function houseTier(balance: number): number {
   let tier = 1;
   for (let i = 1; i < HOUSE_TIERS.length; i++) if (balance >= HOUSE_TIERS[i].min) tier = i;
   return tier;
+}
+
+/**
+ * The town hall grows with net worth, on the same fixed-peso idea as houses:
+ * a step means the same amount of money whichever month you look at.
+ */
+export const TOWN_HALL_TIERS = [
+  { min: -Infinity, label: "Shed" }, // net worth below zero
+  { min: 0, label: "Village hall" },
+  { min: 100_000, label: "Town hall" },
+  { min: 500_000, label: "City hall" },
+  { min: 1_000_000, label: "Capitol" },
+  { min: 5_000_000, label: "Grand capitol" },
+] as const;
+
+export function townHallTier(netWorth: number): number {
+  if (netWorth < 0) return 0;
+  let tier = 1;
+  for (let i = 1; i < TOWN_HALL_TIERS.length; i++) if (netWorth >= TOWN_HALL_TIERS[i].min) tier = i;
+  return tier;
+}
+
+/** What the land plot looks like after `paid` of the 17 payments. */
+export function landStage(paid: number): string {
+  if (paid <= 0) return "For sale";
+  if (paid === 1) return "Surveyed";
+  if (paid <= 7) return "Fencing";
+  if (paid <= 10) return "Foundation";
+  if (paid <= 14) return "Walls going up";
+  if (paid <= 16) return "Roofing";
+  return "Finished house";
 }
 
 /** The next house up and what it takes, or null at the top (or in debt, where the goal is ₱0). */
@@ -681,6 +721,162 @@ function themeFor(category: string, kind: "income" | "expense"): Theme {
   return THEMES[hit ? hit[1] : kind === "income" ? "factory" : "store"];
 }
 
+// ── Vacant lots, town hall, land plot ───────────────────────────────────────
+
+/** A small post-and-board sign near the front of a lot. */
+function lotSign(put: Put, dx: number, dz: number, band: string) {
+  put(dx, G, dz, 0.08, 0.9, 0.08, "#8a6440");
+  put(dx, G + 0.55, dz + 0.05, 0.9, 0.5, 0.06, WHITE);
+  put(dx, G + 0.62, dz + 0.09, 0.7, 0.14, 0.02, band);
+}
+
+/** Time-lapse only: nothing here this month, but the lot keeps its place. */
+function buildVacant(put: Put, band: string) {
+  lot(put, DIRT_LOT);
+  lotSign(put, 1.6, 1.9, band);
+  put(-1.4, G, -1.2, 0.5, 0.25, 0.4, "#c9b48a");
+  put(0.6, G, -1.8, 0.35, 0.18, 0.3, "#c9b48a");
+}
+
+/**
+ * Town hall on a paved plaza, sized by net-worth tier, with a flag that
+ * climbs its pole as net worth closes on this month's goal.
+ */
+function buildTownHall(lotPut: Put, put: Put, tier: number, progress: number | null) {
+  lot(lotPut, "#e7e1d3");
+  for (const [x, z] of [[-1.6, 2.4], [1.6, 2.4]]) {
+    lotPut(x, G, z, 1.0, 0.2, 0.35, "#a07650");
+    lotPut(x, G + 0.2, z - 0.15, 1.0, 0.25, 0.06, "#a07650");
+  }
+  const stone = "#f3ecdc";
+  const roof = "#4a6f9c";
+  const z = -0.9;
+  switch (tier) {
+    case 0:
+      put(0, G, z, 2.0, 1.2, 1.6, "#b9ada0");
+      gable(put, 0, G + 1.2, z, 2.0, 1.6, "#8b939c", 2);
+      door(put, 0, z + 0.83);
+      break;
+    case 1:
+      put(0, G, z, 3.0, 1.8, 2.2, stone);
+      gable(put, 0, G + 1.8, z, 3.0, 2.2, "#b8473a", 3);
+      windows(put, 0, z + 1.13, 3.0, G + 0.1, G + 1.7, WINDOW, true);
+      door(put, 0, z + 1.13);
+      break;
+    case 2: {
+      put(0, G, z, 3.4, 2.6, 2.4, stone);
+      gable(put, 0, G + 2.6, z, 3.4, 2.4, roof, 3);
+      windows(put, 0, z + 1.23, 3.4, G + 0.1, G + 2.5, WINDOW, true);
+      door(put, 0, z + 1.23);
+      // Clock tower.
+      put(0, G + 2.6, z, 1.0, 1.6, 1.0, stone);
+      put(0, G + 3.5, z + 0.52, 0.55, 0.55, 0.04, WHITE);
+      put(0, G + 3.75, z + 0.55, 0.06, 0.25, 0.02, "#2f2f35");
+      gable(put, 0, G + 4.2, z, 1.0, 1.0, roof, 3);
+      break;
+    }
+    default: {
+      // City hall and up: columns, a dome; capitols add wings, the grandest towers.
+      const w = tier >= 4 ? 2.6 : 3.6;
+      const h = tier >= 4 ? 3.4 : 3.0;
+      put(0, G, z, w, h, 2.4, stone);
+      put(0, G + h, z, w + 0.2, 0.2, 2.6, "#e2d8c3");
+      windows(put, 0, z + 1.23, w, G + 1.0, G + h - 0.1);
+      put(0, G + 0.3 + 2.2, z + 1.65, w, 0.25, 0.9, WHITE);
+      const cols = tier >= 4 ? 4 : 5;
+      for (let i = 0; i < cols; i++) put(-w / 2 + 0.25 + ((w - 0.5) / (cols - 1)) * i, G, z + 1.9, 0.2, 2.5, 0.2, WHITE);
+      put(0, G, z + 1.5, w, 0.3, 1.0, "#e2d8c3");
+      door(put, 0, z + 1.23, tier >= 4 ? GOLD : DOOR);
+      const dome = tier >= 4 ? GOLD : "#9fb7d1";
+      [1.8, 1.3, 0.8, 0.35].forEach((s, k) => put(0, G + h + 0.2 + k * 0.32, z, s, 0.32, s, k === 3 ? GOLD : dome));
+      if (tier >= 4) {
+        for (const side of [-1, 1]) {
+          put(side * 1.95, G, z + 0.1, 1.2, 2.4, 2.0, stone);
+          put(side * 1.95, G + 2.4, z + 0.1, 1.35, 0.18, 2.15, "#e2d8c3");
+          windows(put, side * 1.95, z + 1.13, 1.2, G + 0.1, G + 2.3);
+        }
+      }
+      if (tier >= 5) {
+        for (const side of [-1, 1]) {
+          put(side * 1.95, G + 2.6, z + 0.1, 0.7, 1.4, 0.7, stone);
+          put(side * 1.95, G + 4.0, z + 0.1, 0.4, 0.4, 0.4, GOLD);
+        }
+      }
+    }
+  }
+  // Flagpole: the flag sits as high as you are towards this month's goal.
+  // Green once reached; plain white when no goal exists for the month.
+  const pole = 3.4;
+  lotPut(-2.6, G, 1.9, 0.09, pole, 0.09, "#c9ccd1");
+  lotPut(-2.6, G + pole, 1.9, 0.16, 0.16, 0.16, GOLD);
+  const p = progress === null ? 1 : Math.max(0, Math.min(1, progress));
+  const flag = progress === null ? WHITE : p >= 1 ? "#2e9e5b" : "#2a78d6";
+  lotPut(-2.22, G + 0.3 + p * (pole - 0.8), 1.9, 0.66, 0.44, 0.04, flag);
+}
+
+/**
+ * The land purchase builds up one stage per paid payment: a survey, six
+ * fence sections, foundation, walls, roof, and a finished house on the 17th.
+ */
+function buildLand(lotPut: Put, put: Put, paid: number) {
+  lot(lotPut, paid >= 17 ? LAWN : DIRT_LOT);
+  if (paid <= 0) {
+    lotSign(lotPut, 1.8, 2.0, "#d03b3b");
+    return;
+  }
+  lotSign(lotPut, 1.8, 2.0, "#2e9e5b");
+  // Survey stakes at the corners.
+  for (const [x, z] of [[-2.9, -2.6], [2.9, -2.6], [-2.9, 2.6], [2.9, 2.6]]) {
+    lotPut(x, G, z, 0.1, 0.5, 0.1, "#c79a6b");
+    lotPut(x, G + 0.5, z, 0.14, 0.12, 0.14, "#f2994a");
+  }
+
+  // Six fence sections, one per payment from the 2nd to the 7th.
+  const hw = LOT_W / 2 - 0.1;
+  const hd = LOT_D / 2 - 0.1;
+  const sections: [number, number, number, number][] = [
+    [-hw / 2, -hd, hw, 0.06],
+    [hw / 2, -hd, hw, 0.06],
+    [-hw, 0, 0.06, LOT_D - 0.2],
+    [hw, 0, 0.06, LOT_D - 0.2],
+    [-(hw + 0.6) / 2, hd, hw - 0.6, 0.06],
+    [(hw + 0.6) / 2, hd, hw - 0.6, 0.06],
+  ];
+  sections.slice(0, Math.min(6, paid - 1)).forEach(([x, z, sx, sz]) => {
+    lotPut(x, G + 0.28, z, sx, 0.08, sz, FENCE);
+    const long = sx > sz;
+    const n = 4;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n - 0.5;
+      lotPut(long ? x + t * sx : x, G, long ? z : z + t * sz, 0.1, 0.45, 0.1, FENCE);
+    }
+  });
+
+  const z = -0.8;
+  const w = 3.2;
+  const d = 2.6;
+  if (paid >= 8) put(0, G, z, w + 0.3, 0.1 * Math.min(3, paid - 7), d + 0.3, "#b7b2a8");
+  const floor = G + 0.3;
+  if (paid >= 11) {
+    const h = 2.0 * Math.min(1, (paid - 10) / 4);
+    const wall = "#fbe8c8";
+    put(0, floor, z - d / 2 + 0.1, w, h, 0.2, wall);
+    put(-w / 2 + 0.1, floor, z, 0.2, h, d, wall);
+    put(w / 2 - 0.1, floor, z, 0.2, h, d, wall);
+    // Front wall in two pieces either side of the door gap.
+    put(-w / 4 - 0.2, floor, z + d / 2 - 0.1, w / 2 - 0.4, h, 0.2, wall);
+    put(w / 4 + 0.2, floor, z + d / 2 - 0.1, w / 2 - 0.4, h, 0.2, wall);
+  }
+  if (paid >= 15) gable(put, 0, floor + 2.0, z, w, d, "#c0583f", paid >= 16 ? 4 : 2);
+  if (paid >= 17) {
+    door(put, 0, z + d / 2 - 0.02);
+    for (const x of [-0.95, 0.95]) put(x, floor + 0.7, z + d / 2 + 0.01, 0.45, 0.42, 0.06, WINDOW);
+    put(1.0, floor + 2.0, z - 0.5, 0.35, 1.1, 0.35, "#9a8f84");
+    tree(put, -2.2, 1.6, 0.9, 11);
+    path(lotPut, 0, (z + d / 2) * CONTENT_SCALE);
+  }
+}
+
 // ── Money flows and routes ──────────────────────────────────────────────────
 
 /** Vehicles on screen at once, across every route — the phone's frame budget. */
@@ -817,29 +1013,77 @@ function rowSizes(n: number, max: number): number[] {
   return Array.from({ length: rows }, (_, i) => Math.min(per, n - per * i)).filter((k) => k > 0);
 }
 
+/**
+ * Every lot the town will ever need, in a fixed order — the time-lapse lays
+ * out this, not one month's data, so lots never move between months. Built
+ * from the whole history: every account ever used, and the categories
+ * condensed by all-time totals (the tail folded into a permanent "Other").
+ */
+export interface TownRoster {
+  accounts: string[];
+  income: string[];
+  expenses: string[];
+}
+
+export function getTownRoster(transactions: Transaction[]): TownRoster {
+  return {
+    accounts: getAssetBalances(transactions).map((a) => a.asset),
+    income: condenseCategories(getCategoryTotals(transactions, "Income"), MAX_INCOME).map((c) => c.category),
+    expenses: condenseCategories(getCategoryTotals(transactions, "Expense"), MAX_EXPENSE).map((c) => c.category),
+  };
+}
+
+/**
+ * One period's totals laid onto the roster: same names, same order, zero
+ * where nothing happened. Categories the roster folded go to its "Other".
+ */
+function fitToRoster(totals: CategorySpending[], names: string[]): CategorySpending[] {
+  const own = new Set(names.filter((n) => n !== "Other"));
+  const byName = new Map(totals.filter((c) => own.has(c.category)).map((c) => [c.category, c]));
+  const folded = totals.filter((c) => !own.has(c.category));
+  return names.map((name) => {
+    if (name === "Other") {
+      return {
+        category: "Other",
+        amount: folded.reduce((sum, c) => sum + c.amount, 0),
+        subs: folded.map((c) => ({ name: c.category, amount: c.amount })),
+      };
+    }
+    return byName.get(name) ?? { category: name, amount: 0, subs: [] };
+  });
+}
+
 export interface TownInput {
   assets: AssetBalance[];
   income: CategorySpending[];
   expenses: CategorySpending[];
   /** From getMoneyFlows() over the same period as income and expenses. */
   flows?: MoneyFlow[];
+  /** Town hall and land plot; left out, the town has neither. */
+  civic?: { netWorth: number; goal: number | null; land: LandProgress };
+  /** Time-lapse: lay out this fixed roster, showing anything empty as a vacant lot. */
+  roster?: TownRoster;
 }
 
 export function buildWorld(
-  { assets, income, expenses, flows = [] }: TownInput,
+  { assets, income, expenses, flows = [], civic, roster }: TownInput,
   maxPerRow = MAX_PER_ROW,
 ): World {
   const buildings: Building[] = [];
   const blocks: Block[] = [];
   const terrain: Block[] = [];
 
-  // An account at exactly zero is a closed one — no lot for it.
-  const accounts = assets.filter((a) => Math.abs(a.balance) >= 1);
+  // Live, an account at exactly zero is a closed one — no lot for it. In the
+  // time-lapse every account keeps its lot, empty while its balance is zero.
+  const balances = new Map(assets.map((a) => [a.asset, a.balance]));
+  const accounts = roster
+    ? roster.accounts.map((asset) => ({ asset, balance: balances.get(asset) ?? 0 }))
+    : assets.filter((a) => Math.abs(a.balance) >= 1);
   const positiveTotal = accounts.reduce((sum, a) => sum + Math.max(0, a.balance), 0);
 
   // Income and spending share one scale, so a salary dwarfs a coffee habit honestly.
-  const inc = condenseCategories(income, MAX_INCOME);
-  const exp = condenseCategories(expenses, MAX_EXPENSE);
+  const inc = roster ? fitToRoster(income, roster.income) : condenseCategories(income, MAX_INCOME);
+  const exp = roster ? fitToRoster(expenses, roster.expenses) : condenseCategories(expenses, MAX_EXPENSE);
   const maxFlow = Math.max(0, ...inc.map((c) => c.amount), ...exp.map((c) => c.amount));
   const totalIncome = income.reduce((sum, c) => sum + c.amount, 0);
   const totalExpense = expenses.reduce((sum, c) => sum + c.amount, 0);
@@ -854,6 +1098,7 @@ export function buildWorld(
         const theme = themeFor(c.category, "income");
         const color = CATEGORY_PALETTES.blue[i % CATEGORY_PALETTES.blue.length];
         const index = buildings.length;
+        const vacant = !!roster && c.amount === 0;
         buildings.push({
           id: `income:${c.category}`,
           kind: "income",
@@ -861,13 +1106,15 @@ export function buildWorld(
           amount: c.amount,
           share: totalIncome > 0 ? c.amount / totalIncome : null,
           color,
-          style: theme.label,
+          style: vacant ? "For lease" : theme.label,
           subs: c.subs,
           x,
           z,
           height: 0,
+          vacant,
         });
         const put = putter(blocks, x, z, index);
+        if (vacant) return buildVacant(put, color);
         lot(put, CONCRETE);
         hedge(put);
         theme.build(enlarged(put), scaled(c.amount, maxFlow, 0.8, 1.2), color);
@@ -882,6 +1129,7 @@ export function buildWorld(
         const tier = houseTier(a.balance);
         const roof = HOUSE_ROOFS[i % HOUSE_ROOFS.length];
         const index = buildings.length;
+        const vacant = !!roster && Math.abs(a.balance) < 1;
         buildings.push({
           id: `home:${a.asset}`,
           kind: "home",
@@ -889,18 +1137,69 @@ export function buildWorld(
           amount: a.balance,
           share: a.balance > 0 && positiveTotal > 0 ? a.balance / positiveTotal : null,
           color: roof,
-          style: HOUSE_TIERS[tier].label,
+          style: vacant ? "For sale" : HOUSE_TIERS[tier].label,
           subs: [],
           x,
           z,
           height: 0,
+          vacant,
         });
         const put = putter(blocks, x, z, index);
+        if (vacant) return buildVacant(put, roof);
         // The lot, fence and hedge stay lot-sized; only the buildings are enlarged.
         buildHome(put, enlarged(put), tier, HOUSE_WALLS[i % HOUSE_WALLS.length], roof);
       },
     })),
   );
+
+  // The end of the homes street: the town hall's plaza, then the land plot.
+  if (civic) {
+    groups[groups.length - 1].push(
+      {
+        make: (x, z) => {
+          const tier = townHallTier(civic.netWorth);
+          const index = buildings.length;
+          buildings.push({
+            id: "civic:townhall",
+            kind: "townhall",
+            name: "Town hall",
+            amount: civic.netWorth,
+            share: civic.goal && civic.goal > 0 ? Math.max(0, civic.netWorth) / civic.goal : null,
+            color: "#1e3a6e",
+            style: TOWN_HALL_TIERS[tier].label,
+            subs: [],
+            x,
+            z,
+            height: 0,
+            goal: civic.goal,
+          });
+          const put = putter(blocks, x, z, index);
+          buildTownHall(put, enlarged(put), tier, civic.goal && civic.goal > 0 ? civic.netWorth / civic.goal : null);
+        },
+      },
+      {
+        make: (x, z) => {
+          const index = buildings.length;
+          buildings.push({
+            id: "civic:land",
+            kind: "land",
+            name: "Land plot",
+            amount: civic.land.paidAmount,
+            share: civic.land.payable > 0 ? civic.land.paidAmount / civic.land.payable : null,
+            color: "#8a6440",
+            style: landStage(civic.land.paidCount),
+            subs: [],
+            x,
+            z,
+            height: 0,
+            land: civic.land,
+          });
+          const put = putter(blocks, x, z, index);
+          buildLand(put, enlarged(put), civic.land.paidCount);
+        },
+      },
+    );
+  }
 
   // Front streets: a store per spending category.
   groups.push(
@@ -909,6 +1208,7 @@ export function buildWorld(
         const theme = themeFor(c.category, "expense");
         const color = CATEGORY_PALETTES.red[i % CATEGORY_PALETTES.red.length];
         const index = buildings.length;
+        const vacant = !!roster && c.amount === 0;
         buildings.push({
           id: `expense:${c.category}`,
           kind: "expense",
@@ -916,13 +1216,15 @@ export function buildWorld(
           amount: c.amount,
           share: totalExpense > 0 ? c.amount / totalExpense : null,
           color,
-          style: theme.label,
+          style: vacant ? "For lease" : theme.label,
           subs: c.subs,
           x,
           z,
           height: 0,
+          vacant,
         });
         const put = putter(blocks, x, z, index);
+        if (vacant) return buildVacant(put, color);
         lot(put, PAVED);
         theme.build(enlarged(put), scaled(c.amount, maxFlow, 0.8, 1.2), color);
       },
