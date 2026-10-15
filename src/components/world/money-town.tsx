@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Briefcase,
-  Car,
+  PawPrint,
   House,
   Landmark,
   LandPlot,
@@ -49,7 +49,7 @@ const TownScene = dynamic(() => import("./town-scene"), {
   loading: () => (
     <div className="flex h-full items-center justify-center gap-2 text-sm text-[var(--text-muted)]">
       <Loader2 size={16} className="animate-spin" />
-      Building the neighbourhood…
+      Building the town…
     </div>
   ),
 });
@@ -240,7 +240,8 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
         <div>
           <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text-primary)]">Money Town</h1>
           <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
-            Each account is a home — the bigger the balance, the nicer the house. Workplaces earn your income; stores are where it goes.
+            A Pokémon town of your money: each account is a home — the bigger the balance, the nicer the house. Pikachu
+            carries income home from work, Meowth carries spending out to the shops, and the Gym grows with your net worth.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -255,7 +256,7 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
           <button
             onClick={() => setTraffic(!traffic)}
             aria-pressed={traffic}
-            title={traffic ? "Stop traffic" : "Show traffic"}
+            title={traffic ? "Call the Pokémon back" : "Let the Pokémon out"}
             className={cn(
               "flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors",
               traffic
@@ -263,8 +264,8 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
                 : "border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--text-muted)] hover:text-[var(--text-secondary)]",
             )}
           >
-            <Car size={13} />
-            Traffic {traffic ? "on" : "off"}
+            <PawPrint size={13} />
+            Pokémon {traffic ? "on" : "off"}
           </button>
           <PrivacyToggle variant="light" />
         </div>
