@@ -92,59 +92,6 @@ body {
   opacity: 0;
 }
 
-/* Money Town signs: HTML pinned into the 3D scene (drei Html, transform
-   mode). Back faces hidden so a sign seen from behind doesn't read mirrored. */
-.town-poster {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  min-width: 96px;
-  max-width: 150px;
-  padding: 4px 9px;
-  border: 3px solid;
-  border-radius: 6px;
-  background: #fff8e6;
-  box-shadow: 0 3px 0 #6b4a2a;
-  line-height: 1.15;
-  backface-visibility: hidden;
-}
-
-.town-poster-name {
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  font-weight: 800;
-  color: #3a2a1a;
-}
-
-.town-poster-balance {
-  white-space: nowrap;
-  font-size: 12px;
-  font-weight: 700;
-  color: #2f6b3a;
-}
-
-.town-led {
-  padding: 2px 8px;
-  border: 2px solid #2b2f3d;
-  border-radius: 3px;
-  background: #14161f;
-  font-family: ui-monospace, "Cascadia Mono", "Courier New", monospace;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  text-shadow: 0 0 3px currentColor;
-  backface-visibility: hidden;
-}
-
-.town-led-night {
-  text-shadow: 0 0 4px currentColor, 0 0 12px currentColor;
-  box-shadow: 0 0 16px rgba(255, 255, 255, 0.18);
-}
-
 /* Two-handle date slicer (DateRangeSlicer): two range inputs stacked on one
    track. The inputs ignore the pointer and only their thumbs take it, so
    either handle can be grabbed wherever it sits. */

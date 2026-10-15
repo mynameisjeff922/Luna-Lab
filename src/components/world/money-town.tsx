@@ -45,7 +45,7 @@ import {
   type MoneyFlow,
 } from "@/lib/world";
 import { PeriodFilter, useFlowPeriod } from "@/components/dashboard/period-filter";
-import { PrivacyToggle } from "@/components/dashboard/privacy";
+import { PrivacyToggle, usePrivacyHidden } from "@/components/dashboard/privacy";
 import { cn } from "@/lib/utils";
 
 // three.js only ever loads on this page, and only in the browser.
@@ -138,6 +138,8 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
   // also turns over on its own every DAY_NIGHT_MS; any switch, by hand or
   // not, restarts that clock, so a manual "Night" gets its full five minutes.
   const [night, setNight] = useState(false);
+  // The garden signboards paint balances into the scene, so they need privacy mode passed in.
+  const hideAmounts = usePrivacyHidden();
   useEffect(() => {
     const id = window.setTimeout(() => setNight((n) => !n), DAY_NIGHT_MS);
     return () => window.clearTimeout(id);
@@ -363,6 +365,7 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
           traffic={traffic}
           animate={!replaying}
           night={night}
+          hideAmounts={hideAmounts}
         />
 
         {/* z-20: above the signs pinned into the scene (their z-index tops out at 10). */}
