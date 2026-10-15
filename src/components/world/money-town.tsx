@@ -2,40 +2,40 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Factory, Landmark, Loader2, Store, X, type LucideIcon } from "lucide-react";
+import { Briefcase, House, Loader2, Store, X, type LucideIcon } from "lucide-react";
 import type { Transaction } from "@/lib/types";
 import { getCategoryTotals, isInPeriod, periodLabel, type AssetBalance } from "@/lib/finance";
 import { formatCurrency, formatCurrencyPrecise } from "@/lib/format";
-import { buildWorld, type Building, type BuildingKind } from "@/lib/world";
+import { buildWorld, nextHouse, type Building, type BuildingKind } from "@/lib/world";
 import { PeriodFilter, useFlowPeriod } from "@/components/dashboard/period-filter";
 import { PrivacyToggle } from "@/components/dashboard/privacy";
 import { cn } from "@/lib/utils";
 
 // three.js only ever loads on this page, and only in the browser.
-const IslandScene = dynamic(() => import("./island-scene"), {
+const TownScene = dynamic(() => import("./town-scene"), {
   ssr: false,
   loading: () => (
     <div className="flex h-full items-center justify-center gap-2 text-sm text-[var(--text-muted)]">
       <Loader2 size={16} className="animate-spin" />
-      Building the island…
+      Building the neighbourhood…
     </div>
   ),
 });
 
 const KIND_META: Record<BuildingKind, { label: string; plural: string; icon: LucideIcon; tint: string }> = {
-  vault: { label: "Bank vault", plural: "Vaults", icon: Landmark, tint: "#1e3a6e" },
-  income: { label: "Income producer", plural: "Income", icon: Factory, tint: "#2a78d6" },
-  expense: { label: "Spending district", plural: "Spending", icon: Store, tint: "#e34948" },
+  home: { label: "Home", plural: "Homes", icon: House, tint: "#c0583f" },
+  income: { label: "Workplace", plural: "Income", icon: Briefcase, tint: "#2a78d6" },
+  expense: { label: "Store", plural: "Spending", icon: Store, tint: "#e34948" },
 };
 
-interface MoneyIslandProps {
+interface MoneyTownProps {
   transactions: Transaction[];
   assets: AssetBalance[];
   months: { value: string; label: string }[];
   initialMonth: string;
 }
 
-/** Signed effect on the account, for the vault's recent-activity list. */
+/** Signed effect on the account, for a home's recent-activity list. */
 function signed(t: Transaction): number {
   return t.type === "Income" || t.type === "Transfer In" ? Math.abs(t.amount) : -Math.abs(t.amount);
 }
@@ -52,10 +52,24 @@ function pct(share: number | null) {
   return share === null ? null : `${Math.round(share * 100)}%`;
 }
 
-export function MoneyIsland({ transactions, assets, months, initialMonth }: MoneyIslandProps) {
+/** Below Tailwind's `sm`, streets hold fewer lots so the town suits a portrait canvas. */
+function useNarrowScreen() {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 639px)");
+    const update = () => setNarrow(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return narrow;
+}
+
+export function MoneyTown({ transactions, assets, months, initialMonth }: MoneyTownProps) {
   const { period, setPeriod, lastMonth } = useFlowPeriod(initialMonth);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const sceneRef = useRef<HTMLDivElement>(null);
+  const narrow = useNarrowScreen();
 
   const periodRows = useMemo(() => {
     const now = new Date();
@@ -66,14 +80,14 @@ export function MoneyIsland({ transactions, assets, months, initialMonth }: Mone
     const income = getCategoryTotals(periodRows, "Income");
     const expenses = getCategoryTotals(periodRows, "Expense");
     return {
-      world: buildWorld(assets, income, expenses),
+      world: buildWorld(assets, income, expenses, narrow ? 3 : undefined),
       totals: {
         income: income.reduce((sum, c) => sum + c.amount, 0),
         expense: expenses.reduce((sum, c) => sum + c.amount, 0),
-        vaults: assets.reduce((sum, a) => sum + a.balance, 0),
+        homes: assets.reduce((sum, a) => sum + a.balance, 0),
       },
     };
-  }, [assets, periodRows]);
+  }, [assets, periodRows, narrow]);
 
   // A period without that category simply closes the panel.
   const selected = world.buildings.find((b) => b.id === selectedId) ?? null;
@@ -91,9 +105,9 @@ export function MoneyIsland({ transactions, assets, months, initialMonth }: Mone
     <div className="flex flex-col gap-4">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text-primary)]">Money Island</h1>
+          <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text-primary)]">Money Town</h1>
           <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
-            Vaults hold your balances, factories make your income, shops are where it goes.
+            Each account is a home — the bigger the balance, the nicer the house. Workplaces earn your income; stores are where it goes.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -107,17 +121,17 @@ export function MoneyIsland({ transactions, assets, months, initialMonth }: Mone
         className="relative h-[58vh] min-h-[400px] overflow-hidden rounded-2xl border border-[var(--border-hairline)] shadow-[var(--shadow-card)] lg:h-[calc(100dvh-170px)] lg:min-h-[560px]"
         style={{ background: "linear-gradient(180deg, #cfe6fb 0%, #e9f3fc 55%, #f7fafd 100%)" }}
       >
-        <IslandScene world={world} selectedId={selectedId} onSelect={setSelectedId} />
+        <TownScene world={world} selectedId={selectedId} onSelect={setSelectedId} />
 
         <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap gap-1.5 pr-3">
           <Chip label={`Income · ${label}`} value={totals.income} color={KIND_META.income.tint} />
           <Chip label={`Spent · ${label}`} value={totals.expense} color={KIND_META.expense.tint} />
-          <Chip label="In vaults" value={totals.vaults} color={KIND_META.vault.tint} />
+          <Chip label="Balances" value={totals.homes} color={KIND_META.home.tint} />
         </div>
 
         {!hasFlow && (
           <p className="pointer-events-none absolute inset-x-0 bottom-4 mx-auto w-fit rounded-full bg-white/85 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] shadow-sm backdrop-blur">
-            No income or spending in {label} — only the vaults are standing.
+            No income or spending in {label} — only the homes are standing.
           </p>
         )}
 
@@ -169,7 +183,7 @@ function BuildingPanel({ building, transactions, periodRows, periodLabel, onClos
   const Icon = meta.icon;
 
   const recent = useMemo(() => {
-    if (building.kind === "vault") {
+    if (building.kind === "home") {
       return transactions.filter((t) => t.asset === building.name).sort(newestFirst).slice(0, 6);
     }
     const type = building.kind === "income" ? "Income" : "Expense";
@@ -185,8 +199,9 @@ function BuildingPanel({ building, transactions, periodRows, periodLabel, onClos
   }, [building, transactions, periodRows]);
 
   const share = pct(building.share);
+  const upgrade = building.kind === "home" ? nextHouse(building.amount) : null;
   const shareOf =
-    building.kind === "vault" ? "of positive balances" : building.kind === "income" ? `of ${periodLabel} income` : `of ${periodLabel} spending`;
+    building.kind === "home" ? "of positive balances" : building.kind === "income" ? `of ${periodLabel} income` : `of ${periodLabel} spending`;
 
   return (
     <aside
@@ -201,7 +216,7 @@ function BuildingPanel({ building, transactions, periodRows, periodLabel, onClos
           <Icon size={17} strokeWidth={2.25} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{meta.label}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{meta.label} · {building.style}</p>
           <h2 className="truncate text-base font-semibold text-[var(--text-primary)]">{building.name}</h2>
         </div>
         <button
@@ -227,7 +242,7 @@ function BuildingPanel({ building, transactions, periodRows, periodLabel, onClos
             <span className="text-xs text-[var(--text-muted)]">
               <span className="font-semibold text-[var(--text-secondary)]">{share}</span> {shareOf}
             </span>
-          ) : building.kind === "vault" && building.amount < 0 ? (
+          ) : building.kind === "home" && building.amount < 0 ? (
             <span className="text-xs text-[var(--text-muted)]">Owed</span>
           ) : null}
         </div>
@@ -235,6 +250,12 @@ function BuildingPanel({ building, transactions, periodRows, periodLabel, onClos
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--gridline)]">
             <div className="h-full rounded-full" style={{ width: `${building.share * 100}%`, background: building.color }} />
           </div>
+        )}
+        {upgrade && (
+          <p className="mt-3 rounded-lg bg-[var(--gridline)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+            {building.amount < 0 ? "Back to a shack at " : `Upgrades to a ${upgrade.label.toLowerCase()} at `}
+            <span className="amount font-semibold text-[var(--text-primary)]">{formatCurrency(upgrade.min)}</span>
+          </p>
         )}
 
         {building.subs.length > 0 && (
@@ -263,7 +284,7 @@ function BuildingPanel({ building, transactions, periodRows, periodLabel, onClos
           ) : (
             <ul className="flex flex-col divide-y divide-[var(--border-hairline)]">
               {recent.map((t, i) => {
-                const value = building.kind === "vault" ? signed(t) : Math.abs(t.amount);
+                const value = building.kind === "home" ? signed(t) : Math.abs(t.amount);
                 return (
                   <li key={`${t.index}-${i}`} className="flex items-center gap-2 py-1.5 text-sm">
                     <span className="w-12 shrink-0 text-xs tabular-nums text-[var(--text-muted)]">{shortDate(t.date)}</span>
@@ -273,12 +294,12 @@ function BuildingPanel({ building, transactions, periodRows, periodLabel, onClos
                     <span
                       className={cn(
                         "amount shrink-0 tabular-nums",
-                        building.kind === "vault" && value > 0 && "text-[var(--status-good)]",
-                        building.kind === "vault" && value < 0 && "text-[var(--status-critical)]",
-                        building.kind !== "vault" && "text-[var(--text-secondary)]",
+                        building.kind === "home" && value > 0 && "text-[var(--status-good)]",
+                        building.kind === "home" && value < 0 && "text-[var(--status-critical)]",
+                        building.kind !== "home" && "text-[var(--text-secondary)]",
                       )}
                     >
-                      {building.kind === "vault" && value > 0 ? "+" : ""}
+                      {building.kind === "home" && value > 0 ? "+" : ""}
                       {formatCurrencyPrecise(value)}
                     </span>
                   </li>
@@ -302,7 +323,7 @@ function Directory({
   selectedId: string | null;
   onSelect: (id: string) => void;
 }) {
-  const kinds: BuildingKind[] = ["vault", "income", "expense"];
+  const kinds: BuildingKind[] = ["home", "income", "expense"];
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
       {kinds.map((kind) => {

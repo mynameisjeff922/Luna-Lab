@@ -7,7 +7,7 @@ import * as THREE from "three";
 import type { Block, World } from "@/lib/world";
 import { shade } from "@/lib/world";
 
-interface IslandSceneProps {
+interface TownSceneProps {
   world: World;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
@@ -35,7 +35,7 @@ function capacityFor(n: number) {
   return Math.max(64, Math.ceil(n / 256) * 256);
 }
 
-/** Static boxes — island, roads, trees, clouds. One draw call each. */
+/** Static boxes — ground, streets, trees, clouds. One draw call each. */
 function StaticBlocks({ blocks, shadows = true, opacity = 1 }: { blocks: Block[]; shadows?: boolean; opacity?: number }) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const capacity = capacityFor(blocks.length);
@@ -72,7 +72,7 @@ function StaticBlocks({ blocks, shadows = true, opacity = 1 }: { blocks: Block[]
  * back to its building; selection dims everything else rather than adding
  * meshes, so a tap costs no extra draw calls.
  */
-function Buildings({ world, selectedId, onSelect }: IslandSceneProps) {
+function Buildings({ world, selectedId, onSelect }: TownSceneProps) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((s) => s.invalidate);
   const [hovered, setHovered] = useState<number | null>(null);
@@ -166,10 +166,10 @@ function Buildings({ world, selectedId, onSelect }: IslandSceneProps) {
   );
 }
 
-function SelectedLabel({ world, selectedId }: Omit<IslandSceneProps, "onSelect">) {
+function SelectedLabel({ world, selectedId }: Omit<TownSceneProps, "onSelect">) {
   const building = world.buildings.find((b) => b.id === selectedId);
   if (!building) return null;
-  const top = building.height + (building.kind === "vault" ? 1.6 : 1.5);
+  const top = building.height + 0.9;
   return (
     <Html position={[building.x, top, building.z]} center zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
       <div className="whitespace-nowrap rounded-full bg-[var(--text-primary)] px-2.5 py-1 text-xs font-semibold text-white shadow-lg">
@@ -179,23 +179,28 @@ function SelectedLabel({ world, selectedId }: Omit<IslandSceneProps, "onSelect">
   );
 }
 
-/** Frames the island for the canvas's shape, and bounds the zoom around that. */
-function CameraRig({ radius }: { radius: number }) {
+/** Frames the town for the canvas's shape, and bounds the zoom around that. */
+function CameraRig({ halfW, halfD }: { halfW: number; halfD: number }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const size = useThree((s) => s.size);
   const aspect = size.width / Math.max(1, size.height);
   const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  // Far enough that the island's width fits a narrow phone, and its height
+  // Far enough that the town's width fits a narrow phone, and its height
   // (plus the tallest tower) fits a wide desktop.
-  const distance = Math.max((radius * 1.05) / (halfTan * aspect), (radius * 0.72 + 3.5) / halfTan);
+  // Seen at an angle, the depth adds a little to the width on screen, and
+  // the width a little to the height.
+  const distance = Math.max(
+    (halfW * 0.9 + halfD * 0.25) / (halfTan * aspect),
+    (halfD * 0.72 + halfW * 0.1 + 3.5) / halfTan,
+  );
 
   useEffect(() => {
     const dir = new THREE.Vector3(0.55, 0.8, 1).normalize();
     camera.position.copy(dir.multiplyScalar(distance));
     camera.lookAt(0, 0, 0);
-    // Only re-frame when the island itself changes size, not on every resize.
+    // Only re-frame when the town itself changes size, not on every resize.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [radius, camera]);
+  }, [halfW, halfD, camera]);
 
   return (
     <OrbitControls
@@ -206,7 +211,7 @@ function CameraRig({ radius }: { radius: number }) {
       dampingFactor={0.12}
       minDistance={distance * 0.4}
       maxDistance={distance * 1.35}
-      // Never under the island, never straight down onto the roofs.
+      // Never under the ground, never straight down onto the roofs.
       minPolarAngle={0.35}
       maxPolarAngle={1.2}
       minAzimuthAngle={-Math.PI * 0.6}
@@ -216,7 +221,7 @@ function CameraRig({ radius }: { radius: number }) {
   );
 }
 
-export default function IslandScene({ world, selectedId, onSelect }: IslandSceneProps) {
+export default function TownScene({ world, selectedId, onSelect }: TownSceneProps) {
   const down = useRef<{ x: number; y: number } | null>(null);
   const shadowReach = world.radius + 4;
 
@@ -254,7 +259,7 @@ export default function IslandScene({ world, selectedId, onSelect }: IslandScene
       <StaticBlocks blocks={world.clouds} shadows={false} opacity={0.92} />
       <Buildings world={world} selectedId={selectedId} onSelect={onSelect} />
       <SelectedLabel world={world} selectedId={selectedId} />
-      <CameraRig radius={world.radius} />
+      <CameraRig halfW={world.halfW} halfD={world.halfD} />
     </Canvas>
   );
 }
