@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCompactCurrency, formatCurrency } from "@/lib/format";
-import type { CategorySpending, SubCategoryAmount } from "@/lib/finance";
+import { condenseCategories, type CategorySpending, type SubCategoryAmount } from "@/lib/finance";
 import { CATEGORY_PALETTES } from "@/lib/insights-colors";
 
 /** Categories beyond this many per side fold into "Other". */
@@ -43,20 +43,6 @@ interface PlacedNode extends FlowNode {
 interface PlacedLink {
   node: PlacedNode;
   path: string;
-}
-
-function condense(data: CategorySpending[], max: number): CategorySpending[] {
-  if (data.length <= max) return data;
-  const head = data.slice(0, max - 1);
-  const tail = data.slice(max - 1);
-  return [
-    ...head,
-    {
-      category: "Other",
-      amount: tail.reduce((sum, c) => sum + c.amount, 0),
-      subs: tail.map((c) => ({ name: c.category, amount: c.amount })),
-    },
-  ];
 }
 
 /** Lay a column out top to bottom, padding thin nodes up to a readable label slot. */
@@ -135,7 +121,7 @@ export function CashFlowSankey({ income, expenses, periodLabel, controls, detail
 
     const blue = CATEGORY_PALETTES.blue;
     const red = CATEGORY_PALETTES.red;
-    const left: FlowNode[] = condense(income, MAX_INCOME_NODES).map((c, i) => ({
+    const left: FlowNode[] = condenseCategories(income, MAX_INCOME_NODES).map((c, i) => ({
       id: `in:${c.category}`,
       name: c.category,
       amount: c.amount,
@@ -153,7 +139,7 @@ export function CashFlowSankey({ income, expenses, periodLabel, controls, detail
         note: "Spending above income for this period",
       });
     }
-    const right: FlowNode[] = condense(expenses, MAX_EXPENSE_NODES).map((c, i) => ({
+    const right: FlowNode[] = condenseCategories(expenses, MAX_EXPENSE_NODES).map((c, i) => ({
       id: `out:${c.category}`,
       name: c.category,
       amount: c.amount,
