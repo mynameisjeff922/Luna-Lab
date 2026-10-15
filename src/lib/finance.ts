@@ -154,6 +154,24 @@ export function getCategoryTotals(transactions: Transaction[], type: Transaction
     .sort((a, b) => b.amount - a.amount);
 }
 
+/**
+ * Keep the `max - 1` largest categories and fold the rest into one "Other",
+ * whose subs are the folded categories. Expects largest-first input.
+ */
+export function condenseCategories(data: CategorySpending[], max: number): CategorySpending[] {
+  if (data.length <= max) return data;
+  const head = data.slice(0, max - 1);
+  const tail = data.slice(max - 1);
+  return [
+    ...head,
+    {
+      category: "Other",
+      amount: tail.reduce((sum, c) => sum + c.amount, 0),
+      subs: tail.map((c) => ({ name: c.category, amount: c.amount })),
+    },
+  ];
+}
+
 /** Months (newest first) from the first dated transaction through the reference month. */
 export function getAvailableMonths(
   transactions: Transaction[],
