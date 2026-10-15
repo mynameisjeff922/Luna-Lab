@@ -409,10 +409,11 @@ function CameraRig({ halfW, halfD }: { halfW: number; halfD: number }) {
   // (plus the tallest tower) fits a wide desktop.
   // Seen at an angle, the depth adds a little to the width on screen, and
   // the width a little to the height.
-  const distance = Math.max(
-    (halfW * 0.9 + halfD * 0.35) / (halfTan * aspect),
-    (halfD * 0.72 + halfW * 0.1 + 3.5) / halfTan,
-  );
+  const fit = (w: number, d: number) =>
+    Math.max((w * 0.9 + d * 0.35) / (halfTan * aspect), (d * 0.72 + w * 0.1 + 3.5) / halfTan);
+  const distance = fit(halfW, halfD);
+  // The same framing from the side, once the camera has orbited round 90°.
+  const sideOn = fit(halfD, halfW);
 
   useEffect(() => {
     const dir = new THREE.Vector3(0.55, 0.8, 1).normalize();
@@ -430,12 +431,12 @@ function CameraRig({ halfW, halfD }: { halfW: number; halfD: number }) {
       enableDamping
       dampingFactor={0.12}
       minDistance={distance * 0.4}
-      maxDistance={distance * 1.35}
-      // Never under the ground, never straight down onto the roofs.
+      // Room to zoom out far enough that the town fits side-on too.
+      maxDistance={Math.max(distance, sideOn) * 1.35}
+      // Never under the ground, never straight down onto the roofs — but all
+      // the way round: no azimuth limits, so the town can be viewed 360°.
       minPolarAngle={0.35}
       maxPolarAngle={1.2}
-      minAzimuthAngle={-Math.PI * 0.6}
-      maxAzimuthAngle={Math.PI * 0.6}
       rotateSpeed={0.7}
     />
   );
