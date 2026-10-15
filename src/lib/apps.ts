@@ -21,7 +21,7 @@ export const APPS: AppCard[] = [
   },
   {
     title: "Money Town",
-    description: "Your finances as a little 3D neighbourhood — bigger balances, nicer houses.",
+    description: "Your finances as a little 3D Pokémon town — bigger balances, nicer houses.",
     href: "/dashboard/world",
     icon: House,
     // Sky into lawn into hedge green — the scene's own colours.
