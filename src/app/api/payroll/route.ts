@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { getSupabase, selectAll } from "@/lib/supabase";
-import { entryToRow, isValidEntry, rowToEntry, withRateDefaults, type PayrollEntry, type PayrollRow } from "@/lib/payroll";
+import { getSupabase } from "@/lib/supabase";
+import { entryToRow, isValidEntry, withRateDefaults, type PayrollEntry } from "@/lib/payroll";
+import { readPayrollEntries } from "@/lib/payroll-server";
 
 /**
  * PITC Payroll persistence. GET is public; writes are gated by
@@ -10,22 +11,10 @@ import { entryToRow, isValidEntry, rowToEntry, withRateDefaults, type PayrollEnt
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const supabase = getSupabase();
-
-  // Two invoices a month will not reach 1000 rows this decade, but this pages
-  // anyway: "it can't get that big" is exactly the assumption that made the
-  // other four truncations invisible until they happened.
-  const { data, error } = await selectAll<PayrollRow>((from, to) =>
-    supabase
-      .from("payroll_entries")
-      .select("id, number, invoice_date, week, link, amount, rate, hours_per_day, paid, date_paid")
-      .order("invoice_date", { ascending: true })
-      .order("id")
-      .range(from, to),
-  );
-
+  // Shared with the Money Town page, which shows unpaid invoices as a queue.
+  const { data, error } = await readPayrollEntries();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ entries: data.map(rowToEntry) });
+  return NextResponse.json({ entries: data });
 }
 
 /**

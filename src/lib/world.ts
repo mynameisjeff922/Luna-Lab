@@ -18,10 +18,11 @@ import {
   type SubCategoryAmount,
 } from "@/lib/finance";
 import type { LandProgress } from "@/lib/land";
+import type { UnpaidInvoice } from "@/lib/payroll";
 import { CATEGORY_PALETTES } from "@/lib/insights-colors";
 import type { Transaction } from "@/lib/types";
 
-export type BuildingKind = "home" | "income" | "expense" | "townhall" | "land";
+export type BuildingKind = "home" | "income" | "expense" | "townhall" | "land" | "payroll";
 
 export interface Building {
   id: string;
@@ -45,6 +46,22 @@ export interface Building {
   goal?: number | null;
   /** Land plot only. */
   land?: LandProgress;
+  /** PITC Payroll office only: invoices unpaid as of the day shown, oldest first. */
+  unpaid?: UnpaidInvoice[];
+  /** Homes: where the name-and-balance poster hangs, on its post at the front of the lot. */
+  poster?: [number, number, number];
+  /** Workplaces, stores, payroll: where the LED name sign stands, on the roof's front edge. */
+  led?: [number, number, number];
+}
+
+/** A Pokémon waiting outside the payroll office: one per unpaid invoice. */
+export interface Waiter {
+  x: number;
+  z: number;
+  /** Facing the office door. */
+  heading: number;
+  /** Past due: it wears an exclamation mark. */
+  pastDue: boolean;
 }
 
 /** One box. Position is the box's centre. `building` indexes `World.buildings`; scenery has none. */
@@ -111,6 +128,8 @@ export interface World {
   flows: MoneyFlow[];
   /** The flows that can be driven: both ends are lots in this layout. */
   routes: Route[];
+  /** The queue outside the payroll office. */
+  waiters: Waiter[];
 }
 
 // ── House tiers ─────────────────────────────────────────────────────────────
@@ -212,6 +231,8 @@ const DOOR_WOOD = "#a0623a";
 /** Ruby's window glass: a clear mid blue, always set in a white frame (`rubyWindow`). */
 const WINDOW = "#4f86c6";
 const GLASS = "#bfe0f2";
+/** Glass the scene lights up at night: window panes and shopfront glass. */
+export const GLOW_COLORS: readonly string[] = [WINDOW, GLASS];
 const TRUNK = "#8a5a32";
 const LEAVES = ["#3f9d58", "#4aa862", "#378f4e"];
 const TALL_GRASS = ["#3c9a4a", "#4fb05a"];
@@ -986,6 +1007,32 @@ function buildLand(lotPut: Put, put: Put, paid: number) {
   }
 }
 
+// ── PITC Payroll office ─────────────────────────────────────────────────────
+
+/** Waiting spots in the payroll office's front yard, lot coordinates, nearest the door first. */
+const QUEUE_SPOTS: [number, number][] = [0, 1].flatMap((row) =>
+  [0, 1, 2, 3, 4, 5].map((col) => [-1.9 + col * 0.76, 1.15 + row * 0.95] as [number, number]),
+);
+
+/** A Ruby-style office with a teal roof and an invoice drop-box by the door. */
+function buildPayrollOffice(lotPut: Put, put: Put) {
+  lot(lotPut, PAVED);
+  hedge(lotPut);
+  const z = -1.1;
+  const d = 2.0;
+  const w = 3.6;
+  const h = 2.2;
+  const teal = "#2b9c95";
+  const front = z + d / 2 + 0.03;
+  walls(put, 0, G, z, w, h, d, "#f6eedb");
+  gable(put, 0, G + h, z, w, d, teal, 3);
+  door(put, 0, front);
+  windows(put, 0, front, w, G + 0.1, G + h - 0.1, WINDOW, true);
+  windows(put, 0, z - d / 2 - 0.03, w, G + 0.1, G + h - 0.1, WINDOW, false, true);
+  put(1.25, G, front + 0.35, 0.36, 0.7, 0.3, teal);
+  put(1.25, G + 0.5, front + 0.51, 0.24, 0.05, 0.02, "#2f2f35");
+}
+
 // ── Money flows and routes ──────────────────────────────────────────────────
 
 /** Vehicles on screen at once, across every route — the phone's frame budget. */
@@ -1172,10 +1219,12 @@ export interface TownInput {
   civic?: { netWorth: number; goal: number | null; land: LandProgress };
   /** Time-lapse: lay out this fixed roster, showing anything empty as a vacant lot. */
   roster?: TownRoster;
+  /** PITC Payroll: invoices unpaid as of the day shown. Left out, there is no payroll office. */
+  payroll?: UnpaidInvoice[];
 }
 
 export function buildWorld(
-  { assets, income, expenses, flows = [], civic, roster }: TownInput,
+  { assets, income, expenses, flows = [], civic, roster, payroll }: TownInput,
   maxPerRow = MAX_PER_ROW,
 ): World {
   const buildings: Building[] = [];
@@ -1231,6 +1280,33 @@ export function buildWorld(
     })),
   );
 
+  // The end of the workplaces street: the PITC Payroll office, its queue of
+  // unpaid invoices waiting outside.
+  if (payroll) {
+    groups[0].push({
+      make: (x, z) => {
+        const index = buildings.length;
+        buildings.push({
+          id: "civic:payroll",
+          kind: "payroll",
+          name: "PITC Payroll",
+          // USD, unlike everything else on the map — the panel and directory format it as such.
+          amount: payroll.reduce((sum, inv) => sum + inv.amount, 0),
+          share: null,
+          color: "#2b9c95",
+          style: payroll.length === 0 ? "All paid up" : `${payroll.length} unpaid`,
+          subs: [],
+          x,
+          z,
+          height: 0,
+          unpaid: payroll,
+        });
+        const put = putter(blocks, x, z, index);
+        buildPayrollOffice(put, enlarged(put));
+      },
+    });
+  }
+
   // Middle street: a home per account.
   groups.push(
     accounts.map((a, i) => ({
@@ -1257,6 +1333,8 @@ export function buildWorld(
         if (vacant) return buildVacant(put, roof);
         // The lot, fence and hedge stay lot-sized; only the buildings are enlarged.
         buildHome(put, enlarged(put), tier, HOUSE_WALLS[i % HOUSE_WALLS.length], roof);
+        // The post the name-and-balance poster hangs on (the poster itself is HTML).
+        put(-2.4, G, 2.6, 0.1, 0.95, 0.1, TRUNK);
       },
     })),
   );
@@ -1510,5 +1588,23 @@ export function buildWorld(
     return { kind: f.kind, from: f.from, to: f.to, amount: f.amount, color, points, lengths, vehicles: counts[i] };
   });
 
-  return { buildings, blocks, terrain, clouds, halfW, halfD, radius, roads, flows: resolved, routes };
+  // Where the HTML signs go: a poster on each home's post, LED letters on
+  // the roof's front edge of every workplace, store and the payroll office.
+  for (const b of buildings) {
+    if (b.vacant) continue;
+    if (b.kind === "home") b.poster = [b.x - 2.4, G + 1.45, b.z + 2.6];
+    else if (b.kind === "income" || b.kind === "expense" || b.kind === "payroll") b.led = [b.x, b.height + 0.35, b.z + 0.1];
+  }
+
+  // The payroll queue: one Pokémon per unpaid invoice, oldest nearest the
+  // door, facing it (-z). Two rows of six fill the yard; the panel lists the rest.
+  const office = buildings.find((b) => b.kind === "payroll");
+  const waiters: Waiter[] = (office?.unpaid ?? []).slice(0, QUEUE_SPOTS.length).map((inv, i) => ({
+    x: office!.x + QUEUE_SPOTS[i][0],
+    z: office!.z + QUEUE_SPOTS[i][1],
+    heading: Math.PI / 2,
+    pastDue: inv.pastDue,
+  }));
+
+  return { buildings, blocks, terrain, clouds, halfW, halfD, radius, roads, flows: resolved, routes, waiters };
 }

@@ -5,6 +5,8 @@ import type { Transaction } from "@/lib/types";
 import { getAssetBalances, getAvailableMonths } from "@/lib/finance";
 import { DEFAULT_PAID } from "@/lib/land";
 import { getLandPaidMap } from "@/lib/land-server";
+import type { PayrollEntry } from "@/lib/payroll";
+import { readPayrollEntries } from "@/lib/payroll-server";
 import { Card, CardContent } from "@/components/ui/card";
 import { PrivacyProvider } from "@/components/dashboard/privacy";
 import { MoneyTown } from "@/components/world/money-town";
@@ -36,13 +38,28 @@ export default async function WorldPage() {
   let landPaid: Record<string, boolean> = DEFAULT_PAID;
   let landError: string | null = null;
 
-  const [txResult, landResult] = await Promise.allSettled([getTransactions(), getLandPaidMap()]);
+  const [txResult, landResult, payrollResult] = await Promise.allSettled([
+    getTransactions(),
+    getLandPaidMap(),
+    readPayrollEntries(),
+  ]);
   if (txResult.status === "fulfilled") transactions = txResult.value;
   else loadError = txResult.reason instanceof Error ? txResult.reason.message : "Failed to load transactions.";
   // The land plot isn't worth failing the page over: show the default
   // schedule, and say so, rather than pretend it's the saved state.
   if (landResult.status === "fulfilled") landPaid = landResult.value;
   else landError = landResult.reason instanceof Error ? landResult.reason.message : "Failed to load land payments.";
+  // Nor is payroll — but an empty list would read as "all paid up", so on a
+  // failed read the office is left out of town entirely (null), with a notice.
+  let payroll: PayrollEntry[] | null = null;
+  let payrollError: string | null = null;
+  if (payrollResult.status === "rejected") {
+    payrollError = payrollResult.reason instanceof Error ? payrollResult.reason.message : "Failed to load payroll.";
+  } else if (payrollResult.value.error) {
+    payrollError = payrollResult.value.error.message;
+  } else {
+    payroll = payrollResult.value.data;
+  }
 
   const now = new Date();
   const currentMonthValue = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -59,12 +76,16 @@ export default async function WorldPage() {
         {landError && (
           <Notice title="Couldn't load land payments" message={`${landError} The land plot shows the default schedule.`} />
         )}
+        {payrollError && (
+          <Notice title="Couldn't load PITC Payroll" message={`${payrollError} The payroll office is left out of town.`} />
+        )}
         <MoneyTown
           transactions={transactions}
           assets={getAssetBalances(transactions)}
           months={months}
           initialMonth={currentMonthValue}
           landPaid={landPaid}
+          payroll={payroll}
         />
       </div>
     </PrivacyProvider>
