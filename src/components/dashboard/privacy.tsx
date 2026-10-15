@@ -25,6 +25,14 @@ export function PrivacyProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * Whether privacy mode is on — for amounts drawn somewhere the `.amount` CSS
+ * can't reach, such as text painted into Money Town's 3D scene.
+ */
+export function usePrivacyHidden(): boolean {
+  return useContext(PrivacyContext).hidden;
+}
+
 /** Eye button that toggles privacy mode. "dark" sits on the navy hero card, "light" on the page. */
 export function PrivacyToggle({ variant = "dark" }: { variant?: "dark" | "light" }) {
   const { hidden, toggle } = useContext(PrivacyContext);

@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import type { Block, Building, Route, Waiter, World } from "@/lib/world";
+import type { Block, Building, Route, SignPlacement, Waiter, World } from "@/lib/world";
 import { GLOW_COLORS, shade } from "@/lib/world";
 import { formatCurrency } from "@/lib/format";
 
@@ -21,6 +21,11 @@ interface TownSceneProps {
   animate: boolean;
   /** Night: moonlight, lit windows, and every Pokémon goes inside until morning. */
   night: boolean;
+  /**
+   * Privacy mode. The garden signboards paint each balance into the scene,
+   * out of reach of the `.amount` CSS mask, so they paint "****" instead.
+   */
+  hideAmounts: boolean;
 }
 
 function prefersReducedMotion() {
@@ -87,7 +92,7 @@ function StaticBlocks({ blocks, shadows = true, opacity = 1 }: { blocks: Block[]
  * back to its building; selection dims everything else rather than adding
  * meshes, so a tap costs no extra draw calls.
  */
-function Buildings({ world, selectedId, onSelect, animate, night }: Omit<TownSceneProps, "traffic">) {
+function Buildings({ world, selectedId, onSelect, animate, night }: Omit<TownSceneProps, "traffic" | "hideAmounts">) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((s) => s.invalidate);
   const [hovered, setHovered] = useState<number | null>(null);
@@ -456,109 +461,205 @@ function useOnScreen(ref: RefObject<HTMLElement | null>) {
   return inView && tabVisible;
 }
 
-// ── Signs: names you can read without tapping ───────────────────────────────
-
-/** A sign anchored to a point in the scene: a home's poster or a building's LED letters. */
-interface SignSpec {
-  id: string;
-  kind: "poster" | "led";
-  anchor: [number, number, number];
-  building: Building;
-}
-
-function signsFor(buildings: Building[]): SignSpec[] {
-  return buildings.flatMap((b): SignSpec[] =>
-    b.poster
-      ? [{ id: b.id, kind: "poster", anchor: b.poster, building: b }]
-      : b.led
-        ? [{ id: b.id, kind: "led", anchor: b.led, building: b }]
-        : [],
-  );
-}
-
-/** Screen size of a sign at distance d is SIGN_SCALE / d, clamped — it shrinks as you zoom out, like a real sign. */
-const SIGN_SCALE = 36;
-const scratchVec = new THREE.Vector3();
+// ── Signs: names that are part of the buildings ─────────────────────────────
 
 /**
- * Positions every sign once per rendered frame: project its anchor to the
- * canvas, scale by distance, and hide it when the camera is behind it (the
- * signs face +z, like the buildings' fronts). It writes styles directly, so
- * a camera move costs no React render.
+ * Every sign is a flat quad in the scene, textured from one shared atlas:
+ * hotel-style letters mounted on the top of each workplace's, store's and the
+ * payroll office's front wall, and a painted face on each home's garden
+ * signboard (name and balance). Being real geometry, they sit in perspective,
+ * hide behind whatever stands in front of them, turn with the town, and
+ * vanish from behind (front faces only). All of them together are ONE mesh —
+ * one draw call — rebuilt only when the town or privacy mode changes.
  */
-function SignTracker({ signs, els }: { signs: SignSpec[]; els: RefObject<Map<string, HTMLDivElement>> }) {
-  useFrame(({ camera, size }) => {
-    for (const sign of signs) {
-      const el = els.current.get(sign.id);
-      if (!el) continue;
-      const [ax, ay, az] = sign.anchor;
-      scratchVec.set(ax, ay, az).project(camera);
-      const behind = scratchVec.z > 1 || camera.position.z < az - 0.5;
-      if (behind) {
-        el.style.opacity = "0";
-        continue;
-      }
-      const x = ((scratchVec.x + 1) / 2) * size.width;
-      const y = ((1 - scratchVec.y) / 2) * size.height;
-      const scale = Math.min(1.5, Math.max(0.3, SIGN_SCALE / camera.position.distanceTo(scratchVec.set(ax, ay, az))));
-      el.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -100%) scale(${scale})`;
-      el.style.opacity = "1";
-    }
+const SLOT_W = 512;
+const SLOT_H = 128;
+const ATLAS_COLS = 2;
+/** A garden signboard's painted face, in atlas pixels — matched to the board's 1.46 × 0.7 face. */
+const POSTER_W = 268;
+const LETTER_FONT = '"Arial Black", "Segoe UI", system-ui, sans-serif';
+
+interface SignDraw {
+  place: SignPlacement;
+  /** Atlas pixels used, centred in the slot. The quad keeps this aspect, so letters are as big as the facade allows. */
+  usedW: number;
+  usedH: number;
+}
+
+/**
+ * By day the letters are dark, in a deep shade of the lot's colour with a
+ * white rim, so they read on cream and pastel walls alike (like the dark
+ * letters on a hotel facade). At night they're redrawn lit: bright fill,
+ * dark rim.
+ */
+function letterColors(hex: string, night: boolean): { fill: string; rim: string } {
+  return night ? { fill: shade(hex, 0.35), rim: "#1d2236" } : { fill: shade(hex, -0.55), rim: "#ffffff" };
+}
+
+/**
+ * Splits a long name onto two lines at the space nearest its middle, so
+ * "GIFTS & DONATIONS" stacks rather than shrinking to a sliver of letters.
+ */
+function letterLines(text: string): string[] {
+  if (text.length <= 11 || !text.includes(" ")) return [text];
+  const middle = text.length / 2;
+  let best = -1;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === " " && (best < 0 || Math.abs(i - middle) < Math.abs(best - middle))) best = i;
+  }
+  return [text.slice(0, best), text.slice(best + 1)];
+}
+
+/** Draws a building's name as mounted letters; returns the box it used, centred in the slot. */
+function drawLetters(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  name: string,
+  { fill, rim }: { fill: string; rim: string },
+): { usedW: number; usedH: number } {
+  const lines = letterLines(name.toUpperCase());
+  // As big as fits: one line can use the whole slot height, two lines half each.
+  let size = lines.length === 1 ? 88 : 52;
+  ctx.font = `900 ${size}px ${LETTER_FONT}`;
+  const widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
+  const fit = (SLOT_W - 24) / widest;
+  if (fit < 1) {
+    size = Math.floor(size * fit);
+    ctx.font = `900 ${size}px ${LETTER_FONT}`;
+  }
+  const width = Math.max(...lines.map((l) => ctx.measureText(l).width));
+  const lineH = size * 1.08;
+  const cx = x + SLOT_W / 2;
+  const top = y + SLOT_H / 2 - (lineH * lines.length) / 2;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  // A rim round each letter, like the returns on mounted channel letters.
+  ctx.lineJoin = "round";
+  ctx.lineWidth = Math.max(4, size * 0.14);
+  lines.forEach((line, i) => {
+    const cy = top + lineH * (i + 0.5);
+    ctx.strokeStyle = rim;
+    ctx.strokeText(line, cx, cy);
+    ctx.fillStyle = fill;
+    ctx.fillText(line, cx, cy);
   });
-  return null;
+  return { usedW: Math.min(SLOT_W, width + 20), usedH: Math.min(SLOT_H, lineH * lines.length + 12) };
 }
 
-/**
- * The signs themselves: plain DOM over the canvas, in the page's own React
- * tree (not one React root per label), so the balance on a poster hides
- * under privacy mode like every other `.amount`. Positioned by SignTracker.
- */
-function SignsLayer({
-  signs,
-  els,
-  night,
-}: {
-  signs: SignSpec[];
-  els: RefObject<Map<string, HTMLDivElement>>;
-  night: boolean;
-}) {
-  return (
-    <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden" aria-hidden>
-      {signs.map(({ id, kind, building: b }) => (
-        <div
-          key={id}
-          ref={(el) => {
-            if (el) els.current.set(id, el);
-            else els.current.delete(id);
-          }}
-          className="absolute left-0 top-0"
-          style={{ opacity: 0, transformOrigin: "50% 100%", willChange: "transform" }}
-        >
-          {kind === "poster" ? (
-            <div className="town-poster" style={{ borderColor: b.color }}>
-              <span className="town-poster-name">{b.name}</span>
-              <span className="town-poster-balance amount" style={b.amount < 0 ? { color: "#c23b3b" } : undefined}>
-                {formatCurrency(b.amount)}
-              </span>
-            </div>
-          ) : (
-            <div
-              className={night ? "town-led town-led-night" : "town-led"}
-              // Long names get smaller letters so the sign stays roughly roof-wide.
-              style={{ color: ledColor(b.color), fontSize: b.name.length > 16 ? 15 : b.name.length > 10 ? 19 : 24 }}
-            >
-              {b.name}
-            </div>
-          )}
-        </div>
-      ))}
-    </div>
+function drawBoardFace(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  name: string,
+  balance: string,
+  negative: boolean,
+  border: string,
+) {
+  const left = x + (SLOT_W - POSTER_W) / 2;
+  ctx.fillStyle = "#fff6dc";
+  ctx.fillRect(left, y, POSTER_W, SLOT_H);
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 8;
+  ctx.strokeRect(left + 4, y + 4, POSTER_W - 8, SLOT_H - 8);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const cx = left + POSTER_W / 2;
+  let size = 42;
+  ctx.font = `800 ${size}px "Segoe UI", system-ui, sans-serif`;
+  const fit = (POSTER_W - 32) / ctx.measureText(name).width;
+  if (fit < 1) {
+    size = Math.floor(size * fit);
+    ctx.font = `800 ${size}px "Segoe UI", system-ui, sans-serif`;
+  }
+  ctx.fillStyle = "#3a2a1a";
+  ctx.fillText(name, cx, y + SLOT_H * 0.36);
+  ctx.font = `700 36px "Segoe UI", system-ui, sans-serif`;
+  ctx.fillStyle = negative ? "#c23b3b" : "#2f6b3a";
+  ctx.fillText(balance, cx, y + SLOT_H * 0.72);
+}
+
+/** Builds the atlas texture and one geometry holding every sign's quad. */
+function buildSigns(buildings: Building[], hideAmounts: boolean, night: boolean, anisotropy: number) {
+  const signs = buildings.filter((b) => b.poster || b.led);
+  const rows = Math.max(1, Math.ceil(signs.length / ATLAS_COLS));
+  const canvas = document.createElement("canvas");
+  canvas.width = SLOT_W * ATLAS_COLS;
+  canvas.height = SLOT_H * rows;
+  const ctx = canvas.getContext("2d")!;
+
+  const draws: SignDraw[] = signs.map((b, i) => {
+    const x = (i % ATLAS_COLS) * SLOT_W;
+    const y = Math.floor(i / ATLAS_COLS) * SLOT_H;
+    if (b.poster) {
+      // Privacy mode reaches in here: the balance is painted as **** instead.
+      const balance = hideAmounts ? "₱ ****" : formatCurrency(b.amount);
+      drawBoardFace(ctx, x, y, b.name, balance, !hideAmounts && b.amount < 0, b.color);
+      return { place: b.poster, usedW: POSTER_W, usedH: SLOT_H };
+    }
+    return { place: b.led!, ...drawLetters(ctx, x, y, b.name, letterColors(b.color, night)) };
+  });
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  draws.forEach(({ place, usedW, usedH }, i) => {
+    // Fit the used part of the slot inside the placement, keeping its aspect.
+    const aspect = usedW / usedH;
+    let h = place.h;
+    let w = h * aspect;
+    if (w > place.w) {
+      w = place.w;
+      h = w / aspect;
+    }
+    const { x, y, z } = place;
+    positions.push(x - w / 2, y - h / 2, z, x + w / 2, y - h / 2, z, x + w / 2, y + h / 2, z, x - w / 2, y + h / 2, z);
+    const sx = (i % ATLAS_COLS) * SLOT_W + (SLOT_W - usedW) / 2;
+    const sy = Math.floor(i / ATLAS_COLS) * SLOT_H + (SLOT_H - usedH) / 2;
+    const u0 = sx / canvas.width;
+    const u1 = (sx + usedW) / canvas.width;
+    // Canvas y runs down; the texture's v runs up (flipY).
+    const v0 = 1 - (sy + usedH) / canvas.height;
+    const v1 = 1 - sy / canvas.height;
+    uvs.push(u0, v0, u1, v0, u1, v1, u0, v1);
+    const base = i * 4;
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  });
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  // Signs are mostly seen at a slant; anisotropic filtering keeps the letters crisp.
+  texture.anisotropy = anisotropy;
+  return { geometry, texture };
+}
+
+function SignMesh({ buildings, hideAmounts, night }: { buildings: Building[]; hideAmounts: boolean; night: boolean }) {
+  const gl = useThree((s) => s.gl);
+  const invalidate = useThree((s) => s.invalidate);
+  const { geometry, texture } = useMemo(
+    () => buildSigns(buildings, hideAmounts, night, gl.capabilities.getMaxAnisotropy()),
+    [buildings, hideAmounts, night, gl],
   );
-}
+  useEffect(() => {
+    invalidate();
+    return () => {
+      geometry.dispose();
+      texture.dispose();
+    };
+  }, [geometry, texture, invalidate]);
 
-/** LED letters glow in the lot's colour, lifted so pale palette entries still read on the dark backing. */
-function ledColor(hex: string) {
-  return shade(hex, 0.25);
+  return (
+    <mesh geometry={geometry} raycast={() => null}>
+      {/* Unlit, so the letters stay bright at night — they read as lit signs then. */}
+      <meshBasicMaterial map={texture} transparent alphaTest={0.05} toneMapped={false} polygonOffset polygonOffsetFactor={-2} />
+    </mesh>
+  );
 }
 
 function SelectedLabel({ world, selectedId }: Pick<TownSceneProps, "world" | "selectedId">) {
@@ -617,17 +718,23 @@ function CameraRig({ halfW, halfD }: { halfW: number; halfD: number }) {
   );
 }
 
-export default function TownScene({ world, selectedId, onSelect, traffic, animate, night }: TownSceneProps) {
+export default function TownScene({
+  world,
+  selectedId,
+  onSelect,
+  traffic,
+  animate,
+  night,
+  hideAmounts,
+}: TownSceneProps) {
   const down = useRef<{ x: number; y: number } | null>(null);
   const shadowReach = world.radius + 4;
   const wrapRef = useRef<HTMLDivElement>(null);
   const onScreen = useOnScreen(wrapRef);
   const reducedMotion = useMemo(prefersReducedMotion, []);
-  const signs = useMemo(() => signsFor(world.buildings), [world.buildings]);
-  const signEls = useRef(new Map<string, HTMLDivElement>());
 
   return (
-    <div ref={wrapRef} className="relative h-full w-full">
+    <div ref={wrapRef} className="h-full w-full">
     <Canvas
       shadows
       dpr={[1, 1.5]}
@@ -674,11 +781,10 @@ export default function TownScene({ world, selectedId, onSelect, traffic, animat
         animate={traffic && onScreen && !reducedMotion}
         night={night}
       />
-      <SignTracker signs={signs} els={signEls} />
+      <SignMesh buildings={world.buildings} hideAmounts={hideAmounts} night={night} />
       <SelectedLabel world={world} selectedId={selectedId} />
       <CameraRig halfW={world.halfW} halfD={world.halfD} />
     </Canvas>
-    <SignsLayer signs={signs} els={signEls} night={night} />
     </div>
   );
 }
