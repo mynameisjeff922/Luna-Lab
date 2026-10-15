@@ -2,11 +2,11 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Briefcase, House, Loader2, Store, X, type LucideIcon } from "lucide-react";
+import { Briefcase, Car, House, Loader2, Store, X, type LucideIcon } from "lucide-react";
 import type { Transaction } from "@/lib/types";
 import { getCategoryTotals, isInPeriod, periodLabel, type AssetBalance } from "@/lib/finance";
 import { formatCurrency, formatCurrencyPrecise } from "@/lib/format";
-import { buildWorld, nextHouse, type Building, type BuildingKind } from "@/lib/world";
+import { buildWorld, getMoneyFlows, nextHouse, type Building, type BuildingKind, type MoneyFlow } from "@/lib/world";
 import { PeriodFilter, useFlowPeriod } from "@/components/dashboard/period-filter";
 import { PrivacyToggle } from "@/components/dashboard/privacy";
 import { cn } from "@/lib/utils";
@@ -71,23 +71,27 @@ export function MoneyTown({ transactions, assets, months, initialMonth }: MoneyT
   const sceneRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowScreen();
 
-  const periodRows = useMemo(() => {
+  const [traffic, setTraffic] = useState(true);
+
+  // Transfers too: they don't count as income or spending, but they do drive.
+  const flowRows = useMemo(() => {
     const now = new Date();
-    return transactions.filter((t) => (t.type === "Income" || t.type === "Expense") && isInPeriod(t, period, now));
+    return transactions.filter((t) => isInPeriod(t, period, now));
   }, [transactions, period]);
+  const periodRows = useMemo(() => flowRows.filter((t) => t.type === "Income" || t.type === "Expense"), [flowRows]);
 
   const { world, totals } = useMemo(() => {
     const income = getCategoryTotals(periodRows, "Income");
     const expenses = getCategoryTotals(periodRows, "Expense");
     return {
-      world: buildWorld(assets, income, expenses, narrow ? 3 : undefined),
+      world: buildWorld({ assets, income, expenses, flows: getMoneyFlows(flowRows) }, narrow ? 3 : undefined),
       totals: {
         income: income.reduce((sum, c) => sum + c.amount, 0),
         expense: expenses.reduce((sum, c) => sum + c.amount, 0),
         homes: assets.reduce((sum, a) => sum + a.balance, 0),
       },
     };
-  }, [assets, periodRows, narrow]);
+  }, [assets, periodRows, flowRows, narrow]);
 
   // A period without that category simply closes the panel.
   const selected = world.buildings.find((b) => b.id === selectedId) ?? null;
@@ -110,8 +114,22 @@ export function MoneyTown({ transactions, assets, months, initialMonth }: MoneyT
             Each account is a home — the bigger the balance, the nicer the house. Workplaces earn your income; stores are where it goes.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <PeriodFilter value={period} onChange={setPeriod} months={months} lastMonth={lastMonth} />
+          <button
+            onClick={() => setTraffic(!traffic)}
+            aria-pressed={traffic}
+            title={traffic ? "Stop traffic" : "Show traffic"}
+            className={cn(
+              "flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors",
+              traffic
+                ? "border-transparent bg-[var(--text-primary)] text-white"
+                : "border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--text-muted)] hover:text-[var(--text-secondary)]",
+            )}
+          >
+            <Car size={13} />
+            Traffic {traffic ? "on" : "off"}
+          </button>
           <PrivacyToggle variant="light" />
         </div>
       </header>
@@ -121,7 +139,7 @@ export function MoneyTown({ transactions, assets, months, initialMonth }: MoneyT
         className="relative h-[58vh] min-h-[400px] overflow-hidden rounded-2xl border border-[var(--border-hairline)] shadow-[var(--shadow-card)] lg:h-[calc(100dvh-170px)] lg:min-h-[560px]"
         style={{ background: "linear-gradient(180deg, #cfe6fb 0%, #e9f3fc 55%, #f7fafd 100%)" }}
       >
-        <TownScene world={world} selectedId={selectedId} onSelect={setSelectedId} />
+        <TownScene world={world} selectedId={selectedId} onSelect={setSelectedId} traffic={traffic} />
 
         <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap gap-1.5 pr-3">
           <Chip label={`Income · ${label}`} value={totals.income} color={KIND_META.income.tint} />
@@ -138,6 +156,7 @@ export function MoneyTown({ transactions, assets, months, initialMonth }: MoneyT
         {selected && (
           <BuildingPanel
             building={selected}
+            flows={world.flows}
             transactions={transactions}
             periodRows={periodRows}
             periodLabel={label}
@@ -171,16 +190,42 @@ function Chip({ label, value, color }: { label: string; value: number; color: st
 
 interface BuildingPanelProps {
   building: Building;
+  flows: MoneyFlow[];
   transactions: Transaction[];
   periodRows: Transaction[];
   periodLabel: string;
   onClose: () => void;
 }
 
+/** "income:Salary" → "Salary". */
+function nameOf(id: string) {
+  return id.slice(id.indexOf(":") + 1);
+}
+
+/**
+ * Where this lot's money came from and went, worded from its side of the
+ * street: a home has money "From Salary" and "To Food", a store is "Paid
+ * from RCBC", a workplace "Paid into RCBC".
+ */
+function moneyFlowRows(building: Building, flows: MoneyFlow[]): { label: string; amount: number }[] {
+  const incoming = flows.filter((f) => f.to === building.id);
+  const outgoing = flows.filter((f) => f.from === building.id);
+  if (building.kind === "home") {
+    return [
+      ...incoming.map((f) => ({ label: `From ${nameOf(f.from)}`, amount: f.amount })),
+      ...outgoing.map((f) => ({ label: `To ${nameOf(f.to)}`, amount: f.amount })),
+    ];
+  }
+  if (building.kind === "expense") return incoming.map((f) => ({ label: `Paid from ${nameOf(f.from)}`, amount: f.amount }));
+  if (building.kind === "income") return outgoing.map((f) => ({ label: `Paid into ${nameOf(f.to)}`, amount: f.amount }));
+  return [];
+}
+
 /** Side panel on desktop, bottom sheet on a phone — both over the scene. */
-function BuildingPanel({ building, transactions, periodRows, periodLabel, onClose }: BuildingPanelProps) {
+function BuildingPanel({ building, flows, transactions, periodRows, periodLabel, onClose }: BuildingPanelProps) {
   const meta = KIND_META[building.kind];
   const Icon = meta.icon;
+  const flowRows = useMemo(() => moneyFlowRows(building, flows), [building, flows]);
 
   const recent = useMemo(() => {
     if (building.kind === "home") {
@@ -256,6 +301,20 @@ function BuildingPanel({ building, transactions, periodRows, periodLabel, onClos
             {building.amount < 0 ? "Back to a shack at " : `Upgrades to a ${upgrade.label.toLowerCase()} at `}
             <span className="amount font-semibold text-[var(--text-primary)]">{formatCurrency(upgrade.min)}</span>
           </p>
+        )}
+
+        {flowRows.length > 0 && (
+          <section className="mt-4">
+            <h3 className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">Money flow · {periodLabel}</h3>
+            <ul className="flex flex-col gap-1.5">
+              {flowRows.map((row) => (
+                <li key={row.label} className="flex items-center gap-2 text-sm">
+                  <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{row.label}</span>
+                  <span className="amount shrink-0 tabular-nums text-[var(--text-secondary)]">{formatCurrency(row.amount)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
 
         {building.subs.length > 0 && (
