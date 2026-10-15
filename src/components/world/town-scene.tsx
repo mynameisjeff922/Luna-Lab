@@ -31,6 +31,7 @@ const GROW_SECONDS = 0.7;
 const GROW_STAGGER = 0.035;
 
 const box = new THREE.BoxGeometry(1, 1, 1);
+const WHITE_HEX = "#ffffff";
 const scratch = new THREE.Object3D();
 const scratchColor = new THREE.Color();
 
@@ -177,33 +178,77 @@ function Buildings({ world, selectedId, onSelect, animate }: Omit<TownSceneProps
   );
 }
 
-// ── Traffic ──────────────────────────────────────────────────────────────────
+// ── Traffic: Pokémon walking the money between lots ─────────────────────────
 
-/** Road speed, in tiles per second. */
-const SPEED = 2.6;
-/** Distance over which a vehicle grows out of (and shrinks into) its lot. */
+/** Walking speed, in tiles per second. */
+const SPEED = 1.8;
+/** Distance over which a walker grows out of (and shrinks into) its lot. */
 const RAMP = 0.8;
+/** Walkers are drawn bigger than life against the houses, so they read at the default zoom. */
+const WALKER_SCALE = 1.5;
 const ROAD_Y = 0.03;
 
-/** One vehicle: a route, and where along it this one starts (0–1). */
+/** One walker: a route, and where along it this one starts (0–1). */
 interface Vehicle {
   route: Route;
   phase: number;
 }
 
-/** Box parts per vehicle, in vehicle space (x forward). Vans are taller and boxier than cars. */
-const VAN_PARTS = [
-  { o: [-0.1, 0.33, 0], s: [0.85, 0.5, 0.48], body: true },
-  { o: [0.36, 0.24, 0], s: [0.26, 0.32, 0.46], body: false },
+interface Part {
+  /** Offset in walker space: x forward, y up, z to the side. */
+  o: [number, number, number];
+  s: [number, number, number];
+  color: string;
+}
+
+const PIKA_YELLOW = "#f7d43c";
+const MEOWTH_CREAM = "#f4e3b3";
+const INK = "#2f2f35";
+
+/** Income: a Pikachu-like walker — ears with black tips, red cheeks, a zigzag tail. */
+const PIKACHU: Part[] = [
+  { o: [0, 0.2, 0], s: [0.34, 0.32, 0.36], color: PIKA_YELLOW },
+  { o: [0.06, 0.48, 0], s: [0.34, 0.3, 0.4], color: PIKA_YELLOW },
+  { o: [0.02, 0.74, -0.13], s: [0.08, 0.24, 0.08], color: PIKA_YELLOW },
+  { o: [0.02, 0.74, 0.13], s: [0.08, 0.24, 0.08], color: PIKA_YELLOW },
+  { o: [0.02, 0.88, -0.13], s: [0.085, 0.08, 0.085], color: INK },
+  { o: [0.02, 0.88, 0.13], s: [0.085, 0.08, 0.085], color: INK },
+  { o: [0.2, 0.43, -0.16], s: [0.06, 0.08, 0.08], color: "#e3352f" },
+  { o: [0.2, 0.43, 0.16], s: [0.06, 0.08, 0.08], color: "#e3352f" },
+  { o: [0.23, 0.53, -0.08], s: [0.02, 0.07, 0.05], color: INK },
+  { o: [0.23, 0.53, 0.08], s: [0.02, 0.07, 0.05], color: INK },
+  { o: [-0.24, 0.42, 0], s: [0.08, 0.3, 0.06], color: PIKA_YELLOW },
+  { o: [-0.2, 0.24, 0], s: [0.08, 0.1, 0.06], color: "#8a5a32" },
 ];
-const CAR_PARTS = [
-  { o: [0, 0.2, 0], s: [0.86, 0.26, 0.46], body: true },
-  { o: [-0.06, 0.41, 0], s: [0.46, 0.2, 0.4], body: false },
+
+/** Spending: a Meowth-like walker — Pay Day's cat, gold coin on its forehead. */
+const MEOWTH: Part[] = [
+  { o: [0, 0.2, 0], s: [0.3, 0.3, 0.3], color: MEOWTH_CREAM },
+  { o: [0.05, 0.48, 0], s: [0.36, 0.3, 0.42], color: MEOWTH_CREAM },
+  { o: [0, 0.68, -0.14], s: [0.1, 0.14, 0.1], color: "#3a3a3a" },
+  { o: [0, 0.68, 0.14], s: [0.1, 0.14, 0.1], color: "#3a3a3a" },
+  { o: [0.16, 0.57, 0], s: [0.04, 0.12, 0.12], color: "#f2c14e" },
+  { o: [0.05, 0.03, -0.09], s: [0.12, 0.06, 0.1], color: "#8a5a32" },
+  { o: [0.05, 0.03, 0.09], s: [0.12, 0.06, 0.1], color: "#8a5a32" },
+  { o: [-0.22, 0.3, 0], s: [0.08, 0.3, 0.06], color: MEOWTH_CREAM },
+  { o: [-0.22, 0.48, 0], s: [0.09, 0.08, 0.07], color: "#8a5a32" },
+  { o: [0.23, 0.5, -0.08], s: [0.02, 0.07, 0.05], color: INK },
+  { o: [0.23, 0.5, 0.08], s: [0.02, 0.07, 0.05], color: INK },
 ];
-const PARTS_PER_VEHICLE = 2;
+
+/** Transfers between your own accounts: a Poké Ball rolling across. */
+const POKE_BALL: Part[] = [
+  { o: [0, 0.12, 0], s: [0.3, 0.12, 0.3], color: "#ffffff" },
+  { o: [0, 0.25, 0], s: [0.3, 0.13, 0.3], color: "#e3352f" },
+  { o: [0, 0.185, 0], s: [0.32, 0.03, 0.32], color: INK },
+  { o: [0.155, 0.185, 0], s: [0.02, 0.08, 0.08], color: "#ffffff" },
+];
+
+/** Instance slots per walker: the largest species; smaller ones leave slots at zero scale. */
+const PARTS_PER_VEHICLE = Math.max(PIKACHU.length, MEOWTH.length, POKE_BALL.length);
 
 function partsFor(route: Route) {
-  return route.kind === "income" ? VAN_PARTS : CAR_PARTS;
+  return route.kind === "income" ? PIKACHU : route.kind === "expense" ? MEOWTH : POKE_BALL;
 }
 
 /** Position and heading along a route at distance `d`. */
@@ -220,9 +265,9 @@ function along(route: Route, d: number): [number, number, number] {
 }
 
 /**
- * Every vehicle in one instanced mesh, two boxes each. Matrices change every
- * frame; colours only when the routes or the selection do. Picking is off so
- * a tap always lands on the lot underneath.
+ * Every walker in one instanced mesh, a fixed number of box slots each.
+ * Matrices change every frame; colours only when the routes or the
+ * selection do. Picking is off so a tap always lands on the lot underneath.
  */
 function Traffic({ routes, selectedId, running }: { routes: Route[]; selectedId: string | null; running: boolean }) {
   const ref = useRef<THREE.InstancedMesh>(null);
@@ -241,12 +286,24 @@ function Traffic({ routes, selectedId, running }: { routes: Route[]; selectedId:
     if (!mesh) return;
     vehicles.forEach((v, i) => {
       const touches = selectedId === null || v.route.from === selectedId || v.route.to === selectedId;
-      const body = touches ? v.route.color : shade(v.route.color, 0.7);
-      partsFor(v.route).forEach((part, p) => {
-        mesh.setColorAt(i * PARTS_PER_VEHICLE + p, scratchColor.set(part.body ? body : shade(body, 0.55)));
-      });
+      const parts = partsFor(v.route);
+      for (let p = 0; p < PARTS_PER_VEHICLE; p++) {
+        const slot = i * PARTS_PER_VEHICLE + p;
+        if (p >= parts.length) {
+          // A smaller species leaves its spare slots at zero scale for good.
+          scratch.position.set(0, -10, 0);
+          scratch.scale.set(0, 0, 0);
+          scratch.updateMatrix();
+          mesh.setMatrixAt(slot, scratch.matrix);
+          mesh.setColorAt(slot, scratchColor.set(WHITE_HEX));
+          continue;
+        }
+        // Off-route walkers fade towards white rather than vanishing.
+        mesh.setColorAt(slot, scratchColor.set(touches ? parts[p].color : shade(parts[p].color, 0.7)));
+      }
     });
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.instanceMatrix.needsUpdate = true;
     invalidate();
   }, [vehicles, selectedId, invalidate]);
 
@@ -266,13 +323,19 @@ function Traffic({ routes, selectedId, running }: { routes: Route[]; selectedId:
       const length = v.route.lengths[v.route.lengths.length - 1];
       const d = (t * SPEED + v.phase * length) % length;
       const [x, z, heading] = along(v.route, d);
-      const ramp = Math.min(1, d / RAMP, (length - d) / RAMP);
+      const ramp = Math.min(1, d / RAMP, (length - d) / RAMP) * WALKER_SCALE;
       const cos = Math.cos(heading);
       const sin = Math.sin(heading);
+      // A little hop per step for the walkers; a Poké Ball just rolls.
+      const bob = v.route.kind === "transfer" ? 0 : Math.abs(Math.sin(t * 11 + i * 1.7)) * 0.07;
       partsFor(v.route).forEach((part, p) => {
         const [ox, oy, oz] = part.o;
         // Rotate the part's offset by the heading, about y.
-        scratch.position.set(x + ox * cos + oz * sin, ROAD_Y + oy * ramp, z - ox * sin + oz * cos);
+        scratch.position.set(
+          x + (ox * cos + oz * sin) * ramp,
+          ROAD_Y + (oy + bob) * ramp,
+          z + (-ox * sin + oz * cos) * ramp,
+        );
         scratch.rotation.set(0, heading, 0);
         scratch.scale.set(part.s[0] * ramp + 1e-3, part.s[1] * ramp + 1e-3, part.s[2] * ramp + 1e-3);
         scratch.updateMatrix();
