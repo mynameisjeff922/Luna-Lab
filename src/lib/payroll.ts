@@ -83,6 +83,44 @@ export function estimatedPayDate(entry: PayrollEntry, avgDays: number | null): D
   return date;
 }
 
+/** An invoice counts as past due once this many days have passed since its invoice date. */
+export const PAST_DUE_DAYS = 30;
+
+export interface UnpaidInvoice {
+  id: string;
+  number: string;
+  /** yyyy-mm-dd */
+  invoiceDate: string;
+  /** USD */
+  amount: number;
+  /** Whole days since the invoice date, as of the day asked about. */
+  daysOut: number;
+  pastDue: boolean;
+}
+
+/**
+ * Invoices still unpaid at the end of `asOf`'s day: issued on or before it,
+ * and either unpaid or paid after it — so a past month in the time-lapse
+ * shows the invoices that were outstanding then. Past due = more than
+ * PAST_DUE_DAYS since the invoice date. Oldest first.
+ */
+export function unpaidInvoicesAsOf(entries: PayrollEntry[], asOf: Date): UnpaidInvoice[] {
+  const day = new Date(asOf.getFullYear(), asOf.getMonth(), asOf.getDate());
+  return entries
+    .filter((e) => {
+      const issued = parseIsoDate(e.invoiceDate);
+      if (issued > day) return false;
+      if (!e.paid) return true;
+      // Paid with no date recorded: treat it as paid all along.
+      return e.datePaid !== null && parseIsoDate(e.datePaid) > day;
+    })
+    .map((e) => {
+      const daysOut = Math.floor((day.getTime() - parseIsoDate(e.invoiceDate).getTime()) / 86_400_000);
+      return { id: e.id, number: e.number, invoiceDate: e.invoiceDate, amount: e.amount, daysOut, pastDue: daysOut > PAST_DUE_DAYS };
+    })
+    .sort((a, b) => a.invoiceDate.localeCompare(b.invoiceDate));
+}
+
 /** "Jun30-Jul14" — payroll week label from a billing period. */
 export function weekLabel(start: Date, end: Date): string {
   const part = (d: Date) => `${d.toLocaleDateString("en-US", { month: "short" })}${d.getDate()}`;
