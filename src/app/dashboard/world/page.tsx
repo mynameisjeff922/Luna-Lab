@@ -5,13 +5,13 @@ import type { Transaction } from "@/lib/types";
 import { getAssetBalances, getAvailableMonths } from "@/lib/finance";
 import { Card, CardContent } from "@/components/ui/card";
 import { PrivacyProvider } from "@/components/dashboard/privacy";
-import { MoneyIsland } from "@/components/world/money-island";
+import { MoneyTown } from "@/components/world/money-town";
 
 export const revalidate = 60;
 
 export const metadata: Metadata = {
-  title: "Money Island",
-  description: "Your finances as a little 3D floating town",
+  title: "Money Town",
+  description: "Your finances as a little 3D neighbourhood",
 };
 
 export default async function WorldPage() {
@@ -46,7 +46,7 @@ export default async function WorldPage() {
             </CardContent>
           </Card>
         )}
-        <MoneyIsland
+        <MoneyTown
           transactions={transactions}
           assets={getAssetBalances(transactions)}
           months={months}

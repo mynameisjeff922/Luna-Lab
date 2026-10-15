@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { CheckSquare, LayoutDashboard, Lightbulb, Map, ReceiptText, TreePalm } from "lucide-react";
+import { CheckSquare, House, LayoutDashboard, Lightbulb, Map, ReceiptText } from "lucide-react";
 
 export interface AppCard {
   title: string;
@@ -20,11 +20,11 @@ export const APPS: AppCard[] = [
     gradient: "linear-gradient(135deg, #1e56c8 0%, #123a8f 45%, #0b1a4a 100%)",
   },
   {
-    title: "Money Island",
-    description: "Your finances as a little 3D town — vaults, factories and shops sized by your money.",
+    title: "Money Town",
+    description: "Your finances as a little 3D neighbourhood — bigger balances, nicer houses.",
     href: "/dashboard/world",
-    icon: TreePalm,
-    // Sky into grass into deep island green — the scene's own colours.
+    icon: House,
+    // Sky into lawn into hedge green — the scene's own colours.
     gradient: "linear-gradient(135deg, #5fb0e8 0%, #3f9a6a 50%, #1d4d3a 100%)",
   },
   {
