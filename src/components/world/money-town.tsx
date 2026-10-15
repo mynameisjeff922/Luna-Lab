@@ -4,14 +4,17 @@ import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Briefcase,
-  PawPrint,
+  FileClock,
   House,
   Landmark,
   LandPlot,
   Loader2,
+  Moon,
+  PawPrint,
   Pause,
   Play,
   Store,
+  Sun,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -30,6 +33,8 @@ import {
 } from "@/lib/finance";
 import { formatCurrency, formatCurrencyPrecise, formatFullDate } from "@/lib/format";
 import { getLandProgress } from "@/lib/land";
+import { formatUsd } from "@/lib/invoice";
+import { PAST_DUE_DAYS, unpaidInvoicesAsOf, type PayrollEntry } from "@/lib/payroll";
 import {
   buildWorld,
   getMoneyFlows,
@@ -60,17 +65,21 @@ const KIND_META: Record<BuildingKind, { label: string; icon: LucideIcon; tint: s
   expense: { label: "Store", icon: Store, tint: "#e34948" },
   townhall: { label: "Landmark", icon: Landmark, tint: "#1e3a6e" },
   land: { label: "Landmark", icon: LandPlot, tint: "#8a6440" },
+  payroll: { label: "PITC Payroll", icon: FileClock, tint: "#2b9c95" },
 };
 
 const DIRECTORY: { title: string; kinds: BuildingKind[]; icon: LucideIcon; tint: string }[] = [
   { title: "Homes", kinds: ["home"], icon: House, tint: KIND_META.home.tint },
   { title: "Income", kinds: ["income"], icon: Briefcase, tint: KIND_META.income.tint },
   { title: "Spending", kinds: ["expense"], icon: Store, tint: KIND_META.expense.tint },
-  { title: "Landmarks", kinds: ["townhall", "land"], icon: Landmark, tint: KIND_META.townhall.tint },
+  { title: "Landmarks", kinds: ["townhall", "land", "payroll"], icon: Landmark, tint: KIND_META.townhall.tint },
 ];
 
 /** Time-lapse speed: one month per step. */
 const STEP_MS = 600;
+
+/** The town turns from day to night (and back) on its own this often. */
+const DAY_NIGHT_MS = 5 * 60 * 1000;
 
 interface MoneyTownProps {
   transactions: Transaction[];
@@ -80,6 +89,8 @@ interface MoneyTownProps {
   initialMonth: string;
   /** Land payment status, with DEFAULT_PAID already applied when nothing is saved. */
   landPaid: Record<string, boolean>;
+  /** Every PITC Payroll entry; the page derives the unpaid queue for the day shown. Null: couldn't load, no office. */
+  payroll: PayrollEntry[] | null;
 }
 
 /** Signed effect on the account, for a home's recent-activity list. */
@@ -118,10 +129,19 @@ function useNarrowScreen() {
   return narrow;
 }
 
-export function MoneyTown({ transactions, assets, months, initialMonth, landPaid }: MoneyTownProps) {
+export function MoneyTown({ transactions, assets, months, initialMonth, landPaid, payroll }: MoneyTownProps) {
   const { period, setPeriod, lastMonth } = useFlowPeriod(initialMonth);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [traffic, setTraffic] = useState(true);
+
+  // Day and night. Night sends every Pokémon inside until morning. The town
+  // also turns over on its own every DAY_NIGHT_MS; any switch, by hand or
+  // not, restarts that clock, so a manual "Night" gets its full five minutes.
+  const [night, setNight] = useState(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => setNight((n) => !n), DAY_NIGHT_MS);
+    return () => window.clearTimeout(id);
+  }, [night]);
   const sceneRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowScreen();
 
@@ -174,6 +194,7 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
           goal: goals.get(monthLabel(now.getFullYear(), now.getMonth())) ?? null,
           land: getLandProgress(landPaid),
         },
+        payroll: payroll ? unpaidInvoicesAsOf(payroll, now) : undefined,
       };
     }
     const month = timeline[replay].value;
@@ -189,8 +210,10 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
         goal: goals.get(monthLabel(y, m - 1)) ?? null,
         land: getLandProgress(landPaid, end),
       },
+      // The invoices that were outstanding at that month's end.
+      payroll: payroll ? unpaidInvoicesAsOf(payroll, end) : undefined,
     };
-  }, [replay, timeline, transactions, period, assets, goals, landPaid]);
+  }, [replay, timeline, transactions, period, assets, goals, landPaid, payroll]);
 
   // Transfers too: they don't count as income or spending, but they do drive.
   const periodRows = useMemo(
@@ -210,6 +233,7 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
           flows: getMoneyFlows(view.flowRows),
           civic: view.civic,
           roster: replay === null ? undefined : roster,
+          payroll: view.payroll,
         },
         narrow ? 3 : undefined,
       ),
@@ -267,6 +291,20 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
             <PawPrint size={13} />
             Pokémon {traffic ? "on" : "off"}
           </button>
+          <button
+            onClick={() => setNight(!night)}
+            aria-pressed={night}
+            title={night ? "Make it morning — the Pokémon come back out" : "Make it night — the Pokémon go inside"}
+            className={cn(
+              "flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors",
+              night
+                ? "border-transparent bg-[#1f2a52] text-[#ffe08a]"
+                : "border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+            )}
+          >
+            {night ? <Moon size={13} /> : <Sun size={13} />}
+            {night ? "Night" : "Day"}
+          </button>
           <PrivacyToggle variant="light" />
         </div>
       </header>
@@ -311,7 +349,12 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
         // Tapping the scene pauses the time-lapse (and can still select a lot).
         onPointerDown={() => playing && pause()}
         className="relative h-[58vh] min-h-[400px] overflow-hidden rounded-2xl border border-[var(--border-hairline)] shadow-[var(--shadow-card)] lg:h-[calc(100dvh-220px)] lg:min-h-[540px]"
-        style={{ background: "linear-gradient(180deg, #cfe6fb 0%, #e9f3fc 55%, #f7fafd 100%)" }}
+        style={{
+          background: night
+            ? "linear-gradient(180deg, #0e1734 0%, #1c2a57 60%, #2b3b6b 100%)"
+            : "linear-gradient(180deg, #cfe6fb 0%, #e9f3fc 55%, #f7fafd 100%)",
+          transition: "background 0.8s ease",
+        }}
       >
         <TownScene
           world={world}
@@ -319,9 +362,11 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
           onSelect={setSelectedId}
           traffic={traffic}
           animate={!replaying}
+          night={night}
         />
 
-        <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap gap-1.5 pr-3">
+        {/* z-20: above the signs pinned into the scene (their z-index tops out at 10). */}
+        <div className="pointer-events-none absolute left-3 top-3 z-20 flex flex-wrap gap-1.5 pr-3">
           <Chip label={`Income · ${label}`} value={totals.income} color={KIND_META.income.tint} />
           <Chip label={`Spent · ${label}`} value={totals.expense} color={KIND_META.expense.tint} />
           <Chip label="Balances" value={totals.homes} color={KIND_META.home.tint} />
@@ -492,12 +537,54 @@ function LandDetails({ building }: { building: Building }) {
   );
 }
 
+/**
+ * The PITC Payroll office: what's still owed (in USD, like the payroll
+ * tracker) and each unpaid invoice — one per Pokémon in the queue outside.
+ */
+function PayrollDetails({ building }: { building: Building }) {
+  const unpaid = building.unpaid ?? [];
+  const pastDue = unpaid.filter((inv) => inv.pastDue);
+  return (
+    <>
+      <p className="text-xs text-[var(--text-muted)]">Receivable</p>
+      <p className="amount text-2xl font-semibold tabular-nums text-[var(--text-primary)]">{formatUsd(building.amount)}</p>
+      <p className="mt-1 text-xs text-[var(--text-secondary)]">
+        {unpaid.length === 0
+          ? "Every invoice is paid — nobody's waiting outside."
+          : `${unpaid.length} unpaid ${unpaid.length === 1 ? "invoice" : "invoices"}, ${pastDue.length} past due (over ${PAST_DUE_DAYS} days since the invoice date).`}
+      </p>
+      {unpaid.length > 0 && (
+        <ul className="mt-3 flex flex-col divide-y divide-[var(--border-hairline)]">
+          {unpaid.map((inv) => (
+            <li key={inv.id} className="flex items-center gap-2 py-1.5 text-sm">
+              <span className="w-10 shrink-0 text-xs font-semibold tabular-nums text-[var(--text-muted)]">#{inv.number}</span>
+              <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">
+                {shortDate(parseLocalDate(inv.invoiceDate))}
+                <span className={cn("ml-1.5 text-xs", inv.pastDue ? "font-semibold text-[var(--status-critical)]" : "text-[var(--text-muted)]")}>
+                  {inv.pastDue ? `! ${inv.daysOut} days` : `${inv.daysOut} days`}
+                </span>
+              </span>
+              <span className="amount shrink-0 tabular-nums text-[var(--text-secondary)]">{formatUsd(inv.amount)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** yyyy-mm-dd as a local date — never `new Date(string)`, which parses as UTC. */
+function parseLocalDate(value: string) {
+  const [y, m, d] = value.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
 /** Side panel on desktop, bottom sheet on a phone — both over the scene. */
 function BuildingPanel({ building, flows, transactions, periodRows, periodLabel, asOf, onClose }: BuildingPanelProps) {
   const meta = KIND_META[building.kind];
   const Icon = meta.icon;
   const flowRows = useMemo(() => moneyFlowRows(building, flows), [building, flows]);
-  const civic = building.kind === "townhall" || building.kind === "land";
+  const civic = building.kind === "townhall" || building.kind === "land" || building.kind === "payroll";
 
   const recent = useMemo(() => {
     if (building.kind === "home") {
@@ -527,7 +614,7 @@ function BuildingPanel({ building, flows, transactions, periodRows, periodLabel,
   return (
     <aside
       aria-label={`${building.name} details`}
-      className="absolute inset-x-2 bottom-2 flex max-h-[58%] flex-col overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-white/90 shadow-[var(--shadow-card-hover)] backdrop-blur lg:inset-x-auto lg:bottom-3 lg:right-3 lg:top-3 lg:max-h-none lg:w-[340px]"
+      className="absolute inset-x-2 bottom-2 z-20 flex max-h-[58%] flex-col overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-white/90 shadow-[var(--shadow-card-hover)] backdrop-blur lg:inset-x-auto lg:bottom-3 lg:right-3 lg:top-3 lg:max-h-none lg:w-[340px]"
     >
       <div className="flex items-start gap-3 border-b border-[var(--border-hairline)] px-4 py-3">
         <span
@@ -556,6 +643,8 @@ function BuildingPanel({ building, flows, transactions, periodRows, periodLabel,
           <TownHallDetails building={building} />
         ) : building.kind === "land" ? (
           <LandDetails building={building} />
+        ) : building.kind === "payroll" ? (
+          <PayrollDetails building={building} />
         ) : (
           <>
             <div className="flex items-baseline justify-between gap-2">
@@ -704,6 +793,10 @@ function Directory({
                       {b.kind === "land" && b.land ? (
                         <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">
                           {b.land.paidCount}/{b.land.total} paid
+                        </span>
+                      ) : b.kind === "payroll" ? (
+                        <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">
+                          {b.unpaid?.length ?? 0} unpaid · <span className="amount">{formatUsd(b.amount)}</span>
                         </span>
                       ) : (
                         <span className="amount shrink-0 tabular-nums text-[var(--text-secondary)]">

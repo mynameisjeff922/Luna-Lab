@@ -4,8 +4,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import type { Block, Route, World } from "@/lib/world";
-import { shade } from "@/lib/world";
+import type { Block, Building, Route, Waiter, World } from "@/lib/world";
+import { GLOW_COLORS, shade } from "@/lib/world";
+import { formatCurrency } from "@/lib/format";
 
 interface TownSceneProps {
   world: World;
@@ -18,6 +19,8 @@ interface TownSceneProps {
    * each month swaps in place rather than every lot rising from zero again.
    */
   animate: boolean;
+  /** Night: moonlight, lit windows, and every Pokémon goes inside until morning. */
+  night: boolean;
 }
 
 function prefersReducedMotion() {
@@ -84,7 +87,7 @@ function StaticBlocks({ blocks, shadows = true, opacity = 1 }: { blocks: Block[]
  * back to its building; selection dims everything else rather than adding
  * meshes, so a tap costs no extra draw calls.
  */
-function Buildings({ world, selectedId, onSelect, animate }: Omit<TownSceneProps, "traffic">) {
+function Buildings({ world, selectedId, onSelect, animate, night }: Omit<TownSceneProps, "traffic">) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((s) => s.invalidate);
   const [hovered, setHovered] = useState<number | null>(null);
@@ -119,11 +122,14 @@ function Buildings({ world, selectedId, onSelect, animate }: Omit<TownSceneProps
       scratchColor.set(b.color);
       if (selected >= 0 && b.building !== selected) scratchColor.set(shade(b.color, 0.55));
       else if (b.building === hovered) scratchColor.set(shade(b.color, 0.25));
+      // At night the glass lights up: a warm colour pushed past 1.0 so it
+      // still reads bright under the dim moonlight (Lambert has no per-instance emissive).
+      if (night && GLOW_COLORS.includes(b.color)) scratchColor.setRGB(2.6, 1.9, 0.7);
       mesh.setColorAt(i, scratchColor);
     });
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     invalidate();
-  }, [blocks, selected, hovered, invalidate]);
+  }, [blocks, selected, hovered, night, invalidate]);
 
   useFrame(({ clock }) => {
     const mesh = ref.current;
@@ -188,11 +194,10 @@ const RAMP = 0.8;
 const WALKER_SCALE = 1.5;
 const ROAD_Y = 0.03;
 
-/** One walker: a route, and where along it this one starts (0–1). */
-interface Vehicle {
-  route: Route;
-  phase: number;
-}
+/** A Pokémon in the walker mesh: one carrying money along a route, or one waiting at the payroll office. */
+type Walker =
+  | { kind: "mover"; route: Route; phase: number; parts: Part[]; from: string; to: string }
+  | { kind: "waiter"; waiter: Waiter; parts: Part[] };
 
 interface Part {
   /** Offset in walker space: x forward, y up, z to the side. */
@@ -244,8 +249,18 @@ const POKE_BALL: Part[] = [
   { o: [0.155, 0.185, 0], s: [0.02, 0.08, 0.08], color: "#ffffff" },
 ];
 
+/** A red "!" floating over a waiting Pokémon whose invoice is past due. */
+const EXCLAIM: Part[] = [
+  { o: [0.04, 1.24, 0], s: [0.08, 0.26, 0.08], color: "#e3352f" },
+  { o: [0.04, 1.04, 0], s: [0.08, 0.08, 0.08], color: "#e3352f" },
+];
+const WAITER_PAST_DUE: Part[] = [...PIKACHU, ...EXCLAIM];
+
 /** Instance slots per walker: the largest species; smaller ones leave slots at zero scale. */
-const PARTS_PER_VEHICLE = Math.max(PIKACHU.length, MEOWTH.length, POKE_BALL.length);
+const PARTS_PER_VEHICLE = Math.max(PIKACHU.length, MEOWTH.length, POKE_BALL.length, WAITER_PAST_DUE.length);
+
+/** How long everyone takes to go inside at night, or come back out in the morning. */
+const HOMEWARD_SECONDS = 1.2;
 
 function partsFor(route: Route) {
   return route.kind === "income" ? PIKACHU : route.kind === "expense" ? MEOWTH : POKE_BALL;
@@ -265,31 +280,90 @@ function along(route: Route, d: number): [number, number, number] {
 }
 
 /**
- * Every walker in one instanced mesh, a fixed number of box slots each.
- * Matrices change every frame; colours only when the routes or the
- * selection do. Picking is off so a tap always lands on the lot underneath.
+ * Every Pokémon in one instanced mesh, a fixed number of box slots each:
+ * the payroll queue first, then the walkers carrying money. Matrices change
+ * every frame; colours only when the routes or the selection do. Picking is
+ * off so a tap always lands on the lot underneath.
  */
-function Traffic({ routes, selectedId, running }: { routes: Route[]; selectedId: string | null; running: boolean }) {
+interface TrafficProps {
+  routes: Route[];
+  waiters: Waiter[];
+  selectedId: string | null;
+  /** The Pokémon on/off toggle. */
+  enabled: boolean;
+  /** Frames allowed: toggle on, canvas on screen, tab visible, no reduced motion. */
+  animate: boolean;
+  night: boolean;
+}
+
+/** Writes one walker's boxes at time `t`, scaled by `presence` (0 = gone inside). */
+function writeWalker(mesh: THREE.InstancedMesh, i: number, w: Walker, t: number, presence: number) {
+  let x: number;
+  let z: number;
+  let heading: number;
+  let k: number;
+  let bob: number;
+  if (w.kind === "mover") {
+    const length = w.route.lengths[w.route.lengths.length - 1];
+    const d = (t * SPEED + w.phase * length) % length;
+    [x, z, heading] = along(w.route, d);
+    k = Math.min(1, d / RAMP, (length - d) / RAMP) * WALKER_SCALE * presence;
+    // A little hop per step for the walkers; a Poké Ball just rolls.
+    bob = w.route.kind === "transfer" ? 0 : Math.abs(Math.sin(t * 11 + i * 1.7)) * 0.07;
+  } else {
+    ({ x, z, heading } = w.waiter);
+    k = WALKER_SCALE * presence;
+    // Waiting, not walking: a slow, small fidget.
+    bob = Math.abs(Math.sin(t * 2.4 + i * 1.3)) * 0.025;
+  }
+  const cos = Math.cos(heading);
+  const sin = Math.sin(heading);
+  w.parts.forEach((part, p) => {
+    const [ox, oy, oz] = part.o;
+    // Rotate the part's offset by the heading, about y.
+    scratch.position.set(x + (ox * cos + oz * sin) * k, ROAD_Y + (oy + bob) * k, z + (-ox * sin + oz * cos) * k);
+    scratch.rotation.set(0, heading, 0);
+    scratch.scale.set(part.s[0] * k + 1e-3, part.s[1] * k + 1e-3, part.s[2] * k + 1e-3);
+    scratch.updateMatrix();
+    mesh.setMatrixAt(i * PARTS_PER_VEHICLE + p, scratch.matrix);
+  });
+  scratch.rotation.set(0, 0, 0);
+}
+
+function Traffic({ routes, waiters, selectedId, enabled, animate, night }: TrafficProps) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((s) => s.invalidate);
-  const vehicles = useMemo<Vehicle[]>(
-    () =>
-      routes.flatMap((route) =>
-        Array.from({ length: route.vehicles }, (_, j) => ({ route, phase: j / route.vehicles })),
+  // Waiters first, so "waiters only" is simply a shorter count.
+  const walkers = useMemo<Walker[]>(
+    () => [
+      ...waiters.map((waiter): Walker => ({ kind: "waiter", waiter, parts: waiter.pastDue ? WAITER_PAST_DUE : PIKACHU })),
+      ...routes.flatMap((route) =>
+        Array.from({ length: route.vehicles }, (_, j): Walker => ({
+          kind: "mover",
+          route,
+          phase: j / route.vehicles,
+          parts: partsFor(route),
+          from: route.from,
+          to: route.to,
+        })),
       ),
-    [routes],
+    ],
+    [routes, waiters],
   );
-  const capacity = capacityFor(vehicles.length * PARTS_PER_VEHICLE);
+  const capacity = capacityFor(walkers.length * PARTS_PER_VEHICLE);
+  /** 1 = everyone out, 0 = everyone inside for the night. Eased between in useFrame. */
+  const presence = useRef(night ? 0 : 1);
 
   useLayoutEffect(() => {
     const mesh = ref.current;
     if (!mesh) return;
-    vehicles.forEach((v, i) => {
-      const touches = selectedId === null || v.route.from === selectedId || v.route.to === selectedId;
-      const parts = partsFor(v.route);
+    walkers.forEach((w, i) => {
+      const touches =
+        selectedId === null ||
+        (w.kind === "mover" ? w.from === selectedId || w.to === selectedId : selectedId === "civic:payroll");
       for (let p = 0; p < PARTS_PER_VEHICLE; p++) {
         const slot = i * PARTS_PER_VEHICLE + p;
-        if (p >= parts.length) {
+        if (p >= w.parts.length) {
           // A smaller species leaves its spare slots at zero scale for good.
           scratch.position.set(0, -10, 0);
           scratch.scale.set(0, 0, 0);
@@ -299,53 +373,49 @@ function Traffic({ routes, selectedId, running }: { routes: Route[]; selectedId:
           continue;
         }
         // Off-route walkers fade towards white rather than vanishing.
-        mesh.setColorAt(slot, scratchColor.set(touches ? parts[p].color : shade(parts[p].color, 0.7)));
+        mesh.setColorAt(slot, scratchColor.set(touches ? w.parts[p].color : shade(w.parts[p].color, 0.7)));
       }
     });
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.instanceMatrix.needsUpdate = true;
     invalidate();
-  }, [vehicles, selectedId, invalidate]);
+  }, [walkers, selectedId, invalidate]);
 
-  // Nothing drawn while traffic is off; kick a frame when it comes back on.
+  // Without frames (toggle off, off screen, reduced motion) nobody moves:
+  // the queue stands still and walkers aren't drawn. Day/night snaps instead
+  // of easing. With frames, kick one so useFrame picks up the change.
   useLayoutEffect(() => {
     const mesh = ref.current;
     if (!mesh) return;
-    mesh.count = running ? vehicles.length * PARTS_PER_VEHICLE : 0;
+    if (!animate) {
+      presence.current = night ? 0 : 1;
+      walkers.forEach((w, i) => w.kind === "waiter" && writeWalker(mesh, i, w, 0, presence.current));
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.count = enabled && presence.current > 0 ? waiters.length * PARTS_PER_VEHICLE : 0;
+    } else {
+      mesh.count = walkers.length * PARTS_PER_VEHICLE;
+    }
     invalidate();
-  }, [running, vehicles, invalidate]);
+  }, [walkers, waiters.length, enabled, animate, night, invalidate]);
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, delta) => {
     const mesh = ref.current;
-    if (!mesh || !running) return;
+    if (!mesh || !animate) return;
+    // Night sends everyone inside, morning brings them out — eased, not snapped.
+    // delta is capped: after a pause in on-demand rendering it can be seconds.
+    const step = Math.min(delta, 0.1) / HOMEWARD_SECONDS;
+    presence.current = night ? Math.max(0, presence.current - step) : Math.min(1, presence.current + step);
+    if (night && presence.current === 0) {
+      // Everyone's in: draw nothing and stop asking for frames until morning.
+      mesh.count = 0;
+      return;
+    }
+    mesh.count = walkers.length * PARTS_PER_VEHICLE;
     const t = clock.elapsedTime;
-    vehicles.forEach((v, i) => {
-      const length = v.route.lengths[v.route.lengths.length - 1];
-      const d = (t * SPEED + v.phase * length) % length;
-      const [x, z, heading] = along(v.route, d);
-      const ramp = Math.min(1, d / RAMP, (length - d) / RAMP) * WALKER_SCALE;
-      const cos = Math.cos(heading);
-      const sin = Math.sin(heading);
-      // A little hop per step for the walkers; a Poké Ball just rolls.
-      const bob = v.route.kind === "transfer" ? 0 : Math.abs(Math.sin(t * 11 + i * 1.7)) * 0.07;
-      partsFor(v.route).forEach((part, p) => {
-        const [ox, oy, oz] = part.o;
-        // Rotate the part's offset by the heading, about y.
-        scratch.position.set(
-          x + (ox * cos + oz * sin) * ramp,
-          ROAD_Y + (oy + bob) * ramp,
-          z + (-ox * sin + oz * cos) * ramp,
-        );
-        scratch.rotation.set(0, heading, 0);
-        scratch.scale.set(part.s[0] * ramp + 1e-3, part.s[1] * ramp + 1e-3, part.s[2] * ramp + 1e-3);
-        scratch.updateMatrix();
-        mesh.setMatrixAt(i * PARTS_PER_VEHICLE + p, scratch.matrix);
-      });
-    });
-    scratch.rotation.set(0, 0, 0);
+    walkers.forEach((w, i) => writeWalker(mesh, i, w, t, presence.current));
     mesh.instanceMatrix.needsUpdate = true;
-    // Continuous frames only while traffic runs; the scene goes back to
-    // on-demand rendering the moment it stops.
+    // Continuous frames only while someone's out; the scene goes back to
+    // on-demand rendering the moment they're all inside or traffic stops.
     invalidate();
   });
 
@@ -384,6 +454,111 @@ function useOnScreen(ref: RefObject<HTMLElement | null>) {
     };
   }, [ref]);
   return inView && tabVisible;
+}
+
+// ── Signs: names you can read without tapping ───────────────────────────────
+
+/** A sign anchored to a point in the scene: a home's poster or a building's LED letters. */
+interface SignSpec {
+  id: string;
+  kind: "poster" | "led";
+  anchor: [number, number, number];
+  building: Building;
+}
+
+function signsFor(buildings: Building[]): SignSpec[] {
+  return buildings.flatMap((b): SignSpec[] =>
+    b.poster
+      ? [{ id: b.id, kind: "poster", anchor: b.poster, building: b }]
+      : b.led
+        ? [{ id: b.id, kind: "led", anchor: b.led, building: b }]
+        : [],
+  );
+}
+
+/** Screen size of a sign at distance d is SIGN_SCALE / d, clamped — it shrinks as you zoom out, like a real sign. */
+const SIGN_SCALE = 36;
+const scratchVec = new THREE.Vector3();
+
+/**
+ * Positions every sign once per rendered frame: project its anchor to the
+ * canvas, scale by distance, and hide it when the camera is behind it (the
+ * signs face +z, like the buildings' fronts). It writes styles directly, so
+ * a camera move costs no React render.
+ */
+function SignTracker({ signs, els }: { signs: SignSpec[]; els: RefObject<Map<string, HTMLDivElement>> }) {
+  useFrame(({ camera, size }) => {
+    for (const sign of signs) {
+      const el = els.current.get(sign.id);
+      if (!el) continue;
+      const [ax, ay, az] = sign.anchor;
+      scratchVec.set(ax, ay, az).project(camera);
+      const behind = scratchVec.z > 1 || camera.position.z < az - 0.5;
+      if (behind) {
+        el.style.opacity = "0";
+        continue;
+      }
+      const x = ((scratchVec.x + 1) / 2) * size.width;
+      const y = ((1 - scratchVec.y) / 2) * size.height;
+      const scale = Math.min(1.5, Math.max(0.3, SIGN_SCALE / camera.position.distanceTo(scratchVec.set(ax, ay, az))));
+      el.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -100%) scale(${scale})`;
+      el.style.opacity = "1";
+    }
+  });
+  return null;
+}
+
+/**
+ * The signs themselves: plain DOM over the canvas, in the page's own React
+ * tree (not one React root per label), so the balance on a poster hides
+ * under privacy mode like every other `.amount`. Positioned by SignTracker.
+ */
+function SignsLayer({
+  signs,
+  els,
+  night,
+}: {
+  signs: SignSpec[];
+  els: RefObject<Map<string, HTMLDivElement>>;
+  night: boolean;
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden" aria-hidden>
+      {signs.map(({ id, kind, building: b }) => (
+        <div
+          key={id}
+          ref={(el) => {
+            if (el) els.current.set(id, el);
+            else els.current.delete(id);
+          }}
+          className="absolute left-0 top-0"
+          style={{ opacity: 0, transformOrigin: "50% 100%", willChange: "transform" }}
+        >
+          {kind === "poster" ? (
+            <div className="town-poster" style={{ borderColor: b.color }}>
+              <span className="town-poster-name">{b.name}</span>
+              <span className="town-poster-balance amount" style={b.amount < 0 ? { color: "#c23b3b" } : undefined}>
+                {formatCurrency(b.amount)}
+              </span>
+            </div>
+          ) : (
+            <div
+              className={night ? "town-led town-led-night" : "town-led"}
+              // Long names get smaller letters so the sign stays roughly roof-wide.
+              style={{ color: ledColor(b.color), fontSize: b.name.length > 16 ? 15 : b.name.length > 10 ? 19 : 24 }}
+            >
+              {b.name}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** LED letters glow in the lot's colour, lifted so pale palette entries still read on the dark backing. */
+function ledColor(hex: string) {
+  return shade(hex, 0.25);
 }
 
 function SelectedLabel({ world, selectedId }: Pick<TownSceneProps, "world" | "selectedId">) {
@@ -442,15 +617,17 @@ function CameraRig({ halfW, halfD }: { halfW: number; halfD: number }) {
   );
 }
 
-export default function TownScene({ world, selectedId, onSelect, traffic, animate }: TownSceneProps) {
+export default function TownScene({ world, selectedId, onSelect, traffic, animate, night }: TownSceneProps) {
   const down = useRef<{ x: number; y: number } | null>(null);
   const shadowReach = world.radius + 4;
   const wrapRef = useRef<HTMLDivElement>(null);
   const onScreen = useOnScreen(wrapRef);
   const reducedMotion = useMemo(prefersReducedMotion, []);
+  const signs = useMemo(() => signsFor(world.buildings), [world.buildings]);
+  const signEls = useRef(new Map<string, HTMLDivElement>());
 
   return (
-    <div ref={wrapRef} className="h-full w-full">
+    <div ref={wrapRef} className="relative h-full w-full">
     <Canvas
       shadows
       dpr={[1, 1.5]}
@@ -465,10 +642,16 @@ export default function TownScene({ world, selectedId, onSelect, traffic, animat
         onSelect(null);
       }}
     >
-      <hemisphereLight args={["#ffffff", "#c9b894", 1.6]} />
+      {/* Day: warm sun under a white sky. Night: dim blue moonlight, so the lit windows and LED signs carry the scene. */}
+      <hemisphereLight
+        color={night ? "#8fa3e8" : "#ffffff"}
+        groundColor={night ? "#232a45" : "#c9b894"}
+        intensity={night ? 0.7 : 1.6}
+      />
       <directionalLight
         position={[world.radius * 0.8, world.radius * 1.6, world.radius * 0.5]}
-        intensity={1.9}
+        color={night ? "#b9c6ff" : "#ffffff"}
+        intensity={night ? 0.45 : 1.9}
         castShadow
         shadow-mapSize={[1024, 1024]}
         shadow-bias={-0.0004}
@@ -482,11 +665,20 @@ export default function TownScene({ world, selectedId, onSelect, traffic, animat
       />
       <StaticBlocks blocks={world.terrain} />
       <StaticBlocks blocks={world.clouds} shadows={false} opacity={0.92} />
-      <Buildings world={world} selectedId={selectedId} onSelect={onSelect} animate={animate} />
-      <Traffic routes={world.routes} selectedId={selectedId} running={traffic && onScreen && !reducedMotion} />
+      <Buildings world={world} selectedId={selectedId} onSelect={onSelect} animate={animate} night={night} />
+      <Traffic
+        routes={world.routes}
+        waiters={world.waiters}
+        selectedId={selectedId}
+        enabled={traffic}
+        animate={traffic && onScreen && !reducedMotion}
+        night={night}
+      />
+      <SignTracker signs={signs} els={signEls} />
       <SelectedLabel world={world} selectedId={selectedId} />
       <CameraRig halfW={world.halfW} halfD={world.halfD} />
     </Canvas>
+    <SignsLayer signs={signs} els={signEls} night={night} />
     </div>
   );
 }
