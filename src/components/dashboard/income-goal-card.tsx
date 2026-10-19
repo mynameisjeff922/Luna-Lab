@@ -43,6 +43,7 @@ export function IncomeGoalCard({ currentIncome }: { currentIncome: number }) {
             {editing ? (
               <div className="mt-0.5 flex items-center gap-1.5">
                 <input
+                  aria-label="Income goal"
                   ref={inputRef}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}

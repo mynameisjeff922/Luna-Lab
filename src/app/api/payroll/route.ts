@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
-import { entryToRow, isValidEntry, withRateDefaults, type PayrollEntry } from "@/lib/payroll";
+import { entryToRow, withRateDefaults } from "@/lib/payroll";
 import { readPayrollEntries } from "@/lib/payroll-server";
 import { serverError } from "@/lib/api-errors";
+import { idBody, lenient, patchBody, readBody } from "@/lib/validate";
+import { z } from "zod";
 
 /**
  * PITC Payroll persistence. GET is public; writes are gated by
@@ -10,6 +12,51 @@ import { serverError } from "@/lib/api-errors";
  */
 
 export const dynamic = "force-dynamic";
+
+/**
+ * A whole entry, as the bulk import sends it. rate/hoursPerDay are optional:
+ * older entries predate them, and withRateDefaults fills in 0 ("unknown").
+ */
+const payrollEntry = z.object({
+  id: z.string(),
+  number: z.string(),
+  invoiceDate: z.string(),
+  week: z.string(),
+  link: z.string(),
+  amount: z.number(),
+  paid: z.boolean(),
+  datePaid: z.string().nullable(),
+  rate: lenient(z.number()),
+  hoursPerDay: lenient(z.number()),
+});
+
+/** `{ entry }`, or `{ entries: [...] }` for the one-time import. */
+const entriesCreate = z.union([
+  z.object({ entries: z.array(payrollEntry).min(1) }),
+  z.object({ entry: payrollEntry }),
+]);
+
+/** What the invoice generator sends. Payment status is never taken from it. */
+const invoiceUpsert = z.object({
+  entry: z.object({
+    number: z.string(),
+    invoiceDate: z.string(),
+    week: z.string(),
+    amount: z.number(),
+    link: lenient(z.string()),
+    rate: lenient(z.number()),
+    hoursPerDay: lenient(z.number()),
+  }),
+});
+
+const entryPatch = z.object({
+  link: lenient(z.string()),
+  amount: lenient(z.number()),
+  rate: lenient(z.number()),
+  hoursPerDay: lenient(z.number()),
+  paid: lenient(z.boolean()),
+  datePaid: lenient(z.string().nullable()),
+});
 
 export async function GET() {
   // Shared with the Money Town page, which shows unpaid invoices as a queue.
@@ -23,14 +70,11 @@ export async function GET() {
  * one-time import), keyed on the primary key.
  */
 export async function POST(req: Request) {
-  const body = await req.json().catch(() => null);
-  const incoming = Array.isArray(body?.entries) ? body.entries : [body?.entry];
+  const body = await readBody(req, entriesCreate, "Invalid payroll payload.");
+  if (!body.ok) return body.response;
+  const incoming = "entries" in body.data ? body.data.entries : [body.data.entry];
 
-  if (incoming.length === 0 || !incoming.every(isValidEntry)) {
-    return NextResponse.json({ error: "Invalid payroll payload." }, { status: 400 });
-  }
-
-  const rows = (incoming as PayrollEntry[]).map((e) => entryToRow(withRateDefaults(e)));
+  const rows = incoming.map((e) => entryToRow(withRateDefaults(e)));
   const { error } = await getSupabase().from("payroll_entries").upsert(rows);
 
   if (error) return serverError("POST /api/payroll", error);
@@ -44,18 +88,9 @@ export async function POST(req: Request) {
  * instead of a read-then-write race in application code.
  */
 export async function PUT(req: Request) {
-  const body = await req.json().catch(() => null);
-  const entry = body?.entry as Partial<PayrollEntry> | undefined;
-
-  if (
-    !entry ||
-    typeof entry.number !== "string" ||
-    typeof entry.invoiceDate !== "string" ||
-    typeof entry.week !== "string" ||
-    typeof entry.amount !== "number"
-  ) {
-    return NextResponse.json({ error: "Invalid invoice payload." }, { status: 400 });
-  }
+  const body = await readBody(req, invoiceUpsert, "Invalid invoice payload.");
+  if (!body.ok) return body.response;
+  const { entry } = body.data;
 
   const supabase = getSupabase();
 
@@ -71,8 +106,8 @@ export async function PUT(req: Request) {
     week: entry.week,
     link: entry.link ?? "",
     amount: entry.amount,
-    rate: typeof entry.rate === "number" ? entry.rate : 0,
-    hours_per_day: typeof entry.hoursPerDay === "number" ? entry.hoursPerDay : 0,
+    rate: entry.rate ?? 0,
+    hours_per_day: entry.hoursPerDay ?? 0,
     paid: existing.data?.paid ?? false,
     date_paid: existing.data?.date_paid ?? null,
   };
@@ -84,23 +119,18 @@ export async function PUT(req: Request) {
 
 /** Partial update of a single entry. */
 export async function PATCH(req: Request) {
-  const body = await req.json().catch(() => null);
-  const id = typeof body?.id === "string" ? body.id : null;
-  if (!id || typeof body?.patch !== "object" || body.patch === null) {
-    return NextResponse.json({ error: "Expected { id, patch }." }, { status: 400 });
-  }
+  const body = await readBody(req, patchBody(entryPatch), "Expected { id, patch }.");
+  if (!body.ok) return body.response;
+  const { id, patch } = body.data;
 
-  // Whitelist mutable columns so a stray client field can't touch id/week.
-  const patch = body.patch as Record<string, unknown>;
+  // The schema whitelists mutable columns, so a stray client field can't touch id/week.
   const update: Record<string, unknown> = {};
-  if (typeof patch.link === "string") update.link = patch.link;
-  if (typeof patch.amount === "number") update.amount = patch.amount;
-  if (typeof patch.rate === "number") update.rate = patch.rate;
-  if (typeof patch.hoursPerDay === "number") update.hours_per_day = patch.hoursPerDay;
-  if (typeof patch.paid === "boolean") update.paid = patch.paid;
-  if (patch.datePaid === null || typeof patch.datePaid === "string") {
-    update.date_paid = patch.datePaid || null;
-  }
+  if (patch.link !== undefined) update.link = patch.link;
+  if (patch.amount !== undefined) update.amount = patch.amount;
+  if (patch.rate !== undefined) update.rate = patch.rate;
+  if (patch.hoursPerDay !== undefined) update.hours_per_day = patch.hoursPerDay;
+  if (patch.paid !== undefined) update.paid = patch.paid;
+  if (patch.datePaid !== undefined) update.date_paid = patch.datePaid || null;
 
   if (Object.keys(update).length === 0) {
     return NextResponse.json({ error: "No updatable fields in patch." }, { status: 400 });
@@ -112,9 +142,9 @@ export async function PATCH(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const body = await req.json().catch(() => null);
-  const id = typeof body?.id === "string" ? body.id : null;
-  if (!id) return NextResponse.json({ error: "Expected { id }." }, { status: 400 });
+  const body = await readBody(req, idBody, "Expected { id }.");
+  if (!body.ok) return body.response;
+  const { id } = body.data;
 
   const { error } = await getSupabase().from("payroll_entries").delete().eq("id", id);
   if (error) return serverError("DELETE /api/payroll", error);

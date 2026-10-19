@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { serverError } from "@/lib/api-errors";
+import { idField, isoDate, readBody } from "@/lib/validate";
+import { z } from "zod";
 
 /**
  * Ticking a subtask for a period. Mirrors /api/tasks/completions exactly: the
@@ -17,16 +19,12 @@ import { serverError } from "@/lib/api-errors";
 
 export const dynamic = "force-dynamic";
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const subtaskPeriod = z.object({ subtaskId: idField, periodStart: isoDate });
 
 export async function POST(req: Request) {
-  const body = await req.json().catch(() => null);
-  const subtaskId = typeof body?.subtaskId === "string" ? body.subtaskId : null;
-  const periodStart = typeof body?.periodStart === "string" ? body.periodStart : null;
-
-  if (!subtaskId || !periodStart || !ISO_DATE.test(periodStart)) {
-    return NextResponse.json({ error: "Expected { subtaskId, periodStart: 'yyyy-mm-dd' }." }, { status: 400 });
-  }
+  const body = await readBody(req, subtaskPeriod, "Expected { subtaskId, periodStart: 'yyyy-mm-dd' }.");
+  if (!body.ok) return body.response;
+  const { subtaskId, periodStart } = body.data;
 
   const { error } = await getSupabase()
     .from("subtask_completions")
@@ -37,13 +35,9 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const body = await req.json().catch(() => null);
-  const subtaskId = typeof body?.subtaskId === "string" ? body.subtaskId : null;
-  const periodStart = typeof body?.periodStart === "string" ? body.periodStart : null;
-
-  if (!subtaskId || !periodStart || !ISO_DATE.test(periodStart)) {
-    return NextResponse.json({ error: "Expected { subtaskId, periodStart: 'yyyy-mm-dd' }." }, { status: 400 });
-  }
+  const body = await readBody(req, subtaskPeriod, "Expected { subtaskId, periodStart: 'yyyy-mm-dd' }.");
+  if (!body.ok) return body.response;
+  const { subtaskId, periodStart } = body.data;
 
   const { error } = await getSupabase()
     .from("subtask_completions")

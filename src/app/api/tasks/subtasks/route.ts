@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { serverError } from "@/lib/api-errors";
+import { idBody, idField, lenient, patchBody, readBody, text } from "@/lib/validate";
+import { z } from "zod";
 
 /**
  * Subtask definitions. Read as part of GET /api/tasks; this route only writes.
@@ -15,20 +17,36 @@ import { serverError } from "@/lib/api-errors";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(req: Request) {
-  const body = await req.json().catch(() => null);
-  const taskId = typeof body?.taskId === "string" ? body.taskId : null;
-  const title = typeof body?.title === "string" ? body.title.trim() : "";
+const subtaskCreate = z.object(
+  {
+    taskId: z.string({ error: "Expected { taskId }." }).min(1, { error: "Expected { taskId }." }),
+    title: z.string({ error: "A title is required." }).trim().min(1, { error: "A title is required." }),
+    // Sent by the client so a retried create can't make a second row.
+    id: lenient(idField),
+    groupKey: lenient(text),
+    sortOrder: lenient(z.number()),
+  },
+  { error: "Expected { taskId, title }." },
+);
 
-  if (!taskId) return NextResponse.json({ error: "Expected { taskId }." }, { status: 400 });
-  if (!title) return NextResponse.json({ error: "A title is required." }, { status: 400 });
+const subtaskPatch = z.object({
+  title: lenient(text),
+  groupKey: lenient(text),
+  sortOrder: lenient(z.number()),
+  archived: lenient(z.boolean()),
+});
+
+export async function POST(req: Request) {
+  const body = await readBody(req, subtaskCreate);
+  if (!body.ok) return body.response;
+  const b = body.data;
 
   const row = {
-    id: typeof body.id === "string" ? body.id : crypto.randomUUID(),
-    task_id: taskId,
-    title,
-    group_key: typeof body.groupKey === "string" && body.groupKey.trim() ? body.groupKey.trim() : "main",
-    sort_order: typeof body.sortOrder === "number" ? body.sortOrder : 0,
+    id: b.id ?? crypto.randomUUID(),
+    task_id: b.taskId,
+    title: b.title,
+    group_key: b.groupKey ?? "main",
+    sort_order: b.sortOrder ?? 0,
   };
 
   const { error } = await getSupabase().from("task_subtasks").insert(row);
@@ -37,18 +55,15 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
-  const body = await req.json().catch(() => null);
-  const id = typeof body?.id === "string" ? body.id : null;
-  if (!id || typeof body?.patch !== "object" || body.patch === null) {
-    return NextResponse.json({ error: "Expected { id, patch }." }, { status: 400 });
-  }
+  const body = await readBody(req, patchBody(subtaskPatch), "Expected { id, patch }.");
+  if (!body.ok) return body.response;
+  const { id, patch } = body.data;
 
-  const patch = body.patch as Record<string, unknown>;
   const update: Record<string, unknown> = {};
-  if (typeof patch.title === "string" && patch.title.trim()) update.title = patch.title.trim();
-  if (typeof patch.groupKey === "string" && patch.groupKey.trim()) update.group_key = patch.groupKey.trim();
-  if (typeof patch.sortOrder === "number") update.sort_order = patch.sortOrder;
-  if (typeof patch.archived === "boolean") update.archived = patch.archived;
+  if (patch.title !== undefined) update.title = patch.title;
+  if (patch.groupKey !== undefined) update.group_key = patch.groupKey;
+  if (patch.sortOrder !== undefined) update.sort_order = patch.sortOrder;
+  if (patch.archived !== undefined) update.archived = patch.archived;
 
   if (Object.keys(update).length === 0) {
     return NextResponse.json({ error: "No updatable fields in patch." }, { status: 400 });
@@ -60,9 +75,9 @@ export async function PATCH(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const body = await req.json().catch(() => null);
-  const id = typeof body?.id === "string" ? body.id : null;
-  if (!id) return NextResponse.json({ error: "Expected { id }." }, { status: 400 });
+  const body = await readBody(req, idBody, "Expected { id }.");
+  if (!body.ok) return body.response;
+  const { id } = body.data;
 
   const { error } = await getSupabase().from("task_subtasks").delete().eq("id", id);
   if (error) return serverError("DELETE /api/tasks/subtasks", error);

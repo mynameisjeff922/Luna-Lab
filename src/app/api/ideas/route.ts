@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
-import { getSupabase, selectAll } from "@/lib/supabase";
-import { isValidItem, itemToRow, rowToItem, type IdeaRow } from "@/lib/ideas";
+import { getSupabase } from "@/lib/supabase";
+import { itemToRow, type IdeaItem } from "@/lib/ideas";
 import { serverError } from "@/lib/api-errors";
+import { readIdeaBoard } from "@/lib/ideas-server";
+import { idBody, lenient, patchBody, readBody } from "@/lib/validate";
+import { z } from "zod";
 
 /**
  * Idea Board persistence. GET is public (reads are open app-wide); POST/PATCH/
@@ -11,43 +14,42 @@ import { serverError } from "@/lib/api-errors";
 
 export const dynamic = "force-dynamic";
 
+const priority = z.enum(["high", "medium", "low"]);
+const status = z.enum(["idea", "planned", "done"]);
+
+/** A whole idea, as the client creates it (and as the one-time import sends them). */
+const ideaItem = z.object({
+  id: z.string(),
+  title: z.string(),
+  notes: z.string(),
+  tags: z.array(z.string()),
+  priority,
+  status,
+  createdAt: z.number(),
+}) satisfies z.ZodType<IdeaItem>;
+
+/** `{ item }`, or `{ items: [...] }` for the bulk import. */
+const ideasCreate = z.union([z.object({ items: z.array(ideaItem).min(1) }), z.object({ item: ideaItem })]);
+
+const ideaPatch = z.object({
+  title: lenient(z.string()),
+  notes: lenient(z.string()),
+  tags: lenient(z.array(z.string())),
+  priority: lenient(priority),
+  status: lenient(status),
+});
+
 export async function GET() {
-  const supabase = getSupabase();
-
-  // Paged, with `id` breaking ties: several ideas captured in the same second
-  // share a created_at, and paging over a non-unique order can repeat one row
-  // and drop another.
-  const [items, tags] = await Promise.all([
-    selectAll<IdeaRow>((from, to) =>
-      supabase
-        .from("idea_board_items")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .order("id")
-        .range(from, to),
-    ),
-    selectAll<{ tag: string }>((from, to) =>
-      supabase.from("idea_board_tags").select("tag").order("tag").range(from, to),
-    ),
-  ]);
-
-  if (items.error) return serverError("GET /api/ideas", items.error);
-  if (tags.error) return serverError("GET /api/ideas", tags.error);
-
-  return NextResponse.json({
-    items: items.data.map(rowToItem),
-    tags: tags.data.map((t) => t.tag),
-  });
+  const { data, error } = await readIdeaBoard();
+  if (error) return serverError("GET /api/ideas", error);
+  return NextResponse.json(data);
 }
 
 /** Create one item, or bulk-insert many (used by the one-time localStorage import). */
 export async function POST(req: Request) {
-  const body = await req.json().catch(() => null);
-  const incoming = Array.isArray(body?.items) ? body.items : [body?.item];
-
-  if (incoming.length === 0 || !incoming.every(isValidItem)) {
-    return NextResponse.json({ error: "Invalid idea payload." }, { status: 400 });
-  }
+  const body = await readBody(req, ideasCreate, "Invalid idea payload.");
+  if (!body.ok) return body.response;
+  const incoming = "items" in body.data ? body.data.items : [body.data.item];
 
   const { error } = await getSupabase()
     .from("idea_board_items")
@@ -59,24 +61,18 @@ export async function POST(req: Request) {
 
 /** Partial update of a single item. */
 export async function PATCH(req: Request) {
-  const body = await req.json().catch(() => null);
-  const id = typeof body?.id === "string" ? body.id : null;
-  if (!id || typeof body?.patch !== "object" || body.patch === null) {
-    return NextResponse.json({ error: "Expected { id, patch }." }, { status: 400 });
-  }
+  const body = await readBody(req, patchBody(ideaPatch), "Expected { id, patch }.");
+  if (!body.ok) return body.response;
+  const { id, patch } = body.data;
 
-  // Whitelist the mutable columns so a stray client field can't touch id/created_at.
-  const patch = body.patch as Record<string, unknown>;
+  // The schema whitelists the mutable columns, so a stray client field can't
+  // touch id/created_at.
   const update: Record<string, unknown> = {};
-  if (typeof patch.title === "string") update.title = patch.title;
-  if (typeof patch.notes === "string") update.notes = patch.notes;
-  if (Array.isArray(patch.tags) && patch.tags.every((t) => typeof t === "string")) update.tags = patch.tags;
-  if (patch.priority === "high" || patch.priority === "medium" || patch.priority === "low") {
-    update.priority = patch.priority;
-  }
-  if (patch.status === "idea" || patch.status === "planned" || patch.status === "done") {
-    update.status = patch.status;
-  }
+  if (patch.title !== undefined) update.title = patch.title;
+  if (patch.notes !== undefined) update.notes = patch.notes;
+  if (patch.tags !== undefined) update.tags = patch.tags;
+  if (patch.priority !== undefined) update.priority = patch.priority;
+  if (patch.status !== undefined) update.status = patch.status;
 
   if (Object.keys(update).length === 0) {
     return NextResponse.json({ error: "No updatable fields in patch." }, { status: 400 });
@@ -88,9 +84,9 @@ export async function PATCH(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const body = await req.json().catch(() => null);
-  const id = typeof body?.id === "string" ? body.id : null;
-  if (!id) return NextResponse.json({ error: "Expected { id }." }, { status: 400 });
+  const body = await readBody(req, idBody, "Expected { id }.");
+  if (!body.ok) return body.response;
+  const { id } = body.data;
 
   const { error } = await getSupabase().from("idea_board_items").delete().eq("id", id);
   if (error) return serverError("DELETE /api/ideas", error);

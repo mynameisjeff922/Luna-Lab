@@ -13,7 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Finance",
+  // Every page names itself; the template adds the app name, so tabs read
+  // "Transactions | Finance" rather than a row of identical "Finance" tabs.
+  title: { default: "Finance", template: "%s | Finance" },
   description: "Personal finance dashboard",
 };
 
