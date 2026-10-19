@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { getSupabase, selectAll } from "@/lib/supabase";
-import { isValidItem, itemToRow, rowToItem, type IdeaRow } from "@/lib/ideas";
+import { getSupabase } from "@/lib/supabase";
+import { isValidItem, itemToRow } from "@/lib/ideas";
 import { serverError } from "@/lib/api-errors";
+import { readIdeaBoard } from "@/lib/ideas-server";
 
 /**
  * Idea Board persistence. GET is public (reads are open app-wide); POST/PATCH/
@@ -12,32 +13,9 @@ import { serverError } from "@/lib/api-errors";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const supabase = getSupabase();
-
-  // Paged, with `id` breaking ties: several ideas captured in the same second
-  // share a created_at, and paging over a non-unique order can repeat one row
-  // and drop another.
-  const [items, tags] = await Promise.all([
-    selectAll<IdeaRow>((from, to) =>
-      supabase
-        .from("idea_board_items")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .order("id")
-        .range(from, to),
-    ),
-    selectAll<{ tag: string }>((from, to) =>
-      supabase.from("idea_board_tags").select("tag").order("tag").range(from, to),
-    ),
-  ]);
-
-  if (items.error) return serverError("GET /api/ideas", items.error);
-  if (tags.error) return serverError("GET /api/ideas", tags.error);
-
-  return NextResponse.json({
-    items: items.data.map(rowToItem),
-    tags: tags.data.map((t) => t.tag),
-  });
+  const { data, error } = await readIdeaBoard();
+  if (error) return serverError("GET /api/ideas", error);
+  return NextResponse.json(data);
 }
 
 /** Create one item, or bulk-insert many (used by the one-time localStorage import). */

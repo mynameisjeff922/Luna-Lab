@@ -27,11 +27,17 @@ import { TaskOverview } from "@/components/tasks/task-overview";
 import { TaskOnceList } from "@/components/tasks/task-once-list";
 import { TaskTodayList } from "@/components/tasks/task-today-list";
 import { cn } from "@/lib/utils";
+import type { TaskBoardData } from "@/lib/tasks-server";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 const WEEKDAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 
-export function TaskBoard() {
+/**
+ * `initial` is the board as the server read it, so the page arrives filled in
+ * instead of empty-then-populated. null means the server read failed; the
+ * board then loads from the API itself and shows that error if it fails too.
+ */
+export function TaskBoard({ initial = null }: { initial?: TaskBoardData | null }) {
   // Philippine calendar day, not the device's. Re-checked below so a tab left
   // open overnight rolls over instead of showing yesterday.
   const [today, setToday] = useState(() => todayInAppZone());
@@ -39,13 +45,17 @@ export function TaskBoard() {
   const [showArchived, setShowArchived] = useState(false);
   // null means "follow the screen size"; an explicit pick sticks for the session.
   const [viewChoice, setViewChoice] = useState<"today" | "month" | null>(null);
-  const [isNarrow, setIsNarrow] = useState(false);
+  // null until measured: the board now arrives server-rendered, and guessing
+  // "wide" would paint the 31-column grid on a phone before swapping it out.
+  const [isNarrow, setIsNarrow] = useState<boolean | null>(null);
 
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [completions, setCompletions] = useState<Completion[]>([]);
-  const [subtasks, setSubtasks] = useState<Subtask[]>([]);
-  const [subtaskCompletions, setSubtaskCompletions] = useState<SubtaskCompletion[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [tasks, setTasks] = useState<Task[]>(initial?.tasks ?? []);
+  const [completions, setCompletions] = useState<Completion[]>(initial?.completions ?? []);
+  const [subtasks, setSubtasks] = useState<Subtask[]>(initial?.subtasks ?? []);
+  const [subtaskCompletions, setSubtaskCompletions] = useState<SubtaskCompletion[]>(
+    initial?.subtaskCompletions ?? [],
+  );
+  const [loaded, setLoaded] = useState(initial !== null);
   const [error, setError] = useState<string | null>(null);
   const [needsAuth, setNeedsAuth] = useState(false);
 
@@ -73,11 +83,12 @@ export function TaskBoard() {
   }, []);
 
   useEffect(() => {
+    if (initial) return;
     (async () => {
       await refresh();
       setLoaded(true);
     })();
-  }, [refresh]);
+  }, [initial, refresh]);
 
   // A 31-column grid cannot work on a phone, so narrow screens open on the
   // Today checklist instead. Desktop is untouched.
@@ -380,7 +391,7 @@ export function TaskBoard() {
   }, [monthAnchor, currentMonthKey]);
 
   const onceTasks = byCadence("once");
-  const view = viewChoice ?? (isNarrow ? "today" : "month");
+  const view = viewChoice ?? (isNarrow === null ? null : isNarrow ? "today" : "month");
   const periodKeyFor = (cadence: Cadence) => periodStartFor(cadence, today);
   const viewingCurrentMonth = isSameMonth(monthAnchor, today);
   const monthDayCount = daysInMonth(monthAnchor).length;
@@ -504,7 +515,7 @@ export function TaskBoard() {
         </button>
       </div>
 
-      {view === "today" ? (
+      {view === null ? null : view === "today" ? (
         <div className="mt-4">
           <TaskTodayList
             tasks={active}

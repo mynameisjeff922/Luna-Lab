@@ -1,15 +1,12 @@
 import { NextResponse } from "next/server";
-import { getSupabase, selectAll } from "@/lib/supabase";
+import { getSupabase } from "@/lib/supabase";
 import { serverError } from "@/lib/api-errors";
 import {
   isItemTag,
   isMealKind,
   parseShops,
-  rowToItem,
-  rowToTrip,
-  type ItineraryItemRow,
-  type TripRow,
 } from "@/lib/itinerary";
+import { readItinerary } from "@/lib/itinerary-server";
 
 /**
  * Trips and their activities. GET returns both in one round trip; the page
@@ -24,43 +21,9 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const HH_MM = /^\d{2}:\d{2}$/;
 
 export async function GET() {
-  const supabase = getSupabase();
-
-  // Both queries page. PostgREST caps a response at 1000 rows and gives no
-  // sign that it truncated, so an unpaged select would quietly start dropping
-  // items off the end of a long trip while the board carried on rendering.
-  //
-  // Each orders by id as a tiebreaker: sort_order and day both have ties, and
-  // day is nullable besides. Paging over an unstable order can repeat a row on
-  // one page and skip it on the next.
-  const [trips, items] = await Promise.all([
-    selectAll<TripRow>((from, to) =>
-      supabase
-        .from("trips")
-        .select("id, name, start_date, end_date, notes, archived, sort_order")
-        .order("sort_order")
-        .order("id")
-        .range(from, to),
-    ),
-    selectAll<ItineraryItemRow>((from, to) =>
-      supabase
-        .from("itinerary_items")
-        .select(
-          "id, trip_id, day, start_time, title, notes, location, map_url, area, tag, meal_kind, shops, done, sort_order",
-        )
-        .order("day")
-        .order("id")
-        .range(from, to),
-    ),
-  ]);
-
-  if (trips.error) return serverError("GET /api/itinerary", trips.error);
-  if (items.error) return serverError("GET /api/itinerary", items.error);
-
-  return NextResponse.json({
-    trips: trips.data.map(rowToTrip),
-    items: items.data.map(rowToItem),
-  });
+  const { data, error } = await readItinerary();
+  if (error) return serverError("GET /api/itinerary", error);
+  return NextResponse.json(data);
 }
 
 /** Create a trip (`kind: "trip"`) or an activity (`kind: "item"`). */

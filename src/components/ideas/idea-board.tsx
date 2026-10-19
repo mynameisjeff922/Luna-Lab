@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { IdeaBoardData } from "@/lib/ideas-server";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -83,10 +84,14 @@ function readLegacyData(): { items: IdeaItem[]; tags: string[] } | null {
   }
 }
 
-export function IdeaBoard() {
-  const [loaded, setLoaded] = useState(false);
-  const [items, setItems] = useState<IdeaItem[]>([]);
-  const [customTags, setCustomTags] = useState<string[]>([]);
+/**
+ * `initial` is the board as the server read it, so the page arrives filled in.
+ * null means the server read failed; the board then loads from the API itself.
+ */
+export function IdeaBoard({ initial = null }: { initial?: IdeaBoardData | null }) {
+  const [loaded, setLoaded] = useState(initial !== null);
+  const [items, setItems] = useState<IdeaItem[]>(initial?.items ?? []);
+  const [customTags, setCustomTags] = useState<string[]>(initial?.tags ?? []);
   const [error, setError] = useState<string | null>(null);
   const [needsAuth, setNeedsAuth] = useState(false);
   const [legacy, setLegacy] = useState<{ items: IdeaItem[]; tags: string[] } | null>(null);
@@ -117,13 +122,13 @@ export function IdeaBoard() {
 
   useEffect(() => {
     (async () => {
-      const data = await refresh();
+      const data = initial ?? (await refresh());
       // Only offer the import when the board is empty — never risk duplicating
       // ideas that are already saved server-side.
       if (data && data.items.length === 0) setLegacy(readLegacyData());
       setLoaded(true);
     })();
-  }, [refresh]);
+  }, [initial, refresh]);
 
   useEffect(() => {
     const timers = textTimers.current;

@@ -1,12 +1,23 @@
 import type { Metadata } from "next";
 import { PayrollTracker } from "@/components/payroll/payroll-tracker";
+import { readPayrollEntries } from "@/lib/payroll-server";
+import { logError } from "@/lib/log";
 
 export const metadata: Metadata = {
   title: "PITC Payroll",
   description: "Track submitted invoices, payments received, and receivables",
 };
 
-export default function PitcPayrollPage() {
+// Reads Supabase on every request, so the page arrives with its data instead
+// of fetching it after it loads.
+export const dynamic = "force-dynamic";
+
+export default async function PitcPayrollPage() {
+  // A failed read still renders the page; the component then loads from the
+  // API itself and shows the error there if that fails too.
+  const { data, error } = await readPayrollEntries();
+  if (error) logError("page /dashboard/pitc-payroll", error);
+
   return (
     <div className="mx-auto max-w-[1440px] px-5 py-4 sm:px-7">
       <header className="mb-4">
@@ -17,7 +28,7 @@ export default function PitcPayrollPage() {
           Track submitted invoices, payments received, and what&apos;s still owed
         </p>
       </header>
-      <PayrollTracker />
+      <PayrollTracker initial={data} />
       <footer className="mt-4 pb-1 text-center text-xs text-[var(--text-muted)]">
         All amounts are in US Dollars (USD) · Estimates use the rolling average of your last 4 payments
       </footer>
