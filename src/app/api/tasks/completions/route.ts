@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
+import { serverError } from "@/lib/api-errors";
 
 /**
  * Ticking and un-ticking a task for a period.
@@ -30,7 +31,7 @@ export async function POST(req: Request) {
     .from("task_completions")
     .upsert({ task_id: taskId, period_start: periodStart }, { onConflict: "task_id,period_start" });
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("POST /api/tasks/completions", error);
   return NextResponse.json({ ok: true });
 }
 
@@ -51,6 +52,6 @@ export async function DELETE(req: Request) {
   const query = getSupabase().from("task_completions").delete().eq("task_id", taskId);
   const { error } = periodStart ? await query.eq("period_start", periodStart) : await query;
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("DELETE /api/tasks/completions", error);
   return NextResponse.json({ ok: true });
 }

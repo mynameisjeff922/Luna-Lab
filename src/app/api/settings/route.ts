@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabase, selectAll } from "@/lib/supabase";
 import { isSettingKey } from "@/lib/settings-keys";
+import { serverError } from "@/lib/api-errors";
 
 /**
  * Key/value settings. GET is public; PUT is gated by src/middleware.ts.
@@ -18,7 +19,7 @@ export async function GET() {
   const { data, error } = await selectAll<{ key: string; value: unknown }>((from, to) =>
     supabase.from("app_settings").select("key, value").order("key").range(from, to),
   );
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("GET /api/settings", error);
 
   const settings: Record<string, unknown> = {};
   for (const row of data) settings[row.key] = row.value;
@@ -40,6 +41,6 @@ export async function PUT(req: Request) {
     .from("app_settings")
     .upsert({ key, value: body.value, updated_at: new Date().toISOString() });
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("PUT /api/settings", error);
   return NextResponse.json({ ok: true });
 }
