@@ -410,12 +410,14 @@ export function LandPayments({ initial = null }: { initial?: LandBoardData | nul
           <CardContent className="pt-2">
             <div className="flex flex-wrap items-center gap-2">
               <input
+                aria-label="Expense date"
                 type="date"
                 value={draft.date}
                 onChange={(e) => setDraft((d) => ({ ...d, date: e.target.value }))}
                 className="h-9 rounded-lg border border-[var(--border-hairline)] bg-white px-2 text-xs text-[var(--text-secondary)] outline-none focus:border-emerald-500"
               />
               <input
+                aria-label="Expense description"
                 value={draft.description}
                 onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
                 onKeyDown={(e) => e.key === "Enter" && addExpense()}
@@ -423,6 +425,7 @@ export function LandPayments({ initial = null }: { initial?: LandBoardData | nul
                 className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-white px-2.5 text-sm outline-none placeholder:text-[var(--text-muted)] focus:border-emerald-500"
               />
               <input
+                aria-label="Expense amount"
                 type="number"
                 min="0"
                 value={draft.amount}

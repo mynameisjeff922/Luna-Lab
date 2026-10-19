@@ -433,6 +433,7 @@ export function TaskGrid({
                         <td colSpan={totalCols} className="sticky left-0 bg-white px-4 py-2">
                           <div className="flex flex-wrap items-center gap-1.5 pl-4">
                             <input
+                              aria-label="New step"
                               value={draft?.taskId === task.id ? draft.title : ""}
                               onChange={(e) =>
                                 setDraft({
@@ -451,6 +452,7 @@ export function TaskGrid({
                               className="h-7 w-44 rounded-md border border-[var(--border-hairline)] bg-white px-2 text-xs outline-none focus:border-[var(--series-1)]"
                             />
                             <input
+                              aria-label="Step group"
                               value={draft?.taskId === task.id ? draft.groupKey : ""}
                               onChange={(e) =>
                                 setDraft({

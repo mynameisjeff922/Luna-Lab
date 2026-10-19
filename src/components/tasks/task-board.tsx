@@ -489,6 +489,7 @@ export function TaskBoard({ initial = null }: { initial?: TaskBoardData | null }
       {/* Add */}
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <input
+          aria-label="New task"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && addTask()}
@@ -496,6 +497,7 @@ export function TaskBoard({ initial = null }: { initial?: TaskBoardData | null }
           className="h-11 min-w-0 flex-1 rounded-xl border border-[var(--border-hairline)] bg-white/85 px-4 text-sm text-[var(--text-primary)] shadow-sm outline-none backdrop-blur placeholder:text-[var(--text-muted)] focus:border-[var(--series-1)]"
         />
         <select
+          aria-label="How often"
           value={draftCadence}
           onChange={(e) => setDraftCadence(e.target.value as Cadence)}
           className="h-11 rounded-xl border border-[var(--border-hairline)] bg-white/85 px-3 text-sm text-[var(--text-secondary)] shadow-sm outline-none backdrop-blur focus:border-[var(--series-1)]"
