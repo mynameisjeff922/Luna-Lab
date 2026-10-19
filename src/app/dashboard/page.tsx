@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { AlertCircle, HandCoins, ShieldCheck, ShoppingBag } from "lucide-react";
 import { getTransactions } from "@/lib/transactions";
 import type { Transaction } from "@/lib/types";
@@ -24,6 +25,11 @@ import { AssetsList } from "@/components/dashboard/assets-list";
 import { MonthPicker } from "@/components/dashboard/month-picker";
 import { Card, CardContent } from "@/components/ui/card";
 import { PrivacyProvider } from "@/components/dashboard/privacy";
+
+export const metadata: Metadata = {
+  title: "Dashboard",
+  description: "Net worth, income and spending at a glance",
+};
 
 export const revalidate = 60;
 

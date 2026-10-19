@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { AlertCircle, HandCoins, Percent, PiggyBank, ShoppingBag } from "lucide-react";
 import { getTransactions } from "@/lib/transactions";
 import type { Transaction } from "@/lib/types";
@@ -19,6 +20,11 @@ import { PrivacyProvider } from "@/components/dashboard/privacy";
 import { AnalysisToggle, type AnalysisView } from "@/components/insights/analysis-toggle";
 import { FadeSection } from "@/components/insights/fade-section";
 import { FlowExplorer } from "@/components/insights/flow-explorer";
+
+export const metadata: Metadata = {
+  title: "Financial Insights",
+  description: "Where the money comes from and where it goes",
+};
 
 export const revalidate = 60;
 
