@@ -10,6 +10,7 @@ import { readPayrollEntries } from "@/lib/payroll-server";
 import { Card, CardContent } from "@/components/ui/card";
 import { PrivacyProvider } from "@/components/dashboard/privacy";
 import { MoneyTown } from "@/components/world/money-town";
+import { pixelFont } from "@/components/world/pixel-font";
 
 export const revalidate = 60;
 
@@ -71,7 +72,7 @@ export default async function WorldPage() {
 
   return (
     <PrivacyProvider>
-      <div className="mx-auto max-w-[1440px] px-5 py-4 sm:px-7">
+      <div className={`${pixelFont.variable} mx-auto max-w-[1440px] px-5 py-4 sm:px-7`}>
         {loadError && <Notice title="Couldn't load transactions" message={loadError} />}
         {landError && (
           <Notice title="Couldn't load land payments" message={`${landError} The land plot shows the default schedule.`} />

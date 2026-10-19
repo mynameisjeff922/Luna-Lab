@@ -7,19 +7,20 @@ import * as THREE from "three";
 import type { Block, Building, Route, SignPlacement, Waiter, World } from "@/lib/world";
 import { GLOW_COLORS, shade } from "@/lib/world";
 import { formatCurrency } from "@/lib/format";
+import { pixelFont } from "./pixel-font";
 
 interface TownSceneProps {
   world: World;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
-  /** The Traffic on/off toggle. Still nothing moves under prefers-reduced-motion. */
+  /** The Townsfolk on/off toggle. Still nothing moves under prefers-reduced-motion. */
   traffic: boolean;
   /**
    * Whether a data change replays the pop-up grow. Off in the time-lapse, so
    * each month swaps in place rather than every lot rising from zero again.
    */
   animate: boolean;
-  /** Night: moonlight, lit windows, and every Pokémon goes inside until morning. */
+  /** Night: moonlight, lit windows, and everyone goes inside until morning. */
   night: boolean;
   /**
    * Privacy mode. The garden signboards paint each balance into the scene,
@@ -55,6 +56,57 @@ function capacityFor(n: number) {
   return Math.max(64, Math.ceil(n / 256) * 256);
 }
 
+// ── Material: GBA-style toon shading ────────────────────────────────────────
+
+/**
+ * Toon shading in four crisp bands of dot(N, L) — sunlit tops, faces turned
+ * to the sun, side faces, faces turned away — so every face of a box takes
+ * one clean, flat tone, the way a GBA tile does. Tuned with the sun in
+ * TownScene: tops, fronts and right-hand sides each land in their own band.
+ */
+const TOON_BANDS = (() => {
+  const n = 32;
+  const data = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const c = (i + 0.5) / n;
+    data[i] = Math.round(255 * (c >= 0.86 ? 1 : c >= 0.68 ? 0.82 : c >= 0.52 ? 0.62 : 0.32));
+  }
+  const texture = new THREE.DataTexture(data, n, 1, THREE.RedFormat);
+  texture.minFilter = THREE.NearestFilter;
+  texture.magFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return texture;
+})();
+
+/**
+ * Instance colours above 1.0 glow: at night the lit windows are pushed past
+ * 1, and the excess is added as light of their own, so they shine however
+ * dim the moonlight (there is no per-instance emissive to set instead).
+ * The fragment shader only sees USE_COLOR — three defines
+ * USE_INSTANCING_COLOR for the vertex stage alone.
+ */
+const addGlow: THREE.Material["onBeforeCompile"] = (shader) => {
+  shader.fragmentShader = shader.fragmentShader.replace(
+    "#include <color_fragment>",
+    "#include <color_fragment>\n#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )\n\ttotalEmissiveRadiance += max( vColor.rgb - 1.0, vec3( 0.0 ) );\n#endif",
+  );
+};
+const glowCacheKey = () => "money-town-glow";
+
+/** The one material every box in town uses. */
+function TownMaterial({ opacity = 1 }: { opacity?: number }) {
+  return (
+    <meshToonMaterial
+      gradientMap={TOON_BANDS}
+      transparent={opacity < 1}
+      opacity={opacity}
+      onBeforeCompile={addGlow}
+      customProgramCacheKey={glowCacheKey}
+    />
+  );
+}
+
 /** Static boxes — ground, streets, trees, clouds. One draw call each. */
 function StaticBlocks({ blocks, shadows = true, opacity = 1 }: { blocks: Block[]; shadows?: boolean; opacity?: number }) {
   const ref = useRef<THREE.InstancedMesh>(null);
@@ -82,7 +134,7 @@ function StaticBlocks({ blocks, shadows = true, opacity = 1 }: { blocks: Block[]
       receiveShadow={shadows}
       raycast={() => null}
     >
-      <meshLambertMaterial transparent={opacity < 1} opacity={opacity} />
+      <TownMaterial opacity={opacity} />
     </instancedMesh>
   );
 }
@@ -127,9 +179,9 @@ function Buildings({ world, selectedId, onSelect, animate, night }: Omit<TownSce
       scratchColor.set(b.color);
       if (selected >= 0 && b.building !== selected) scratchColor.set(shade(b.color, 0.55));
       else if (b.building === hovered) scratchColor.set(shade(b.color, 0.25));
-      // At night the glass lights up: a warm colour pushed past 1.0 so it
-      // still reads bright under the dim moonlight (Lambert has no per-instance emissive).
-      if (night && GLOW_COLORS.includes(b.color)) scratchColor.setRGB(2.6, 1.9, 0.7);
+      // At night the glass lights up: a warm colour pushed past 1.0, and the
+      // material turns the excess into light of its own (see addGlow).
+      if (night && GLOW_COLORS.includes(b.color)) scratchColor.setRGB(1.85, 1.6, 1.15);
       mesh.setColorAt(i, scratchColor);
     });
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -184,12 +236,12 @@ function Buildings({ world, selectedId, onSelect, animate, night }: Omit<TownSce
         if (index !== null) onSelect(buildings[index].id);
       }}
     >
-      <meshLambertMaterial />
+      <TownMaterial />
     </instancedMesh>
   );
 }
 
-// ── Traffic: Pokémon walking the money between lots ─────────────────────────
+// ── Traffic: townsfolk walking the money between lots ───────────────────────
 
 /** Walking speed, in tiles per second. */
 const SPEED = 1.8;
@@ -199,7 +251,7 @@ const RAMP = 0.8;
 const WALKER_SCALE = 1.5;
 const ROAD_Y = 0.03;
 
-/** A Pokémon in the walker mesh: one carrying money along a route, or one waiting at the payroll office. */
+/** Someone in the walker mesh: carrying money along a route, or waiting at the payroll office. */
 type Walker =
   | { kind: "mover"; route: Route; phase: number; parts: Part[]; from: string; to: string }
   | { kind: "waiter"; waiter: Waiter; parts: Part[] };
@@ -209,41 +261,68 @@ interface Part {
   o: [number, number, number];
   s: [number, number, number];
   color: string;
+  /** Swings forward (1) or back (-1) with each step: legs, arms, and whatever the hand holds. */
+  swing?: number;
 }
 
-const PIKA_YELLOW = "#f7d43c";
-const MEOWTH_CREAM = "#f4e3b3";
+const SKIN = "#f6d0a8";
 const INK = "#2f2f35";
 
-/** Income: a Pikachu-like walker — ears with black tips, red cheeks, a zigzag tail. */
-const PIKACHU: Part[] = [
-  { o: [0, 0.2, 0], s: [0.34, 0.32, 0.36], color: PIKA_YELLOW },
-  { o: [0.06, 0.48, 0], s: [0.34, 0.3, 0.4], color: PIKA_YELLOW },
-  { o: [0.02, 0.74, -0.13], s: [0.08, 0.24, 0.08], color: PIKA_YELLOW },
-  { o: [0.02, 0.74, 0.13], s: [0.08, 0.24, 0.08], color: PIKA_YELLOW },
-  { o: [0.02, 0.88, -0.13], s: [0.085, 0.08, 0.085], color: INK },
-  { o: [0.02, 0.88, 0.13], s: [0.085, 0.08, 0.085], color: INK },
-  { o: [0.2, 0.43, -0.16], s: [0.06, 0.08, 0.08], color: "#e3352f" },
-  { o: [0.2, 0.43, 0.16], s: [0.06, 0.08, 0.08], color: "#e3352f" },
-  { o: [0.23, 0.53, -0.08], s: [0.02, 0.07, 0.05], color: INK },
-  { o: [0.23, 0.53, 0.08], s: [0.02, 0.07, 0.05], color: INK },
-  { o: [-0.24, 0.42, 0], s: [0.08, 0.3, 0.06], color: PIKA_YELLOW },
-  { o: [-0.2, 0.24, 0], s: [0.08, 0.1, 0.06], color: "#8a5a32" },
+interface Outfit {
+  top: string;
+  /** Trousers — or skin, under shorts or a dress. */
+  legs: string;
+  hair: string;
+  /** A cap in this colour; without one, the hair and its fringe show. */
+  cap?: string;
+  /** Hair down to the shoulders at the back. */
+  long?: boolean;
+  /** What the right hand carries: a coin pouch for income, a shopping bag for spending. */
+  bag: string;
+  bagTrim: string;
+}
+
+/**
+ * A Gen 3 overworld townsperson in boxes: a big head on a short body, legs
+ * and arms that swing as they walk, something carried in the right hand.
+ * Thirteen parts whatever the outfit.
+ */
+function townsperson(o: Outfit): Part[] {
+  return [
+    { o: [0, 0.13, -0.075], s: [0.12, 0.26, 0.1], color: o.legs, swing: 1 },
+    { o: [0, 0.13, 0.075], s: [0.12, 0.26, 0.1], color: o.legs, swing: -1 },
+    { o: [0, 0.38, 0], s: [0.2, 0.28, 0.3], color: o.top },
+    { o: [0, 0.37, -0.19], s: [0.1, 0.26, 0.08], color: o.top, swing: -1 },
+    { o: [0, 0.37, 0.19], s: [0.1, 0.26, 0.08], color: o.top, swing: 1 },
+    { o: [0.01, 0.67, 0], s: [0.3, 0.32, 0.32], color: SKIN },
+    // Cap or hair on top, hair down the back, then a brim or a fringe in front.
+    { o: [-0.01, 0.85, 0], s: [0.33, 0.09, 0.35], color: o.cap ?? o.hair },
+    { o: [-0.14, o.long ? 0.6 : 0.7, 0], s: [0.07, o.long ? 0.34 : 0.22, 0.34], color: o.hair },
+    o.cap
+      ? { o: [0.21, 0.81, 0], s: [0.14, 0.03, 0.28], color: o.cap }
+      : { o: [0.155, 0.79, 0], s: [0.03, 0.07, 0.32], color: o.hair },
+    { o: [0.165, 0.67, -0.07], s: [0.02, 0.08, 0.045], color: INK },
+    { o: [0.165, 0.67, 0.07], s: [0.02, 0.08, 0.045], color: INK },
+    { o: [0.03, 0.19, 0.27], s: [0.16, 0.17, 0.1], color: o.bag, swing: 1 },
+    { o: [0.03, 0.29, 0.27], s: [0.1, 0.05, 0.105], color: o.bagTrim, swing: 1 },
+  ];
+}
+
+const COIN_POUCH = "#f2c14e";
+const POUCH_TIE = "#9a6a2a";
+const SHOPPING_BAG = "#f7f2e6";
+const SHOP_RED = "#e0483c";
+
+/** Income walks home in blue, a coin pouch in hand — two looks, so a busy street isn't all twins. */
+const EARNERS: Part[][] = [
+  townsperson({ top: "#3a78d4", legs: "#38415c", hair: "#5a3a22", cap: "#24488f", bag: COIN_POUCH, bagTrim: POUCH_TIE }),
+  townsperson({ top: "#5b9be6", legs: SKIN, hair: "#3a2a1e", long: true, bag: COIN_POUCH, bagTrim: POUCH_TIE }),
 ];
 
-/** Spending: a Meowth-like walker — Pay Day's cat, gold coin on its forehead. */
-const MEOWTH: Part[] = [
-  { o: [0, 0.2, 0], s: [0.3, 0.3, 0.3], color: MEOWTH_CREAM },
-  { o: [0.05, 0.48, 0], s: [0.36, 0.3, 0.42], color: MEOWTH_CREAM },
-  { o: [0, 0.68, -0.14], s: [0.1, 0.14, 0.1], color: "#3a3a3a" },
-  { o: [0, 0.68, 0.14], s: [0.1, 0.14, 0.1], color: "#3a3a3a" },
-  { o: [0.16, 0.57, 0], s: [0.04, 0.12, 0.12], color: "#f2c14e" },
-  { o: [0.05, 0.03, -0.09], s: [0.12, 0.06, 0.1], color: "#8a5a32" },
-  { o: [0.05, 0.03, 0.09], s: [0.12, 0.06, 0.1], color: "#8a5a32" },
-  { o: [-0.22, 0.3, 0], s: [0.08, 0.3, 0.06], color: MEOWTH_CREAM },
-  { o: [-0.22, 0.48, 0], s: [0.09, 0.08, 0.07], color: "#8a5a32" },
-  { o: [0.23, 0.5, -0.08], s: [0.02, 0.07, 0.05], color: INK },
-  { o: [0.23, 0.5, 0.08], s: [0.02, 0.07, 0.05], color: INK },
+/** Spending heads out to the shops in red, a shopping bag in hand. */
+const SHOPPERS: Part[][] = [
+  townsperson({ top: SHOP_RED, legs: "#3d3d4a", hair: "#2f2a26", cap: "#f4f2ea", bag: SHOPPING_BAG, bagTrim: SHOP_RED }),
+  townsperson({ top: "#ef6f8e", legs: SKIN, hair: "#7a4a2a", long: true, bag: SHOPPING_BAG, bagTrim: SHOP_RED }),
 ];
 
 /** Transfers between your own accounts: a Poké Ball rolling across. */
@@ -254,21 +333,27 @@ const POKE_BALL: Part[] = [
   { o: [0.155, 0.185, 0], s: [0.02, 0.08, 0.08], color: "#ffffff" },
 ];
 
-/** A red "!" floating over a waiting Pokémon whose invoice is past due. */
+/** The trainer-spotted "!": red, in a white bubble, over someone whose invoice is past due. */
 const EXCLAIM: Part[] = [
-  { o: [0.04, 1.24, 0], s: [0.08, 0.26, 0.08], color: "#e3352f" },
-  { o: [0.04, 1.04, 0], s: [0.08, 0.08, 0.08], color: "#e3352f" },
+  { o: [0.04, 1.2, 0], s: [0.05, 0.36, 0.28], color: "#ffffff" },
+  { o: [0.04, 1.25, 0], s: [0.09, 0.17, 0.08], color: "#e3352f" },
+  { o: [0.04, 1.1, 0], s: [0.09, 0.06, 0.08], color: "#e3352f" },
 ];
-const WAITER_PAST_DUE: Part[] = [...PIKACHU, ...EXCLAIM];
+/** The payroll queue: earners waiting for their pay, the "!" over the past-due ones. */
+const WAITING_PAST_DUE: Part[][] = EARNERS.map((parts) => [...parts, ...EXCLAIM]);
 
-/** Instance slots per walker: the largest species; smaller ones leave slots at zero scale. */
-const PARTS_PER_VEHICLE = Math.max(PIKACHU.length, MEOWTH.length, POKE_BALL.length, WAITER_PAST_DUE.length);
+/** Instance slots per walker: the most parts anyone has; smaller ones leave slots at zero scale. */
+const PARTS_PER_VEHICLE = Math.max(
+  ...[...EARNERS, ...SHOPPERS, ...WAITING_PAST_DUE, POKE_BALL].map((parts) => parts.length),
+);
 
 /** How long everyone takes to go inside at night, or come back out in the morning. */
 const HOMEWARD_SECONDS = 1.2;
 
-function partsFor(route: Route) {
-  return route.kind === "income" ? PIKACHU : route.kind === "expense" ? MEOWTH : POKE_BALL;
+/** The j-th walker on a route: alternating looks for income and spending, a Poké Ball for a transfer. */
+function partsFor(route: Route, j: number) {
+  if (route.kind === "transfer") return POKE_BALL;
+  return (route.kind === "income" ? EARNERS : SHOPPERS)[j % 2];
 }
 
 /** Position and heading along a route at distance `d`. */
@@ -285,7 +370,7 @@ function along(route: Route, d: number): [number, number, number] {
 }
 
 /**
- * Every Pokémon in one instanced mesh, a fixed number of box slots each:
+ * Every walker in one instanced mesh, a fixed number of box slots each:
  * the payroll queue first, then the walkers carrying money. Matrices change
  * every frame; colours only when the routes or the selection do. Picking is
  * off so a tap always lands on the lot underneath.
@@ -294,7 +379,7 @@ interface TrafficProps {
   routes: Route[];
   waiters: Waiter[];
   selectedId: string | null;
-  /** The Pokémon on/off toggle. */
+  /** The Townsfolk on/off toggle. */
   enabled: boolean;
   /** Frames allowed: toggle on, canvas on screen, tab visible, no reduced motion. */
   animate: boolean;
@@ -307,14 +392,19 @@ function writeWalker(mesh: THREE.InstancedMesh, i: number, w: Walker, t: number,
   let z: number;
   let heading: number;
   let k: number;
-  let bob: number;
+  let bob = 0;
+  let stride = 0;
   if (w.kind === "mover") {
     const length = w.route.lengths[w.route.lengths.length - 1];
     const d = (t * SPEED + w.phase * length) % length;
     [x, z, heading] = along(w.route, d);
     k = Math.min(1, d / RAMP, (length - d) / RAMP) * WALKER_SCALE * presence;
-    // A little hop per step for the walkers; a Poké Ball just rolls.
-    bob = w.route.kind === "transfer" ? 0 : Math.abs(Math.sin(t * 11 + i * 1.7)) * 0.07;
+    // Walking: legs and arms swing, and the body rises as the legs pass. A Poké Ball just rolls.
+    if (w.route.kind !== "transfer") {
+      const step = t * 11 + i * 1.7;
+      stride = Math.sin(step) * 0.07;
+      bob = Math.abs(Math.cos(step)) * 0.04;
+    }
   } else {
     ({ x, z, heading } = w.waiter);
     k = WALKER_SCALE * presence;
@@ -324,7 +414,8 @@ function writeWalker(mesh: THREE.InstancedMesh, i: number, w: Walker, t: number,
   const cos = Math.cos(heading);
   const sin = Math.sin(heading);
   w.parts.forEach((part, p) => {
-    const [ox, oy, oz] = part.o;
+    const [, oy, oz] = part.o;
+    const ox = part.o[0] + (part.swing ?? 0) * stride;
     // Rotate the part's offset by the heading, about y.
     scratch.position.set(x + (ox * cos + oz * sin) * k, ROAD_Y + (oy + bob) * k, z + (-ox * sin + oz * cos) * k);
     scratch.rotation.set(0, heading, 0);
@@ -341,13 +432,19 @@ function Traffic({ routes, waiters, selectedId, enabled, animate, night }: Traff
   // Waiters first, so "waiters only" is simply a shorter count.
   const walkers = useMemo<Walker[]>(
     () => [
-      ...waiters.map((waiter): Walker => ({ kind: "waiter", waiter, parts: waiter.pastDue ? WAITER_PAST_DUE : PIKACHU })),
+      ...waiters.map(
+        (waiter, i): Walker => ({
+          kind: "waiter",
+          waiter,
+          parts: (waiter.pastDue ? WAITING_PAST_DUE : EARNERS)[i % 2],
+        }),
+      ),
       ...routes.flatMap((route) =>
         Array.from({ length: route.vehicles }, (_, j): Walker => ({
           kind: "mover",
           route,
           phase: j / route.vehicles,
-          parts: partsFor(route),
+          parts: partsFor(route, j),
           from: route.from,
           to: route.to,
         })),
@@ -433,7 +530,7 @@ function Traffic({ routes, waiters, selectedId, enabled, animate, night }: Traff
       frustumCulled={false}
       raycast={() => null}
     >
-      <meshLambertMaterial />
+      <TownMaterial />
     </instancedMesh>
   );
 }
@@ -477,7 +574,8 @@ const SLOT_H = 128;
 const ATLAS_COLS = 2;
 /** A garden signboard's painted face, in atlas pixels — matched to the board's 1.46 × 0.7 face. */
 const POSTER_W = 268;
-const LETTER_FONT = '"Arial Black", "Segoe UI", system-ui, sans-serif';
+/** GBA-style pixel lettering; the atlas is redrawn once it has loaded (see SignMesh). */
+const LETTER_FONT = `${pixelFont.style.fontFamily}, "Arial Black", "Segoe UI", system-ui, sans-serif`;
 
 interface SignDraw {
   place: SignPlacement;
@@ -521,12 +619,12 @@ function drawLetters(
   const lines = letterLines(name.toUpperCase());
   // As big as fits: one line can use the whole slot height, two lines half each.
   let size = lines.length === 1 ? 88 : 52;
-  ctx.font = `900 ${size}px ${LETTER_FONT}`;
+  ctx.font = `700 ${size}px ${LETTER_FONT}`;
   const widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
   const fit = (SLOT_W - 24) / widest;
   if (fit < 1) {
     size = Math.floor(size * fit);
-    ctx.font = `900 ${size}px ${LETTER_FONT}`;
+    ctx.font = `700 ${size}px ${LETTER_FONT}`;
   }
   const width = Math.max(...lines.map((l) => ctx.measureText(l).width));
   const lineH = size * 1.08;
@@ -556,26 +654,27 @@ function drawBoardFace(
   negative: boolean,
   border: string,
 ) {
+  // A white face (the board's dark frame shows round it), a thin rule in the home's roof colour.
   const left = x + (SLOT_W - POSTER_W) / 2;
-  ctx.fillStyle = "#fff6dc";
+  ctx.fillStyle = "#fbfaf4";
   ctx.fillRect(left, y, POSTER_W, SLOT_H);
   ctx.strokeStyle = border;
-  ctx.lineWidth = 8;
-  ctx.strokeRect(left + 4, y + 4, POSTER_W - 8, SLOT_H - 8);
+  ctx.lineWidth = 5;
+  ctx.strokeRect(left + 7, y + 7, POSTER_W - 14, SLOT_H - 14);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const cx = left + POSTER_W / 2;
   let size = 42;
-  ctx.font = `800 ${size}px "Segoe UI", system-ui, sans-serif`;
+  ctx.font = `700 ${size}px ${LETTER_FONT}`;
   const fit = (POSTER_W - 32) / ctx.measureText(name).width;
   if (fit < 1) {
     size = Math.floor(size * fit);
-    ctx.font = `800 ${size}px "Segoe UI", system-ui, sans-serif`;
+    ctx.font = `700 ${size}px ${LETTER_FONT}`;
   }
-  ctx.fillStyle = "#3a2a1a";
+  ctx.fillStyle = "#2f3448";
   ctx.fillText(name, cx, y + SLOT_H * 0.36);
-  ctx.font = `700 36px "Segoe UI", system-ui, sans-serif`;
-  ctx.fillStyle = negative ? "#c23b3b" : "#2f6b3a";
+  ctx.font = `600 36px ${LETTER_FONT}`;
+  ctx.fillStyle = negative ? "#c23b3b" : "#2f7a3a";
   ctx.fillText(balance, cx, y + SLOT_H * 0.72);
 }
 
@@ -642,9 +741,22 @@ function buildSigns(buildings: Building[], hideAmounts: boolean, night: boolean,
 function SignMesh({ buildings, hideAmounts, night }: { buildings: Building[]; hideAmounts: boolean; night: boolean }) {
   const gl = useThree((s) => s.gl);
   const invalidate = useThree((s) => s.invalidate);
+  // A canvas draws with whatever font is ready, and never redraws by itself:
+  // repaint the atlas once the pixel face has loaded.
+  const [fontReady, setFontReady] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const ready = () => live && setFontReady(true);
+    document.fonts.load(`700 88px ${LETTER_FONT}`).then(ready, ready);
+    return () => {
+      live = false;
+    };
+  }, []);
   const { geometry, texture } = useMemo(
     () => buildSigns(buildings, hideAmounts, night, gl.capabilities.getMaxAnisotropy()),
-    [buildings, hideAmounts, night, gl],
+    // fontReady isn't read inside: it is here to rebuild the atlas in the loaded font.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [buildings, hideAmounts, night, gl, fontReady],
   );
   useEffect(() => {
     invalidate();
@@ -668,9 +780,7 @@ function SelectedLabel({ world, selectedId }: Pick<TownSceneProps, "world" | "se
   const top = building.height + 0.9;
   return (
     <Html position={[building.x, top, building.z]} center zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
-      <div className="whitespace-nowrap rounded-full bg-[var(--text-primary)] px-2.5 py-1 text-xs font-semibold text-white shadow-lg">
-        {building.name}
-      </div>
+      <div className="rpg-window whitespace-nowrap px-2.5 py-0.5 text-[13px] font-semibold leading-5">{building.name}</div>
     </Html>
   );
 }
@@ -737,6 +847,8 @@ export default function TownScene({
     <div ref={wrapRef} className="h-full w-full">
     <Canvas
       shadows
+      // No tone mapping: the palette lands on screen as written, as saturated as a GBA's.
+      flat
       dpr={[1, 1.5]}
       frameloop="demand"
       camera={{ fov: 35, near: 0.5, far: 400, position: [30, 26, 40] }}
@@ -749,16 +861,22 @@ export default function TownScene({
         onSelect(null);
       }}
     >
-      {/* Day: warm sun under a white sky. Night: dim blue moonlight, so the lit windows and LED signs carry the scene. */}
+      {/*
+        Day: bright, even daylight. Sky and sun are balanced so a sunlit top
+        shows its colour exactly as written, a shadow falls about half as
+        bright, and the toon bands keep tops, fronts and sides apart. The
+        sun sits front-right, so the facades facing the camera are lit.
+        Night: dim blue moonlight, so the lit windows and signs carry the scene.
+      */}
       <hemisphereLight
-        color={night ? "#8fa3e8" : "#ffffff"}
-        groundColor={night ? "#232a45" : "#c9b894"}
-        intensity={night ? 0.7 : 1.6}
+        color={night ? "#7f95dd" : "#ffffff"}
+        groundColor={night ? "#1f2645" : "#b8ae94"}
+        intensity={night ? 0.6 : 1.57}
       />
       <directionalLight
-        position={[world.radius * 0.8, world.radius * 1.6, world.radius * 0.5]}
-        color={night ? "#b9c6ff" : "#ffffff"}
-        intensity={night ? 0.45 : 1.9}
+        position={[world.radius * 0.6, world.radius * 1.7, world.radius * 0.9]}
+        color={night ? "#b9c6ff" : "#fffaf0"}
+        intensity={night ? 0.5 : 1.57}
         castShadow
         shadow-mapSize={[1024, 1024]}
         shadow-bias={-0.0004}
