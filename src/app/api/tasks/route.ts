@@ -1,17 +1,8 @@
 import { NextResponse } from "next/server";
-import { getSupabase, selectAll } from "@/lib/supabase";
+import { getSupabase } from "@/lib/supabase";
 import { serverError } from "@/lib/api-errors";
-import {
-  isCadence,
-  rowToCompletion,
-  rowToSubtask,
-  rowToSubtaskCompletion,
-  rowToTask,
-  type CompletionRow,
-  type SubtaskCompletionRow,
-  type SubtaskRow,
-  type TaskRow,
-} from "@/lib/tasks";
+import { isCadence } from "@/lib/tasks";
+import { readTaskBoard } from "@/lib/tasks-server";
 
 /**
  * Task definitions. GET returns tasks plus their completion history in one
@@ -23,77 +14,10 @@ import {
 
 export const dynamic = "force-dynamic";
 
-/**
- * Covers the widest stat window: 30 monthly periods is ~30 months, so 400 days
- * silently capped monthly consistency at roughly 13 of 30 periods.
- */
-const HISTORY_DAYS = 1000;
-
 export async function GET() {
-  const supabase = getSupabase();
-  const since = new Date();
-  since.setDate(since.getDate() - HISTORY_DAYS);
-  const sinceIso = `${since.getFullYear()}-${String(since.getMonth() + 1).padStart(2, "0")}-${String(since.getDate()).padStart(2, "0")}`;
-
-  // Every one of these pages. The two completion tables always did; `tasks`
-  // and `task_subtasks` did not, and would have started silently truncating
-  // the moment either passed 1000 rows.
-  //
-  // Each orders by `id` last. `sort_order` and `period_start` both tie freely
-  // — a whole month of ticks shares very few distinct period_starts — and
-  // paging over a non-deterministic order can hand back one row twice and
-  // skip another, which would corrupt every streak and percentage on the
-  // board without erroring anywhere.
-  const [tasks, completions, subtasks, subtaskCompletions] = await Promise.all([
-    selectAll<TaskRow>((from, to) =>
-      supabase
-        .from("tasks")
-        .select("id, title, cadence, link, sort_order, archived, created_at, due_date")
-        .order("sort_order")
-        .order("id")
-        .range(from, to),
-    ),
-    selectAll<CompletionRow>((from, to) =>
-      supabase
-        .from("task_completions")
-        .select("task_id, period_start, completed_at")
-        .gte("period_start", sinceIso)
-        .order("period_start")
-        .order("id")
-        .range(from, to),
-    ),
-    selectAll<SubtaskRow>((from, to) =>
-      supabase
-        .from("task_subtasks")
-        .select("id, task_id, title, group_key, sort_order, archived")
-        .order("sort_order")
-        .order("id")
-        .range(from, to),
-    ),
-    selectAll<SubtaskCompletionRow>((from, to) =>
-      supabase
-        .from("subtask_completions")
-        .select("subtask_id, period_start")
-        .gte("period_start", sinceIso)
-        .order("period_start")
-        .order("id")
-        .range(from, to),
-    ),
-  ]);
-
-  if (tasks.error) return serverError("GET /api/tasks", tasks.error);
-  if (completions.error) return serverError("GET /api/tasks", completions.error);
-  if (subtasks.error) return serverError("GET /api/tasks", subtasks.error);
-  if (subtaskCompletions.error) {
-    return serverError("GET /api/tasks", subtaskCompletions.error);
-  }
-
-  return NextResponse.json({
-    tasks: tasks.data.map(rowToTask),
-    completions: completions.data.map(rowToCompletion),
-    subtasks: subtasks.data.map(rowToSubtask),
-    subtaskCompletions: subtaskCompletions.data.map(rowToSubtaskCompletion),
-  });
+  const { data, error } = await readTaskBoard();
+  if (error) return serverError("GET /api/tasks", error);
+  return NextResponse.json(data);
 }
 
 export async function POST(req: Request) {

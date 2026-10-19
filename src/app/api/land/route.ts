@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { getSupabase, selectAll } from "@/lib/supabase";
+import { getSupabase } from "@/lib/supabase";
 import { isValidExpense, isValidPaidMap, type OtherExpense } from "@/lib/land";
-import { readLandPaid } from "@/lib/land-server";
 import { serverError } from "@/lib/api-errors";
+import { readLandBoard } from "@/lib/land-server";
 
 /**
  * Land Payments persistence. GET is public; writes are gated by
@@ -11,50 +11,10 @@ import { serverError } from "@/lib/api-errors";
 
 export const dynamic = "force-dynamic";
 
-interface ExpenseRow {
-  id: string;
-  date: string;
-  description: string;
-  amount: string | number;
-}
-
-function rowToExpense(row: ExpenseRow): OtherExpense {
-  return {
-    id: row.id,
-    // Postgres `date` comes back as "yyyy-mm-dd" — kept as a string so the UI
-    // parses it as a LOCAL date rather than going through UTC.
-    date: row.date,
-    description: row.description,
-    // numeric arrives as a string from PostgREST; coerce so the UI can sum it.
-    amount: Number(row.amount),
-  };
-}
-
 export async function GET() {
-  const supabase = getSupabase();
-
-  // The paid map comes back exactly as stored (empty if never saved) — the
-  // client applies DEFAULT_PAID itself. Expenses are open-ended and
-  // genuinely can grow past 1000.
-  const [status, expenses] = await Promise.all([
-    readLandPaid(),
-    selectAll<ExpenseRow>((from, to) =>
-      supabase
-        .from("land_expenses")
-        .select("id, date, description, amount")
-        .order("date", { ascending: true })
-        .order("id")
-        .range(from, to),
-    ),
-  ]);
-
-  if (status.error) return serverError("GET /api/land", status.error);
-  if (expenses.error) return serverError("GET /api/land", expenses.error);
-
-  return NextResponse.json({
-    paid: status.data,
-    expenses: expenses.data.map(rowToExpense),
-  });
+  const { data, error } = await readLandBoard();
+  if (error) return serverError("GET /api/land", error);
+  return NextResponse.json(data);
 }
 
 /** Replaces the whole paid map — the UI always holds the complete schedule state. */

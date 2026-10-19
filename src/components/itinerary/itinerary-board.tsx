@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ItineraryData } from "@/lib/itinerary-server";
 import { ArrowLeft, Archive, CalendarDays, Inbox, JapaneseYen, Plus } from "lucide-react";
 import {
   dayLabel,
@@ -41,11 +42,18 @@ const VIEW_LABEL: Record<View, string> = {
   shopping: "Shopping",
 };
 
-export function ItineraryBoard() {
-  const [trips, setTrips] = useState<Trip[]>([]);
-  const [items, setItems] = useState<ItineraryItem[]>([]);
-  const [tripId, setTripId] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
+/**
+ * `initial` is the trips and items as the server read them, so the page
+ * arrives filled in. null means the server read failed; the board then loads
+ * from the API itself.
+ */
+export function ItineraryBoard({ initial = null }: { initial?: ItineraryData | null }) {
+  const [trips, setTrips] = useState<Trip[]>(initial?.trips ?? []);
+  const [items, setItems] = useState<ItineraryItem[]>(initial?.items ?? []);
+  const [tripId, setTripId] = useState<string | null>(
+    () => initial?.trips.find((t) => !t.archived)?.id ?? null,
+  );
+  const [loaded, setLoaded] = useState(initial !== null);
   const [error, setError] = useState<string | null>(null);
   const [needsAuth, setNeedsAuth] = useState(false);
 
@@ -83,6 +91,7 @@ export function ItineraryBoard() {
   }, []);
 
   useEffect(() => {
+    if (initial) return;
     (async () => {
       const data = await refresh();
       if (data) {
@@ -91,7 +100,7 @@ export function ItineraryBoard() {
       }
       setLoaded(true);
     })();
-  }, [refresh]);
+  }, [initial, refresh]);
 
   const write = useCallback(
     async (request: () => Promise<Response>) => {

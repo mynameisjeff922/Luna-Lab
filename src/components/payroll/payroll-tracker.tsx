@@ -33,9 +33,14 @@ function linkFileName(link: string): string {
   }
 }
 
-export function PayrollTracker() {
-  const [loaded, setLoaded] = useState(false);
-  const [entries, setEntries] = useState<PayrollEntry[]>([]);
+/**
+ * `initial` is the entries as the server read them, so the page arrives
+ * filled in. null means the server read failed; the tracker then loads from
+ * the API itself.
+ */
+export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | null }) {
+  const [loaded, setLoaded] = useState(initial !== null);
+  const [entries, setEntries] = useState<PayrollEntry[]>(initial ?? []);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [editingLinkId, setEditingLinkId] = useState<string | null>(null);
   const [editingRateId, setEditingRateId] = useState<string | null>(null);
@@ -58,7 +63,7 @@ export function PayrollTracker() {
 
   useEffect(() => {
     (async () => {
-      const data = await refresh();
+      const data = initial ? { entries: initial } : await refresh();
       // Offer the import only when the table is empty, so it can't duplicate.
       if (data && data.entries.length === 0) {
         const found = readLegacyEntries();
@@ -66,7 +71,7 @@ export function PayrollTracker() {
       }
       setLoaded(true);
     })();
-  }, [refresh]);
+  }, [initial, refresh]);
 
   /** Runs a write, re-syncing from the server on failure so the UI can't drift. */
   const write = useCallback(
