@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
+import { serverError } from "@/lib/api-errors";
 
 /**
  * Ticking a subtask for a period. Mirrors /api/tasks/completions exactly: the
@@ -31,7 +32,7 @@ export async function POST(req: Request) {
     .from("subtask_completions")
     .upsert({ subtask_id: subtaskId, period_start: periodStart }, { onConflict: "subtask_id,period_start" });
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("POST /api/tasks/subtasks/completions", error);
   return NextResponse.json({ ok: true });
 }
 
@@ -50,6 +51,6 @@ export async function DELETE(req: Request) {
     .eq("subtask_id", subtaskId)
     .eq("period_start", periodStart);
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("DELETE /api/tasks/subtasks/completions", error);
   return NextResponse.json({ ok: true });
 }

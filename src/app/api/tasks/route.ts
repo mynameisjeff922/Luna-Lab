@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabase, selectAll } from "@/lib/supabase";
+import { serverError } from "@/lib/api-errors";
 import {
   isCadence,
   rowToCompletion,
@@ -80,11 +81,11 @@ export async function GET() {
     ),
   ]);
 
-  if (tasks.error) return NextResponse.json({ error: tasks.error.message }, { status: 500 });
-  if (completions.error) return NextResponse.json({ error: completions.error.message }, { status: 500 });
-  if (subtasks.error) return NextResponse.json({ error: subtasks.error.message }, { status: 500 });
+  if (tasks.error) return serverError("GET /api/tasks", tasks.error);
+  if (completions.error) return serverError("GET /api/tasks", completions.error);
+  if (subtasks.error) return serverError("GET /api/tasks", subtasks.error);
   if (subtaskCompletions.error) {
-    return NextResponse.json({ error: subtaskCompletions.error.message }, { status: 500 });
+    return serverError("GET /api/tasks", subtaskCompletions.error);
   }
 
   return NextResponse.json({
@@ -113,7 +114,7 @@ export async function POST(req: Request) {
   };
 
   const { error } = await getSupabase().from("tasks").insert(row);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("POST /api/tasks", error);
   return NextResponse.json({ ok: true, id: row.id });
 }
 
@@ -162,7 +163,7 @@ export async function PATCH(req: Request) {
       p_task_id: id,
       p_cadence: update.cadence,
     });
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) return serverError("PATCH /api/tasks", error);
 
     const result = (data ?? {}) as { rekeyed?: number; subtaskRekeyed?: number };
     rekeyed = result.rekeyed ?? 0;
@@ -177,7 +178,7 @@ export async function PATCH(req: Request) {
   // Only cadence was patched, and the function already handled it.
   if (Object.keys(update).length > 0) {
     const { error } = await supabase.from("tasks").update(update).eq("id", id);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) return serverError("PATCH /api/tasks", error);
   }
 
   return NextResponse.json({ ok: true, rekeyed, subtaskRekeyed });

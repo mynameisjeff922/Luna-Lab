@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabase, selectAll } from "@/lib/supabase";
+import { serverError } from "@/lib/api-errors";
 import {
   isItemTag,
   isMealKind,
@@ -53,8 +54,8 @@ export async function GET() {
     ),
   ]);
 
-  if (trips.error) return NextResponse.json({ error: trips.error.message }, { status: 500 });
-  if (items.error) return NextResponse.json({ error: items.error.message }, { status: 500 });
+  if (trips.error) return serverError("GET /api/itinerary", trips.error);
+  if (items.error) return serverError("GET /api/itinerary", items.error);
 
   return NextResponse.json({
     trips: trips.data.map(rowToTrip),
@@ -79,7 +80,7 @@ export async function POST(req: Request) {
       sort_order: typeof body.sortOrder === "number" ? body.sortOrder : 0,
     };
     const { error } = await supabase.from("trips").insert(row);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) return serverError("POST /api/itinerary", error);
     return NextResponse.json({ ok: true, id: row.id });
   }
 
@@ -116,7 +117,7 @@ export async function POST(req: Request) {
       sort_order: typeof body.sortOrder === "number" ? body.sortOrder : 0,
     };
     const { error } = await supabase.from("itinerary_items").insert(row);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) return serverError("POST /api/itinerary", error);
     return NextResponse.json({ ok: true, id: row.id });
   }
 
@@ -145,7 +146,7 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: "No updatable fields." }, { status: 400 });
     }
     const { error } = await supabase.from("trips").update(update).eq("id", id);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error) return serverError("PATCH /api/itinerary", error);
     return NextResponse.json({ ok: true });
   }
 
@@ -196,7 +197,7 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: "No updatable fields." }, { status: 400 });
   }
   const { error } = await supabase.from("itinerary_items").update(update).eq("id", id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("PATCH /api/itinerary", error);
   return NextResponse.json({ ok: true });
 }
 
@@ -210,7 +211,7 @@ export async function DELETE(req: Request) {
   if (!id) return NextResponse.json({ error: "Expected { id }." }, { status: 400 });
 
   const { error } = await getSupabase().from("itinerary_items").delete().eq("id", id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("DELETE /api/itinerary", error);
   return NextResponse.json({ ok: true });
 }
 

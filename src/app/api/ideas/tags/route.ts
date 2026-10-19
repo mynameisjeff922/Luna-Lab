@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
+import { serverError } from "@/lib/api-errors";
 
 /** The user's custom tag names (defaults live in code, not the DB). */
 
@@ -18,6 +19,6 @@ export async function POST(req: Request) {
     .from("idea_board_tags")
     .upsert(tags.map((tag) => ({ tag })));
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("POST /api/ideas/tags", error);
   return NextResponse.json({ ok: true, count: tags.length });
 }
