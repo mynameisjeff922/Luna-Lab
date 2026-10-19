@@ -1,6 +1,6 @@
 import "server-only";
-import { getSupabase, selectAll } from "@/lib/supabase";
-import { DEFAULT_PAID } from "@/lib/land";
+import { getSupabase, selectAll, type ReadResult } from "@/lib/supabase";
+import { DEFAULT_PAID, type OtherExpense } from "@/lib/land";
 
 /**
  * Reads of land_payment_status, shared by GET /api/land and the Money Town
@@ -39,4 +39,57 @@ export async function getLandPaidMap(): Promise<Record<string, boolean>> {
   const { data, error } = await readLandPaid();
   if (error) throw new Error(error.message);
   return Object.keys(data).length > 0 ? data : DEFAULT_PAID;
+}
+
+interface ExpenseRow {
+  id: string;
+  date: string;
+  description: string;
+  amount: string | number;
+}
+
+function rowToExpense(row: ExpenseRow): OtherExpense {
+  return {
+    id: row.id,
+    // Postgres `date` comes back as "yyyy-mm-dd" — kept as a string so the UI
+    // parses it as a LOCAL date rather than going through UTC.
+    date: row.date,
+    description: row.description,
+    // numeric arrives as a string from PostgREST; coerce so the UI can sum it.
+    amount: Number(row.amount),
+  };
+}
+
+export interface LandBoardData {
+  /** As stored — empty when never saved; see readLandPaid. */
+  paid: Record<string, boolean>;
+  expenses: OtherExpense[];
+}
+
+/**
+ * The Land Payments page's data, shared by GET /api/land and the page itself,
+ * which renders it on the server so the board arrives filled in.
+ */
+export async function readLandBoard(): Promise<ReadResult<LandBoardData>> {
+  const supabase = getSupabase();
+
+  // The paid map comes back exactly as stored (empty if never saved) — the
+  // client applies DEFAULT_PAID itself. Expenses are open-ended and
+  // genuinely can grow past 1000.
+  const [status, expenses] = await Promise.all([
+    readLandPaid(),
+    selectAll<ExpenseRow>((from, to) =>
+      supabase
+        .from("land_expenses")
+        .select("id, date, description, amount")
+        .order("date", { ascending: true })
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+
+  if (status.error) return { data: null, error: status.error };
+  if (expenses.error) return { data: null, error: expenses.error };
+
+  return { data: { paid: status.data, expenses: expenses.data.map(rowToExpense) }, error: null };
 }

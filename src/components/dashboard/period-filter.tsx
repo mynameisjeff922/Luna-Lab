@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import type { FlowPeriod } from "@/lib/finance";
+import { MonthStepButton } from "@/components/dashboard/month-picker";
 import { cn } from "@/lib/utils";
 
 const KINDS: { kind: FlowPeriod["kind"]; label: string }[] = [
@@ -36,7 +37,7 @@ export function useFlowPeriod(initialMonth: string) {
   return { period, setPeriod, lastMonth };
 }
 
-/** Month / YTD / Last year / All time, plus a month dropdown while "Month" is on. */
+/** Month / YTD / Last year / All time, plus a ‹ month dropdown › while "Month" is on. */
 export function PeriodFilter({ value, onChange, months, lastMonth }: PeriodFilterProps) {
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -58,22 +59,38 @@ export function PeriodFilter({ value, onChange, months, lastMonth }: PeriodFilte
         ))}
       </div>
       {value.kind === "month" && months.length > 0 && (
-        <label className="relative flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] pl-2.5 pr-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-hairline-strong)]">
-          <span className="pointer-events-none">{months.find((m) => m.value === value.month)?.label ?? value.month}</span>
-          <ChevronDown size={12} className="pointer-events-none text-[var(--text-muted)]" />
-          <select
-            value={value.month}
-            onChange={(e) => onChange({ kind: "month", month: e.target.value })}
-            aria-label="Month"
-            className="absolute inset-0 cursor-pointer opacity-0"
-          >
-            {months.map((m) => (
-              <option key={m.value} value={m.value}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flex items-center gap-1">
+          <MonthStepButton
+            size="sm"
+            months={months}
+            current={value.month}
+            step={-1}
+            onStep={(month) => onChange({ kind: "month", month })}
+          />
+          <label className="relative flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] pl-2.5 pr-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-hairline-strong)]">
+            <span className="pointer-events-none whitespace-nowrap">{months.find((m) => m.value === value.month)?.label ?? value.month}</span>
+            <ChevronDown size={12} className="pointer-events-none text-[var(--text-muted)]" />
+            <select
+              value={value.month}
+              onChange={(e) => onChange({ kind: "month", month: e.target.value })}
+              aria-label="Month"
+              className="absolute inset-0 cursor-pointer opacity-0"
+            >
+              {months.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <MonthStepButton
+            size="sm"
+            months={months}
+            current={value.month}
+            step={1}
+            onStep={(month) => onChange({ kind: "month", month })}
+          />
+        </div>
       )}
     </div>
   );

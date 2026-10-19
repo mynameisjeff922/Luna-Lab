@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { serverError } from "@/lib/api-errors";
+import { idField, isoDate, readBody } from "@/lib/validate";
+import { z } from "zod";
 
 /**
  * Ticking and un-ticking a task for a period.
@@ -15,17 +17,20 @@ import { serverError } from "@/lib/api-errors";
 
 export const dynamic = "force-dynamic";
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const tick = z.object({ taskId: idField, periodStart: isoDate });
+
+/**
+ * periodStart is optional on un-tick (no period clears every tick of the
+ * task), but when present it must be a real date. A malformed one used to
+ * read as "absent" and clear the whole history; now it's refused.
+ */
+const untick = z.object({ taskId: idField, periodStart: isoDate.nullish() });
 
 /** Tick: insert the completion. Idempotent via UNIQUE (task_id, period_start). */
 export async function POST(req: Request) {
-  const body = await req.json().catch(() => null);
-  const taskId = typeof body?.taskId === "string" ? body.taskId : null;
-  const periodStart = typeof body?.periodStart === "string" ? body.periodStart : null;
-
-  if (!taskId || !periodStart || !ISO_DATE.test(periodStart)) {
-    return NextResponse.json({ error: "Expected { taskId, periodStart: 'yyyy-mm-dd' }." }, { status: 400 });
-  }
+  const body = await readBody(req, tick, "Expected { taskId, periodStart: 'yyyy-mm-dd' }.");
+  if (!body.ok) return body.response;
+  const { taskId, periodStart } = body.data;
 
   const { error } = await getSupabase()
     .from("task_completions")
@@ -40,14 +45,9 @@ export async function POST(req: Request) {
  * to remove could carry any date — whichever day it happened to be done.
  */
 export async function DELETE(req: Request) {
-  const body = await req.json().catch(() => null);
-  const taskId = typeof body?.taskId === "string" ? body.taskId : null;
-  const periodStart = typeof body?.periodStart === "string" ? body.periodStart : null;
-
-  if (!taskId) return NextResponse.json({ error: "Expected { taskId }." }, { status: 400 });
-  if (periodStart && !ISO_DATE.test(periodStart)) {
-    return NextResponse.json({ error: "periodStart must be yyyy-mm-dd." }, { status: 400 });
-  }
+  const body = await readBody(req, untick, "Expected { taskId, periodStart?: 'yyyy-mm-dd' }.");
+  if (!body.ok) return body.response;
+  const { taskId, periodStart } = body.data;
 
   const query = getSupabase().from("task_completions").delete().eq("task_id", taskId);
   const { error } = periodStart ? await query.eq("period_start", periodStart) : await query;

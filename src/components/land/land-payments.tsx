@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { LandBoardData } from "@/lib/land-server";
 import { Banknote, CalendarDays, Check, FileText, Plus, ReceiptText, Trash2, Upload, Wallet } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,6 +18,7 @@ import {
   type OtherExpense,
 } from "@/lib/land";
 import { parseIsoDate } from "@/lib/payroll";
+import { todayInAppZone } from "@/lib/tasks";
 import { cn } from "@/lib/utils";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
@@ -46,7 +48,9 @@ function readLegacyData(): { paid: Record<string, boolean> | null; expenses: Oth
 }
 
 function daysUntil(due: Date): number {
-  const today = new Date();
+  // The app's Manila day, not the device's: the page is rendered on the
+  // server too (UTC on Vercel), and both must agree on what "today" is.
+  const today = todayInAppZone();
   const a = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
   const b = new Date(due.getFullYear(), due.getMonth(), due.getDate()).getTime();
   return Math.round((b - a) / 86_400_000);
@@ -101,9 +105,17 @@ function ProgressRing({ pct }: { pct: number }) {
   );
 }
 
-export function LandPayments() {
-  const [paid, setPaid] = useState<Record<string, boolean>>(DEFAULT_PAID);
-  const [expenses, setExpenses] = useState<OtherExpense[]>([]);
+/**
+ * `initial` is the board as the server read it, so the page arrives filled in.
+ * null means the server read failed; the board then loads from the API itself.
+ */
+export function LandPayments({ initial = null }: { initial?: LandBoardData | null }) {
+  // Nothing saved server-side yet: show the default schedule state rather
+  // than an all-unpaid board. The first toggle persists the whole map.
+  const [paid, setPaid] = useState<Record<string, boolean>>(() =>
+    initial && Object.keys(initial.paid).length > 0 ? initial.paid : DEFAULT_PAID,
+  );
+  const [expenses, setExpenses] = useState<OtherExpense[]>(initial?.expenses ?? []);
   const [draft, setDraft] = useState({ date: "", description: "", amount: "" });
   const [error, setError] = useState<string | null>(null);
   const [needsAuth, setNeedsAuth] = useState(false);
@@ -127,12 +139,12 @@ export function LandPayments() {
 
   useEffect(() => {
     (async () => {
-      const data = await refresh();
+      const data = initial ?? (await refresh());
       if (data && Object.keys(data.paid).length === 0 && data.expenses.length === 0) {
         setLegacy(readLegacyData() ?? { paid: null, expenses: SEED_EXPENSES });
       }
     })();
-  }, [refresh]);
+  }, [initial, refresh]);
 
   /** Runs a write, re-syncing from the server on any failure so the UI can't drift. */
   const write = useCallback(
@@ -398,12 +410,14 @@ export function LandPayments() {
           <CardContent className="pt-2">
             <div className="flex flex-wrap items-center gap-2">
               <input
+                aria-label="Expense date"
                 type="date"
                 value={draft.date}
                 onChange={(e) => setDraft((d) => ({ ...d, date: e.target.value }))}
                 className="h-9 rounded-lg border border-[var(--border-hairline)] bg-white px-2 text-xs text-[var(--text-secondary)] outline-none focus:border-emerald-500"
               />
               <input
+                aria-label="Expense description"
                 value={draft.description}
                 onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
                 onKeyDown={(e) => e.key === "Enter" && addExpense()}
@@ -411,6 +425,7 @@ export function LandPayments() {
                 className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-white px-2.5 text-sm outline-none placeholder:text-[var(--text-muted)] focus:border-emerald-500"
               />
               <input
+                aria-label="Expense amount"
                 type="number"
                 min="0"
                 value={draft.amount}

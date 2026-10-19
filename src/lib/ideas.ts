@@ -55,8 +55,9 @@ export function itemToRow(item: IdeaItem): IdeaRow {
 }
 
 /**
- * Runtime guard, reused for both API payloads and the legacy localStorage blob
- * being imported — neither is trusted input.
+ * Runtime guard for the legacy localStorage blob being imported — not
+ * trusted input. API payloads are checked by the route's zod schema, which
+ * keeps zod out of the page bundle; the two describe the same shape.
  */
 export function isValidItem(value: unknown): value is IdeaItem {
   if (typeof value !== "object" || value === null) return false;

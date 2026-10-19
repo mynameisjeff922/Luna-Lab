@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { IdeaBoardData } from "@/lib/ideas-server";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -83,10 +84,14 @@ function readLegacyData(): { items: IdeaItem[]; tags: string[] } | null {
   }
 }
 
-export function IdeaBoard() {
-  const [loaded, setLoaded] = useState(false);
-  const [items, setItems] = useState<IdeaItem[]>([]);
-  const [customTags, setCustomTags] = useState<string[]>([]);
+/**
+ * `initial` is the board as the server read it, so the page arrives filled in.
+ * null means the server read failed; the board then loads from the API itself.
+ */
+export function IdeaBoard({ initial = null }: { initial?: IdeaBoardData | null }) {
+  const [loaded, setLoaded] = useState(initial !== null);
+  const [items, setItems] = useState<IdeaItem[]>(initial?.items ?? []);
+  const [customTags, setCustomTags] = useState<string[]>(initial?.tags ?? []);
   const [error, setError] = useState<string | null>(null);
   const [needsAuth, setNeedsAuth] = useState(false);
   const [legacy, setLegacy] = useState<{ items: IdeaItem[]; tags: string[] } | null>(null);
@@ -117,13 +122,13 @@ export function IdeaBoard() {
 
   useEffect(() => {
     (async () => {
-      const data = await refresh();
+      const data = initial ?? (await refresh());
       // Only offer the import when the board is empty — never risk duplicating
       // ideas that are already saved server-side.
       if (data && data.items.length === 0) setLegacy(readLegacyData());
       setLoaded(true);
     })();
-  }, [refresh]);
+  }, [initial, refresh]);
 
   useEffect(() => {
     const timers = textTimers.current;
@@ -293,6 +298,7 @@ export function IdeaBoard() {
         <div className="relative">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
+            aria-label="Search ideas"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search ideas…"
@@ -337,6 +343,7 @@ export function IdeaBoard() {
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <input
+          aria-label="New idea"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && addItem()}
@@ -493,11 +500,13 @@ export function IdeaBoard() {
                             Title
                           </label>
                           <input
+                            aria-label="Title"
                             value={item.title}
                             onChange={(e) => updateText(item.id, { title: e.target.value })}
                             className="mb-2 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-page)] px-2.5 py-1.5 text-sm font-medium text-[var(--text-primary)] outline-none focus:border-[var(--series-1)]"
                           />
                           <textarea
+                            aria-label="Notes"
                             value={item.notes}
                             onChange={(e) => updateText(item.id, { notes: e.target.value })}
                             placeholder="Notes, details, steps…"
@@ -507,6 +516,7 @@ export function IdeaBoard() {
 
                           <div className="mt-2 flex flex-wrap items-center gap-1.5">
                             <select
+                              aria-label="Add a tag"
                               value=""
                               onChange={(e) => {
                                 const v = e.target.value;
@@ -533,6 +543,7 @@ export function IdeaBoard() {
                             </select>
                             {creatingTagFor === item.id && (
                               <input
+                                aria-label="New tag name"
                                 autoFocus
                                 value={tagDraft}
                                 onChange={(e) => setTagDraft(e.target.value)}

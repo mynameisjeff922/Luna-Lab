@@ -49,6 +49,7 @@ export function LoginForm() {
 
         <div className="w-full">
           <input
+            aria-label="Password"
             type="password"
             autoFocus
             value={password}

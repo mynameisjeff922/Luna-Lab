@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getSupabase, selectAll } from "@/lib/supabase";
 import { isSettingKey } from "@/lib/settings-keys";
 import { serverError } from "@/lib/api-errors";
+import { readBody } from "@/lib/validate";
+import { z } from "zod";
 
 /**
  * Key/value settings. GET is public; PUT is gated by src/middleware.ts.
@@ -26,20 +28,23 @@ export async function GET() {
   return NextResponse.json({ settings });
 }
 
-export async function PUT(req: Request) {
-  const body = await req.json().catch(() => null);
-  const key = typeof body?.key === "string" ? body.key : null;
+const settingPut = z.object(
+  {
+    key: z.string().refine(isSettingKey, { error: "Unknown setting key." }),
+    // Any JSON value, but it has to be there: an absent value would store null.
+    value: z.unknown().refine((v) => v !== undefined, { error: "Expected { key, value }." }),
+  },
+  { error: "Expected { key, value }." },
+);
 
-  if (!key || !isSettingKey(key)) {
-    return NextResponse.json({ error: "Unknown setting key." }, { status: 400 });
-  }
-  if (body?.value === undefined) {
-    return NextResponse.json({ error: "Expected { key, value }." }, { status: 400 });
-  }
+export async function PUT(req: Request) {
+  const body = await readBody(req, settingPut);
+  if (!body.ok) return body.response;
+  const { key, value } = body.data;
 
   const { error } = await getSupabase()
     .from("app_settings")
-    .upsert({ key, value: body.value, updated_at: new Date().toISOString() });
+    .upsert({ key, value, updated_at: new Date().toISOString() });
 
   if (error) return serverError("PUT /api/settings", error);
   return NextResponse.json({ ok: true });

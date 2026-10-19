@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownUp,
   ArrowDownWideNarrow,
@@ -87,14 +87,28 @@ function sortValue(t: Transaction, key: SortKey): number | string {
 
 const ALL = "__all__";
 
-export function TransactionsTable({ transactions }: { transactions: Transaction[] }) {
-  const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState<string>(ALL);
-  const [categoryFilter, setCategoryFilter] = useState<string>(ALL);
-  const [assetFilter, setAssetFilter] = useState<string>(ALL);
-  const [sortKey, setSortKey] = useState<SortKey>("date");
-  const [sortDir, setSortDir] = useState<SortDir>("desc");
+const TYPES: TransactionType[] = ["Income", "Expense", "Transfer In", "Transfer Out"];
+const SORT_KEYS = new Set<string>(["yearMonth", ...COLUMNS.map((c) => c.key)]);
+const DEFAULT_SORT: SortKey = "date";
+const DEFAULT_DIR: SortDir = "desc";
 
+/** The table's query params, raw from the URL — validated here, not trusted. */
+export interface TableParams {
+  q?: string;
+  type?: string;
+  category?: string;
+  asset?: string;
+  sort?: string;
+  dir?: string;
+}
+
+export function TransactionsTable({
+  transactions,
+  params = {},
+}: {
+  transactions: Transaction[];
+  params?: TableParams;
+}) {
   const categories = useMemo(
     () => Array.from(new Set(transactions.map((t) => t.category).filter(Boolean))).sort(),
     [transactions],
@@ -103,6 +117,46 @@ export function TransactionsTable({ transactions }: { transactions: Transaction[
     () => Array.from(new Set(transactions.map((t) => t.asset).filter(Boolean))).sort(),
     [transactions],
   );
+
+  // Filters start from the URL, so a refresh, the back button or a bookmark
+  // ("Food in March") lands on the same view. A value that no longer matches
+  // anything — a renamed category — falls back to "All" rather than showing
+  // an empty table with no visible reason.
+  const [search, setSearch] = useState(params.q ?? "");
+  const [typeFilter, setTypeFilter] = useState<string>(
+    TYPES.includes(params.type as TransactionType) ? (params.type as string) : ALL,
+  );
+  const [categoryFilter, setCategoryFilter] = useState<string>(
+    params.category && categories.includes(params.category) ? params.category : ALL,
+  );
+  const [assetFilter, setAssetFilter] = useState<string>(
+    params.asset && assets.includes(params.asset) ? params.asset : ALL,
+  );
+  const [sortKey, setSortKey] = useState<SortKey>(
+    params.sort && SORT_KEYS.has(params.sort) ? (params.sort as SortKey) : DEFAULT_SORT,
+  );
+  const [sortDir, setSortDir] = useState<SortDir>(
+    params.dir === "asc" || params.dir === "desc" ? params.dir : DEFAULT_DIR,
+  );
+
+  // Mirror the filters back into the URL. replaceState rather than the
+  // router: this updates the address bar without a server round trip (Next
+  // keeps useSearchParams in step), and without stacking a history entry per
+  // keystroke. Other params on the page are left alone.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const set = (key: string, value: string, fallback: string) => {
+      if (value && value !== fallback) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    };
+    set("q", search.trim(), "");
+    set("type", typeFilter, ALL);
+    set("category", categoryFilter, ALL);
+    set("asset", assetFilter, ALL);
+    set("sort", sortKey, DEFAULT_SORT);
+    set("dir", sortDir, DEFAULT_DIR);
+    if (url.href !== window.location.href) window.history.replaceState(null, "", url);
+  }, [search, typeFilter, categoryFilter, assetFilter, sortKey, sortDir]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -167,13 +221,14 @@ export function TransactionsTable({ transactions }: { transactions: Transaction[
         <div className="relative min-w-[200px] flex-1">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
+            aria-label="Search transactions"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search transactions…"
             className="h-10 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] pl-9 pr-3 text-sm outline-none transition-colors placeholder:text-[var(--text-muted)] focus:border-[var(--series-1)]"
           />
         </div>
-        <FilterSelect value={typeFilter} onChange={setTypeFilter} allLabel="All Transactions" options={["Income", "Expense", "Transfer In", "Transfer Out"]} />
+        <FilterSelect value={typeFilter} onChange={setTypeFilter} allLabel="All Transactions" options={TYPES} />
         <FilterSelect value={categoryFilter} onChange={setCategoryFilter} allLabel="All Categories" options={categories} />
         <FilterSelect value={assetFilter} onChange={setAssetFilter} allLabel="All Assets" options={assets} />
       </div>
@@ -304,6 +359,7 @@ function FilterSelect({
 }) {
   return (
     <select
+      aria-label={allLabel}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className="h-10 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 text-sm text-[var(--text-secondary)] outline-none transition-colors hover:border-[var(--border-hairline-strong)] focus:border-[var(--series-1)]"

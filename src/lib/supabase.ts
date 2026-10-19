@@ -84,3 +84,6 @@ export async function selectAll<T>(
 
   return { data: all, error: null };
 }
+
+/** What the shared server readers (`*-server.ts`) return: Supabase's own shape. */
+export type ReadResult<T> = { data: T; error: null } | { data: null; error: { message: string } };
