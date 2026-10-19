@@ -3,7 +3,7 @@ import { AlertCircle } from "lucide-react";
 import { getTransactions } from "@/lib/transactions";
 import type { Transaction } from "@/lib/types";
 import { Card, CardContent } from "@/components/ui/card";
-import { TransactionsTable } from "@/components/dashboard/transactions-table";
+import { TransactionsTable, type TableParams } from "@/components/dashboard/transactions-table";
 import { SyncTransactionsButton } from "@/components/dashboard/sync-transactions-button";
 
 export const metadata: Metadata = {
@@ -13,7 +13,11 @@ export const metadata: Metadata = {
 
 export const revalidate = 60;
 
-export default async function TransactionsPage() {
+export default async function TransactionsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   let transactions: Transaction[] = [];
   let loadError: string | null = null;
 
@@ -46,8 +50,24 @@ export default async function TransactionsPage() {
           </CardContent>
         </Card>
       ) : (
-        <TransactionsTable transactions={transactions} />
+        <TransactionsTable transactions={transactions} params={tableParams(await searchParams)} />
       )}
     </div>
   );
+}
+
+/** The table's filters from the URL, first value only; the table validates them. */
+function tableParams(sp: Record<string, string | string[] | undefined>): TableParams {
+  const one = (key: string) => {
+    const v = sp[key];
+    return Array.isArray(v) ? v[0] : v;
+  };
+  return {
+    q: one("q"),
+    type: one("type"),
+    category: one("category"),
+    asset: one("asset"),
+    sort: one("sort"),
+    dir: one("dir"),
+  };
 }
