@@ -300,6 +300,7 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
                     <td className="max-w-[240px] py-2.5 pr-3">
                       {editingLinkId === entry.id ? (
                         <input
+                          aria-label={`Invoice link for ${entry.week}`}
                           autoFocus
                           defaultValue={entry.link}
                           onBlur={(e) => {
@@ -341,6 +342,7 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
                       {editingRateId === entry.id ? (
                         <div className="flex items-center justify-center gap-1">
                           <input
+                            aria-label={`Hourly rate for ${entry.week}`}
                             type="number"
                             step="0.01"
                             min="0"
@@ -356,6 +358,7 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
                             className="w-14 rounded-md border border-[var(--border-hairline-strong)] px-1 py-0.5 text-center text-xs outline-none focus:border-[var(--series-1)]"
                           />
                           <input
+                            aria-label={`Hours per day for ${entry.week}`}
                             type="number"
                             step="0.1"
                             min="0"
@@ -397,6 +400,7 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
                     <td className="py-2.5 pr-3 whitespace-nowrap">
                       {entry.paid ? (
                         <input
+                          aria-label={`Date paid for ${entry.week}`}
                           type="date"
                           value={entry.datePaid ?? ""}
                           onChange={(e) => setDatePaid(entry.id, e.target.value)}
@@ -412,6 +416,7 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
                     </td>
                     <td className="py-2.5 pr-3 text-center">
                       <input
+                        aria-label={`Paid: ${entry.week}`}
                         type="checkbox"
                         checked={entry.paid}
                         onChange={() => togglePaid(entry.id)}

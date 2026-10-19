@@ -186,6 +186,7 @@ export function ItemForm({
   return (
     <div className="flex flex-col gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-page)] p-3">
       <input
+        aria-label="Title"
         autoFocus
         value={draft.title}
         onChange={(e) => set({ title: e.target.value })}
@@ -258,6 +259,7 @@ export function ItemForm({
       )}
 
       <input
+        aria-label="Area"
         value={draft.area}
         onChange={(e) => set({ area: e.target.value })}
         onKeyDown={(e) => e.key === "Enter" && onSubmit()}
@@ -287,6 +289,7 @@ export function ItemForm({
                   {i + 1}
                 </span>
                 <input
+                  aria-label={`Shop ${i + 1} name`}
                   value={shop.name}
                   onChange={(e) => setShop(i, { name: e.target.value })}
                   onKeyDown={(e) => e.key === "Enter" && onSubmit()}
@@ -297,6 +300,7 @@ export function ItemForm({
               {/* Optional. With no link the name is searched on Google Maps,
                   so filling either one is enough to get a working button. */}
               <input
+                aria-label={`Shop ${i + 1} Google Maps link`}
                 value={shop.url}
                 onChange={(e) => setShop(i, { url: e.target.value })}
                 onKeyDown={(e) => e.key === "Enter" && onSubmit()}
@@ -316,6 +320,7 @@ export function ItemForm({
       ) : (
         <>
           <input
+            aria-label="Place name"
             value={draft.location}
             onChange={(e) => set({ location: e.target.value })}
             onKeyDown={(e) => e.key === "Enter" && onSubmit()}
@@ -325,6 +330,7 @@ export function ItemForm({
           {/* Optional. With no link the name is searched on Google Maps, so
               filling either one is enough to get a working button. */}
           <input
+            aria-label="Google Maps link"
             value={draft.mapUrl}
             onChange={(e) => set({ mapUrl: e.target.value })}
             onKeyDown={(e) => e.key === "Enter" && onSubmit()}
@@ -335,6 +341,7 @@ export function ItemForm({
         </>
       )}
       <textarea
+        aria-label="Notes"
         value={draft.notes}
         onChange={(e) => set({ notes: e.target.value })}
         placeholder="Notes (optional)"

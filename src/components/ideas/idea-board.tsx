@@ -298,6 +298,7 @@ export function IdeaBoard({ initial = null }: { initial?: IdeaBoardData | null }
         <div className="relative">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
+            aria-label="Search ideas"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search ideas…"
@@ -342,6 +343,7 @@ export function IdeaBoard({ initial = null }: { initial?: IdeaBoardData | null }
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <input
+          aria-label="New idea"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && addItem()}
@@ -498,11 +500,13 @@ export function IdeaBoard({ initial = null }: { initial?: IdeaBoardData | null }
                             Title
                           </label>
                           <input
+                            aria-label="Title"
                             value={item.title}
                             onChange={(e) => updateText(item.id, { title: e.target.value })}
                             className="mb-2 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-page)] px-2.5 py-1.5 text-sm font-medium text-[var(--text-primary)] outline-none focus:border-[var(--series-1)]"
                           />
                           <textarea
+                            aria-label="Notes"
                             value={item.notes}
                             onChange={(e) => updateText(item.id, { notes: e.target.value })}
                             placeholder="Notes, details, steps…"
@@ -512,6 +516,7 @@ export function IdeaBoard({ initial = null }: { initial?: IdeaBoardData | null }
 
                           <div className="mt-2 flex flex-wrap items-center gap-1.5">
                             <select
+                              aria-label="Add a tag"
                               value=""
                               onChange={(e) => {
                                 const v = e.target.value;
@@ -538,6 +543,7 @@ export function IdeaBoard({ initial = null }: { initial?: IdeaBoardData | null }
                             </select>
                             {creatingTagFor === item.id && (
                               <input
+                                aria-label="New tag name"
                                 autoFocus
                                 value={tagDraft}
                                 onChange={(e) => setTagDraft(e.target.value)}

@@ -221,6 +221,7 @@ export function TransactionsTable({
         <div className="relative min-w-[200px] flex-1">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
+            aria-label="Search transactions"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search transactions…"
@@ -358,6 +359,7 @@ function FilterSelect({
 }) {
   return (
     <select
+      aria-label={allLabel}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className="h-10 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 text-sm text-[var(--text-secondary)] outline-none transition-colors hover:border-[var(--border-hairline-strong)] focus:border-[var(--series-1)]"
