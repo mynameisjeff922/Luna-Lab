@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabase, selectAll } from "@/lib/supabase";
 import { isValidItem, itemToRow, rowToItem, type IdeaRow } from "@/lib/ideas";
+import { serverError } from "@/lib/api-errors";
 
 /**
  * Idea Board persistence. GET is public (reads are open app-wide); POST/PATCH/
@@ -30,8 +31,8 @@ export async function GET() {
     ),
   ]);
 
-  if (items.error) return NextResponse.json({ error: items.error.message }, { status: 500 });
-  if (tags.error) return NextResponse.json({ error: tags.error.message }, { status: 500 });
+  if (items.error) return serverError("GET /api/ideas", items.error);
+  if (tags.error) return serverError("GET /api/ideas", tags.error);
 
   return NextResponse.json({
     items: items.data.map(rowToItem),
@@ -52,7 +53,7 @@ export async function POST(req: Request) {
     .from("idea_board_items")
     .upsert(incoming.map(itemToRow));
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("POST /api/ideas", error);
   return NextResponse.json({ ok: true, count: incoming.length });
 }
 
@@ -82,7 +83,7 @@ export async function PATCH(req: Request) {
   }
 
   const { error } = await getSupabase().from("idea_board_items").update(update).eq("id", id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("PATCH /api/ideas", error);
   return NextResponse.json({ ok: true });
 }
 
@@ -92,6 +93,6 @@ export async function DELETE(req: Request) {
   if (!id) return NextResponse.json({ error: "Expected { id }." }, { status: 400 });
 
   const { error } = await getSupabase().from("idea_board_items").delete().eq("id", id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("DELETE /api/ideas", error);
   return NextResponse.json({ ok: true });
 }
