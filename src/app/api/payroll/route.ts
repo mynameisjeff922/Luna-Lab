@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { entryToRow, isValidEntry, withRateDefaults, type PayrollEntry } from "@/lib/payroll";
 import { readPayrollEntries } from "@/lib/payroll-server";
+import { serverError } from "@/lib/api-errors";
 
 /**
  * PITC Payroll persistence. GET is public; writes are gated by
@@ -13,7 +14,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   // Shared with the Money Town page, which shows unpaid invoices as a queue.
   const { data, error } = await readPayrollEntries();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("GET /api/payroll", error);
   return NextResponse.json({ entries: data });
 }
 
@@ -32,7 +33,7 @@ export async function POST(req: Request) {
   const rows = (incoming as PayrollEntry[]).map((e) => entryToRow(withRateDefaults(e)));
   const { error } = await getSupabase().from("payroll_entries").upsert(rows);
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("POST /api/payroll", error);
   return NextResponse.json({ ok: true, count: rows.length });
 }
 
@@ -61,7 +62,7 @@ export async function PUT(req: Request) {
   // Preserve payment status if this week is already tracked — regenerating an
   // invoice PDF must never silently mark a paid invoice unpaid.
   const existing = await supabase.from("payroll_entries").select("id, paid, date_paid").eq("week", entry.week).maybeSingle();
-  if (existing.error) return NextResponse.json({ error: existing.error.message }, { status: 500 });
+  if (existing.error) return serverError("PUT /api/payroll", existing.error);
 
   const row = {
     id: existing.data?.id ?? crypto.randomUUID(),
@@ -77,7 +78,7 @@ export async function PUT(req: Request) {
   };
 
   const { error } = await supabase.from("payroll_entries").upsert(row, { onConflict: "week" });
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("PUT /api/payroll", error);
   return NextResponse.json({ ok: true, updated: existing.data !== null });
 }
 
@@ -106,7 +107,7 @@ export async function PATCH(req: Request) {
   }
 
   const { error } = await getSupabase().from("payroll_entries").update(update).eq("id", id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("PATCH /api/payroll", error);
   return NextResponse.json({ ok: true });
 }
 
@@ -116,6 +117,6 @@ export async function DELETE(req: Request) {
   if (!id) return NextResponse.json({ error: "Expected { id }." }, { status: 400 });
 
   const { error } = await getSupabase().from("payroll_entries").delete().eq("id", id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("DELETE /api/payroll", error);
   return NextResponse.json({ ok: true });
 }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSupabase, selectAll } from "@/lib/supabase";
 import { isValidExpense, isValidPaidMap, type OtherExpense } from "@/lib/land";
 import { readLandPaid } from "@/lib/land-server";
+import { serverError } from "@/lib/api-errors";
 
 /**
  * Land Payments persistence. GET is public; writes are gated by
@@ -47,8 +48,8 @@ export async function GET() {
     ),
   ]);
 
-  if (status.error) return NextResponse.json({ error: status.error.message }, { status: 500 });
-  if (expenses.error) return NextResponse.json({ error: expenses.error.message }, { status: 500 });
+  if (status.error) return serverError("GET /api/land", status.error);
+  if (expenses.error) return serverError("GET /api/land", expenses.error);
 
   return NextResponse.json({
     paid: status.data,
@@ -67,7 +68,7 @@ export async function PUT(req: Request) {
   if (rows.length === 0) return NextResponse.json({ ok: true, count: 0 });
 
   const { error } = await getSupabase().from("land_payment_status").upsert(rows);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("PUT /api/land", error);
   return NextResponse.json({ ok: true, count: rows.length });
 }
 
@@ -91,7 +92,7 @@ export async function POST(req: Request) {
       })),
     );
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("POST /api/land", error);
   return NextResponse.json({ ok: true, count: incoming.length });
 }
 
@@ -101,6 +102,6 @@ export async function DELETE(req: Request) {
   if (!id) return NextResponse.json({ error: "Expected { id }." }, { status: 400 });
 
   const { error } = await getSupabase().from("land_expenses").delete().eq("id", id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("DELETE /api/land", error);
   return NextResponse.json({ ok: true });
 }

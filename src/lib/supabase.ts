@@ -25,8 +25,23 @@ export function getSupabase(): SupabaseClient {
 
   client = createClient(url, serviceRoleKey, {
     auth: { persistSession: false },
+    global: { fetch: fetchWithTimeout },
   });
   return client;
+}
+
+/**
+ * supabase-js sets no timeout, so a stalled connection held the request open
+ * until the platform killed the whole function. This fails it with an error
+ * the route can report instead. Generous enough for the sync's single
+ * all-rows RPC; every other call here finishes in well under a second.
+ */
+const REQUEST_TIMEOUT_MS = 20_000;
+
+function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  return fetch(input, { ...init, signal });
 }
 
 /** PostgREST caps a single response at 1000 rows, whether or not you asked. */

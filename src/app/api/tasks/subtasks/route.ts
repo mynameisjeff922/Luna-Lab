@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
+import { serverError } from "@/lib/api-errors";
 
 /**
  * Subtask definitions. Read as part of GET /api/tasks; this route only writes.
@@ -31,7 +32,7 @@ export async function POST(req: Request) {
   };
 
   const { error } = await getSupabase().from("task_subtasks").insert(row);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("POST /api/tasks/subtasks", error);
   return NextResponse.json({ ok: true, id: row.id });
 }
 
@@ -54,7 +55,7 @@ export async function PATCH(req: Request) {
   }
 
   const { error } = await getSupabase().from("task_subtasks").update(update).eq("id", id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("PATCH /api/tasks/subtasks", error);
   return NextResponse.json({ ok: true });
 }
 
@@ -64,6 +65,6 @@ export async function DELETE(req: Request) {
   if (!id) return NextResponse.json({ error: "Expected { id }." }, { status: 400 });
 
   const { error } = await getSupabase().from("task_subtasks").delete().eq("id", id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return serverError("DELETE /api/tasks/subtasks", error);
   return NextResponse.json({ ok: true });
 }
