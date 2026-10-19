@@ -210,6 +210,22 @@ export function getAvailableMonths(
   return months.reverse();
 }
 
+/**
+ * The month one step before (-1) or after (+1) `current` in a month list, or
+ * null at either end. Works on the "YYYY-MM" values, which sort as dates, so
+ * it doesn't care whether the list is newest- or oldest-first.
+ */
+export function adjacentMonth(
+  months: { value: string }[],
+  current: string,
+  step: -1 | 1,
+): string | null {
+  const values = months.map((m) => m.value).sort();
+  const i = values.indexOf(current);
+  if (i === -1) return null;
+  return values[i + step] ?? null;
+}
+
 export interface NetWorthPoint {
   label: string;
   netWorth: number;
