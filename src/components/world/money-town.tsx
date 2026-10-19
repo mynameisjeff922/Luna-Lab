@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Briefcase,
   FileClock,
@@ -10,8 +10,8 @@ import {
   LandPlot,
   Loader2,
   Moon,
-  PawPrint,
   Pause,
+  PersonStanding,
   Play,
   Store,
   Sun,
@@ -52,9 +52,11 @@ import { cn } from "@/lib/utils";
 const TownScene = dynamic(() => import("./town-scene"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-full items-center justify-center gap-2 text-sm text-[var(--text-muted)]">
-      <Loader2 size={16} className="animate-spin" />
-      Building the town…
+    <div className="flex h-full items-center justify-center">
+      <p className="rpg-window flex items-center gap-2 px-3 py-1.5 text-sm">
+        <Loader2 size={15} className="animate-spin" />
+        Building the town…
+      </p>
     </div>
   ),
 });
@@ -134,7 +136,7 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [traffic, setTraffic] = useState(true);
 
-  // Day and night. Night sends every Pokémon inside until morning. The town
+  // Day and night. Night sends everyone inside until morning. The town
   // also turns over on its own every DAY_NIGHT_MS; any switch, by hand or
   // not, restarts that clock, so a manual "Night" gets its full five minutes.
   const [night, setNight] = useState(false);
@@ -261,62 +263,58 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
   const replaying = replay !== null;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="rpg-hud flex flex-col gap-4">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text-primary)]">Money Town</h1>
-          <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
-            A Pokémon town of your money: each account is a home — the bigger the balance, the nicer the house. Pikachu
-            carries income home from work, Meowth carries spending out to the shops, and the Gym grows with your net worth.
+          <h1 className="flex items-center gap-2 text-[26px] font-bold leading-none tracking-wide text-[var(--rpg-bottom)]">
+            <PokeBallMark />
+            Money Town
+          </h1>
+          <p className="mt-1.5 max-w-4xl text-[15px] leading-snug text-[var(--text-secondary)]">
+            A Hoenn town of your money: each account is a home — the bigger the balance, the nicer the house. Townsfolk in
+            blue carry income home from work, shoppers in red carry spending out to the shops, Poké Balls roll transfers
+            between accounts, and the Gym grows with your net worth.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {replaying ? (
             // The time-lapse overrides the period filter while it's on.
-            <span className="flex h-7 items-center rounded-lg bg-[var(--gridline)] px-2.5 text-xs font-semibold text-[var(--text-primary)]">
-              Replaying: {label}
-            </span>
+            <span className="rpg-window flex h-7 items-center px-2.5 text-[13px] font-semibold">Replaying: {label}</span>
           ) : (
-            <PeriodFilter value={period} onChange={setPeriod} months={months} lastMonth={lastMonth} />
+            <div className="rpg-controls">
+              <PeriodFilter value={period} onChange={setPeriod} months={months} lastMonth={lastMonth} />
+            </div>
           )}
           <button
             onClick={() => setTraffic(!traffic)}
             aria-pressed={traffic}
-            title={traffic ? "Call the Pokémon back" : "Let the Pokémon out"}
-            className={cn(
-              "flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors",
-              traffic
-                ? "border-transparent bg-[var(--text-primary)] text-white"
-                : "border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--text-muted)] hover:text-[var(--text-secondary)]",
-            )}
+            title={traffic ? "Call everyone inside" : "Let the townsfolk out"}
+            className="rpg-button"
           >
-            <PawPrint size={13} />
-            Pokémon {traffic ? "on" : "off"}
+            <PersonStanding size={14} />
+            Townsfolk {traffic ? "on" : "off"}
           </button>
           <button
             onClick={() => setNight(!night)}
             aria-pressed={night}
-            title={night ? "Make it morning — the Pokémon come back out" : "Make it night — the Pokémon go inside"}
-            className={cn(
-              "flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors",
-              night
-                ? "border-transparent bg-[#1f2a52] text-[#ffe08a]"
-                : "border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
-            )}
+            title={night ? "Make it morning — everyone comes back out" : "Make it night — everyone goes inside"}
+            className="rpg-button"
           >
-            {night ? <Moon size={13} /> : <Sun size={13} />}
+            {night ? <Moon size={14} /> : <Sun size={14} />}
             {night ? "Night" : "Day"}
           </button>
-          <PrivacyToggle variant="light" />
+          <span className="rpg-controls">
+            <PrivacyToggle variant="light" />
+          </span>
         </div>
       </header>
 
-      <div className="flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 shadow-[var(--shadow-card)]">
+      <div className="rpg-window flex items-center gap-3 px-3 py-2">
         <button
           onClick={playing ? pause : play}
           aria-label={playing ? "Pause time-lapse" : "Play time-lapse"}
           disabled={timeline.length < 2}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--text-primary)] text-white transition-opacity disabled:opacity-40"
+          className="rpg-button h-8 w-8 shrink-0 justify-center rounded-full p-0"
         >
           {playing ? <Pause size={14} /> : <Play size={14} className="ml-0.5" />}
         </button>
@@ -331,16 +329,13 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
             setReplay(Number(e.target.value));
           }}
           aria-label="Time-lapse month"
-          className="min-w-0 flex-1 accent-[var(--text-primary)]"
+          className="rpg-range min-w-0 flex-1"
         />
-        <span className="w-[4.5rem] shrink-0 text-right text-xs font-semibold tabular-nums text-[var(--text-secondary)]">
+        <span className="w-[5.5rem] shrink-0 text-right text-[13px] font-semibold tabular-nums text-[var(--rpg-dim)]">
           {replaying ? label : "Time-lapse"}
         </span>
         {replaying && (
-          <button
-            onClick={backToLive}
-            className="shrink-0 rounded-lg border border-[var(--border-hairline)] px-2 py-1 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          >
+          <button onClick={backToLive} className="rpg-button shrink-0">
             Live
           </button>
         )}
@@ -350,11 +345,13 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
         ref={sceneRef}
         // Tapping the scene pauses the time-lapse (and can still select a lot).
         onPointerDown={() => playing && pause()}
-        className="relative h-[58vh] min-h-[400px] overflow-hidden rounded-2xl border border-[var(--border-hairline)] shadow-[var(--shadow-card)] lg:h-[calc(100dvh-220px)] lg:min-h-[540px]"
+        // Framed like a game screen: a white bezel in a dark outline. `isolate`
+        // keeps the chips and panel (z-20) under the shell's sticky top bar, also z-20.
+        className="relative isolate h-[58vh] min-h-[400px] overflow-hidden rounded-xl border-4 border-white shadow-[0_0_0_3px_var(--rpg-ink),0_12px_28px_-14px_rgb(14_26_74/0.55)] lg:h-[calc(100dvh-220px)] lg:min-h-[540px]"
         style={{
           background: night
             ? "linear-gradient(180deg, #0e1734 0%, #1c2a57 60%, #2b3b6b 100%)"
-            : "linear-gradient(180deg, #cfe6fb 0%, #e9f3fc 55%, #f7fafd 100%)",
+            : "linear-gradient(180deg, #78c6f4 0%, #b4e2fb 52%, #e4f5fd 100%)",
           transition: "background 0.8s ease",
         }}
       >
@@ -376,7 +373,7 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
         </div>
 
         {!hasFlow && !replaying && (
-          <p className="pointer-events-none absolute inset-x-0 bottom-4 mx-auto w-fit rounded-full bg-white/85 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] shadow-sm backdrop-blur">
+          <p className="rpg-window rpg-next pointer-events-none absolute inset-x-3 bottom-4 mx-auto w-fit max-w-[calc(100%-1.5rem)] px-3 py-1.5 text-sm">
             No income or spending in {label} — only the homes are standing.
           </p>
         )}
@@ -409,11 +406,24 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
 
 function Chip({ label, value, color }: { label: string; value: number; color: string }) {
   return (
-    <div className="flex items-center gap-1.5 rounded-full bg-white/85 px-2.5 py-1 text-xs shadow-sm backdrop-blur">
-      <span className="h-2 w-2 rounded-full" style={{ background: color }} />
-      <span className="text-[var(--text-muted)]">{label}</span>
-      <span className="amount font-semibold tabular-nums text-[var(--text-primary)]">{formatCurrency(value)}</span>
+    <div className="rpg-window flex items-center gap-1.5 px-2 py-0.5 text-[13px] leading-5">
+      <span className="h-2.5 w-2.5 rounded-[3px] border border-white/80" style={{ background: color }} />
+      <span className="text-[var(--rpg-dim)]">{label}</span>
+      <span className="amount font-semibold tabular-nums">{formatCurrency(value)}</span>
     </div>
+  );
+}
+
+/** A Poké Ball beside the page title. */
+function PokeBallMark() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden className="shrink-0">
+      <circle cx="12" cy="12" r="10.5" fill="#ffffff" />
+      <path d="M1.5 12a10.5 10.5 0 0 1 21 0z" fill="#e3352f" />
+      <path d="M1.5 12h21" stroke="#0e1a4a" strokeWidth="2.2" />
+      <circle cx="12" cy="12" r="10.5" fill="none" stroke="#0e1a4a" strokeWidth="2" />
+      <circle cx="12" cy="12" r="3.4" fill="#ffffff" stroke="#0e1a4a" strokeWidth="2.2" />
+    </svg>
   );
 }
 
@@ -456,11 +466,11 @@ function moneyFlowRows(building: Building, flows: MoneyFlow[]): { label: string;
 function Stat({ label, value, tone }: { label: string; value: number; tone?: "good" | "bad" }) {
   return (
     <li className="flex items-center gap-2 text-sm">
-      <span className="min-w-0 flex-1 text-[var(--text-secondary)]">{label}</span>
+      <span className="min-w-0 flex-1 text-[var(--rpg-dim)]">{label}</span>
       <span
         className={cn(
           "amount shrink-0 font-semibold tabular-nums",
-          tone === "good" ? "text-[var(--status-good-text)]" : tone === "bad" ? "text-[var(--status-critical)]" : "text-[var(--text-primary)]",
+          tone === "good" ? "text-[var(--rpg-good)]" : tone === "bad" ? "text-[var(--rpg-bad)]" : "text-white",
         )}
       >
         {formatCurrency(value)}
@@ -469,11 +479,21 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: "go
   );
 }
 
+/** An HP-bar-style meter: a dark track in a white rim. */
 function ProgressBar({ share, color }: { share: number; color: string }) {
   return (
-    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--gridline)]">
-      <div className="h-full rounded-full" style={{ width: `${Math.min(1, Math.max(0, share)) * 100}%`, background: color }} />
+    <div className="mt-2 h-3 overflow-hidden rounded-full border-2 border-white bg-[var(--rpg-ink)]">
+      <div className="h-full" style={{ width: `${Math.min(1, Math.max(0, share)) * 100}%`, background: color }} />
     </div>
+  );
+}
+
+/** A note inside a window: a lighter inset strip. */
+function Note({ children }: { children: ReactNode }) {
+  return (
+    <p className="mt-3 rounded-md border border-white/25 bg-white/10 px-3 py-2 text-[13px] leading-snug text-[var(--rpg-dim)]">
+      {children}
+    </p>
   );
 }
 
@@ -482,15 +502,13 @@ function TownHallDetails({ building }: { building: Building }) {
   const reached = goal && goal > 0 ? building.amount / goal : null;
   return (
     <>
-      <p className="text-xs text-[var(--text-muted)]">Net worth</p>
-      <p className="amount text-2xl font-semibold tabular-nums text-[var(--text-primary)]">{formatCurrency(building.amount)}</p>
+      <p className="text-[13px] text-[var(--rpg-dim)]">Net worth</p>
+      <p className="amount text-2xl font-bold tabular-nums">{formatCurrency(building.amount)}</p>
       {goal === null ? (
-        <p className="mt-3 rounded-lg bg-[var(--gridline)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-          No net-worth goal for this month — the flag flies white.
-        </p>
+        <Note>No net-worth goal for this month — the flag flies white.</Note>
       ) : (
         <>
-          <ProgressBar share={reached ?? 0} color={reached !== null && reached >= 1 ? "#2e9e5b" : "#2a78d6"} />
+          <ProgressBar share={reached ?? 0} color={reached !== null && reached >= 1 ? "#5ad46e" : "#f8d030"} />
           <ul className="mt-3 flex flex-col gap-1.5">
             <Stat label="Goal" value={goal} />
             {building.amount >= goal ? (
@@ -499,8 +517,8 @@ function TownHallDetails({ building }: { building: Building }) {
               <Stat label="Gap to goal" value={goal - building.amount} tone="bad" />
             )}
             <li className="flex items-center gap-2 text-sm">
-              <span className="min-w-0 flex-1 text-[var(--text-secondary)]">Reached</span>
-              <span className="shrink-0 font-semibold tabular-nums text-[var(--text-primary)]">
+              <span className="min-w-0 flex-1 text-[var(--rpg-dim)]">Reached</span>
+              <span className="shrink-0 font-semibold tabular-nums">
                 {reached === null ? "—" : `${Math.round(reached * 100)}%`}
               </span>
             </li>
@@ -516,24 +534,22 @@ function LandDetails({ building }: { building: Building }) {
   if (!land) return null;
   return (
     <>
-      <p className="text-xs text-[var(--text-muted)]">Payments made</p>
-      <p className="text-2xl font-semibold tabular-nums text-[var(--text-primary)]">
-        {land.paidCount} <span className="text-base font-medium text-[var(--text-muted)]">of {land.total}</span>
+      <p className="text-[13px] text-[var(--rpg-dim)]">Payments made</p>
+      <p className="text-2xl font-bold tabular-nums">
+        {land.paidCount} <span className="text-base font-medium text-[var(--rpg-dim)]">of {land.total}</span>
       </p>
-      <ProgressBar share={land.paidCount / land.total} color={building.color} />
+      <ProgressBar share={land.paidCount / land.total} color="#5ad46e" />
       <ul className="mt-3 flex flex-col gap-1.5">
         <li className="flex items-center gap-2 text-sm">
-          <span className="min-w-0 flex-1 text-[var(--text-secondary)]">Paid</span>
-          <span className="shrink-0 tabular-nums text-[var(--text-muted)]">
-            <span className="amount font-semibold text-[var(--text-primary)]">{formatCurrency(land.paidAmount)}</span> of{" "}
+          <span className="min-w-0 flex-1 text-[var(--rpg-dim)]">Paid</span>
+          <span className="shrink-0 tabular-nums text-[var(--rpg-dim)]">
+            <span className="amount font-semibold text-white">{formatCurrency(land.paidAmount)}</span> of{" "}
             <span className="amount">{formatCurrency(land.payable)}</span>
           </span>
         </li>
         <li className="flex items-center gap-2 text-sm">
-          <span className="min-w-0 flex-1 text-[var(--text-secondary)]">Next due</span>
-          <span className="shrink-0 font-semibold text-[var(--text-primary)]">
-            {land.nextDue ? formatFullDate(land.nextDue) : "Fully paid"}
-          </span>
+          <span className="min-w-0 flex-1 text-[var(--rpg-dim)]">Next due</span>
+          <span className="shrink-0 font-semibold">{land.nextDue ? formatFullDate(land.nextDue) : "Fully paid"}</span>
         </li>
       </ul>
     </>
@@ -542,32 +558,32 @@ function LandDetails({ building }: { building: Building }) {
 
 /**
  * The PITC Payroll office: what's still owed (in USD, like the payroll
- * tracker) and each unpaid invoice — one per Pokémon in the queue outside.
+ * tracker) and each unpaid invoice — one per person in the queue outside.
  */
 function PayrollDetails({ building }: { building: Building }) {
   const unpaid = building.unpaid ?? [];
   const pastDue = unpaid.filter((inv) => inv.pastDue);
   return (
     <>
-      <p className="text-xs text-[var(--text-muted)]">Receivable</p>
-      <p className="amount text-2xl font-semibold tabular-nums text-[var(--text-primary)]">{formatUsd(building.amount)}</p>
-      <p className="mt-1 text-xs text-[var(--text-secondary)]">
+      <p className="text-[13px] text-[var(--rpg-dim)]">Receivable</p>
+      <p className="amount text-2xl font-bold tabular-nums">{formatUsd(building.amount)}</p>
+      <p className="mt-1 text-[13px] leading-snug text-[var(--rpg-dim)]">
         {unpaid.length === 0
           ? "Every invoice is paid — nobody's waiting outside."
           : `${unpaid.length} unpaid ${unpaid.length === 1 ? "invoice" : "invoices"}, ${pastDue.length} past due (over ${PAST_DUE_DAYS} days since the invoice date).`}
       </p>
       {unpaid.length > 0 && (
-        <ul className="mt-3 flex flex-col divide-y divide-[var(--border-hairline)]">
+        <ul className="mt-3 flex flex-col divide-y divide-white/15">
           {unpaid.map((inv) => (
             <li key={inv.id} className="flex items-center gap-2 py-1.5 text-sm">
-              <span className="w-10 shrink-0 text-xs font-semibold tabular-nums text-[var(--text-muted)]">#{inv.number}</span>
-              <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">
+              <span className="w-10 shrink-0 text-[13px] font-semibold tabular-nums text-[var(--rpg-dim)]">#{inv.number}</span>
+              <span className="min-w-0 flex-1 truncate">
                 {shortDate(parseLocalDate(inv.invoiceDate))}
-                <span className={cn("ml-1.5 text-xs", inv.pastDue ? "font-semibold text-[var(--status-critical)]" : "text-[var(--text-muted)]")}>
+                <span className={cn("ml-1.5 text-[13px]", inv.pastDue ? "font-semibold text-[var(--rpg-bad)]" : "text-[var(--rpg-dim)]")}>
                   {inv.pastDue ? `! ${inv.daysOut} days` : `${inv.daysOut} days`}
                 </span>
               </span>
-              <span className="amount shrink-0 tabular-nums text-[var(--text-secondary)]">{formatUsd(inv.amount)}</span>
+              <span className="amount shrink-0 tabular-nums text-[var(--rpg-dim)]">{formatUsd(inv.amount)}</span>
             </li>
           ))}
         </ul>
@@ -617,26 +633,22 @@ function BuildingPanel({ building, flows, transactions, periodRows, periodLabel,
   return (
     <aside
       aria-label={`${building.name} details`}
-      className="absolute inset-x-2 bottom-2 z-20 flex max-h-[58%] flex-col overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-white/90 shadow-[var(--shadow-card-hover)] backdrop-blur lg:inset-x-auto lg:bottom-3 lg:right-3 lg:top-3 lg:max-h-none lg:w-[340px]"
+      className="rpg-window absolute inset-x-2 bottom-2 z-20 flex max-h-[58%] flex-col overflow-hidden lg:inset-x-auto lg:bottom-3 lg:right-3 lg:top-3 lg:max-h-none lg:w-[340px]"
     >
-      <div className="flex items-start gap-3 border-b border-[var(--border-hairline)] px-4 py-3">
+      <div className="flex items-start gap-3 border-b-2 border-white/25 px-4 py-3">
         <span
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
-          style={{ background: `color-mix(in srgb, ${building.color} 16%, transparent)`, color: building.color }}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border-2 border-[var(--rpg-ink)] bg-white"
+          style={{ color: building.color }}
         >
-          <Icon size={17} strokeWidth={2.25} />
+          <Icon size={17} strokeWidth={2.4} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+          <p className="text-[12px] font-semibold uppercase tracking-wider text-[var(--rpg-cursor)]">
             {meta.label} · {building.style}
           </p>
-          <h2 className="truncate text-base font-semibold text-[var(--text-primary)]">{building.name}</h2>
+          <h2 className="truncate text-lg font-bold leading-tight">{building.name}</h2>
         </div>
-        <button
-          onClick={onClose}
-          aria-label="Close"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--gridline)] hover:text-[var(--text-primary)]"
-        >
+        <button onClick={onClose} aria-label="Close" className="rpg-button h-8 w-8 shrink-0 justify-center p-0">
           <X size={16} />
         </button>
       </div>
@@ -653,43 +665,39 @@ function BuildingPanel({ building, flows, transactions, periodRows, periodLabel,
             <div className="flex items-baseline justify-between gap-2">
               <span
                 className={cn(
-                  "amount text-2xl font-semibold tabular-nums",
-                  building.amount < 0 ? "text-[var(--status-critical)]" : "text-[var(--text-primary)]",
+                  "amount text-2xl font-bold tabular-nums",
+                  building.amount < 0 ? "text-[var(--rpg-bad)]" : "text-white",
                 )}
               >
                 {formatCurrency(building.amount)}
               </span>
               {share ? (
-                <span className="text-xs text-[var(--text-muted)]">
-                  <span className="font-semibold text-[var(--text-secondary)]">{share}</span> {shareOf}
+                <span className="text-[13px] text-[var(--rpg-dim)]">
+                  <span className="font-semibold text-white">{share}</span> {shareOf}
                 </span>
               ) : building.kind === "home" && building.amount < 0 ? (
-                <span className="text-xs text-[var(--text-muted)]">Owed</span>
+                <span className="text-[13px] text-[var(--rpg-dim)]">Owed</span>
               ) : null}
             </div>
             {building.share !== null && <ProgressBar share={building.share} color={building.color} />}
-            {building.vacant && (
-              <p className="mt-3 rounded-lg bg-[var(--gridline)] px-3 py-2 text-xs text-[var(--text-secondary)]">
-                Nothing here in {periodLabel} — the lot is kept so the street doesn&apos;t shift.
-              </p>
-            )}
+            {building.vacant && <Note>Nothing here in {periodLabel} — the lot is kept so the street doesn&apos;t shift.</Note>}
             {upgrade && (
-              <p className="mt-3 rounded-lg bg-[var(--gridline)] px-3 py-2 text-xs text-[var(--text-secondary)]">
+              <Note>
                 {building.amount < 0 ? "Back to a shack at " : `Upgrades to a ${upgrade.label.toLowerCase()} at `}
-                <span className="amount font-semibold text-[var(--text-primary)]">{formatCurrency(upgrade.min)}</span>
-              </p>
+                <span className="amount font-semibold text-white">{formatCurrency(upgrade.min)}</span>
+              </Note>
             )}
           </>
         )}
 
         {flowRows.length > 0 && (
           <section className="mt-4">
-            <h3 className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">Money flow · {periodLabel}</h3>
+            <PanelHeading>Money flow · {periodLabel}</PanelHeading>
             <ul className="flex flex-col gap-1.5">
               {flowRows.map((row) => (
                 <li key={row.label} className="flex items-center gap-2 text-sm">
-                  <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{row.label}</span>
-                  <span className="amount shrink-0 tabular-nums text-[var(--text-secondary)]">{formatCurrency(row.amount)}</span>
+                  <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                  <span className="amount shrink-0 tabular-nums text-[var(--rpg-dim)]">{formatCurrency(row.amount)}</span>
                 </li>
               ))}
             </ul>
@@ -698,15 +706,13 @@ function BuildingPanel({ building, flows, transactions, periodRows, periodLabel,
 
         {building.subs.length > 0 && (
           <section className="mt-4">
-            <h3 className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">
-              {building.name === "Other" ? "Categories" : "Subcategories"}
-            </h3>
+            <PanelHeading>{building.name === "Other" ? "Categories" : "Subcategories"}</PanelHeading>
             <ul className="flex flex-col gap-1.5">
               {building.subs.map((s) => (
                 <li key={s.name} className="flex items-center gap-2 text-sm">
-                  <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{s.name}</span>
-                  <span className="amount shrink-0 tabular-nums text-[var(--text-secondary)]">{formatCurrency(s.amount)}</span>
-                  <span className="w-9 shrink-0 text-right text-xs text-[var(--text-muted)]">
+                  <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                  <span className="amount shrink-0 tabular-nums text-[var(--rpg-dim)]">{formatCurrency(s.amount)}</span>
+                  <span className="w-9 shrink-0 text-right text-[13px] text-[var(--rpg-dim)]">
                     {building.amount > 0 ? `${Math.round((s.amount / building.amount) * 100)}%` : ""}
                   </span>
                 </li>
@@ -717,25 +723,23 @@ function BuildingPanel({ building, flows, transactions, periodRows, periodLabel,
 
         {!civic && (
           <section className="mt-4">
-            <h3 className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">Recent transactions</h3>
+            <PanelHeading>Recent transactions</PanelHeading>
             {recent.length === 0 ? (
-              <p className="text-sm text-[var(--text-muted)]">Nothing yet.</p>
+              <p className="text-sm text-[var(--rpg-dim)]">Nothing yet.</p>
             ) : (
-              <ul className="flex flex-col divide-y divide-[var(--border-hairline)]">
+              <ul className="flex flex-col divide-y divide-white/15">
                 {recent.map((t, i) => {
                   const value = building.kind === "home" ? signed(t) : Math.abs(t.amount);
                   return (
                     <li key={`${t.index}-${i}`} className="flex items-center gap-2 py-1.5 text-sm">
-                      <span className="w-12 shrink-0 text-xs tabular-nums text-[var(--text-muted)]">{shortDate(t.date)}</span>
-                      <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">
-                        {t.description || t.subCategory || t.category || t.type}
-                      </span>
+                      <span className="w-12 shrink-0 text-[13px] tabular-nums text-[var(--rpg-dim)]">{shortDate(t.date)}</span>
+                      <span className="min-w-0 flex-1 truncate">{t.description || t.subCategory || t.category || t.type}</span>
                       <span
                         className={cn(
                           "amount shrink-0 tabular-nums",
-                          building.kind === "home" && value > 0 && "text-[var(--status-good)]",
-                          building.kind === "home" && value < 0 && "text-[var(--status-critical)]",
-                          building.kind !== "home" && "text-[var(--text-secondary)]",
+                          building.kind === "home" && value > 0 && "text-[var(--rpg-good)]",
+                          building.kind === "home" && value < 0 && "text-[var(--rpg-bad)]",
+                          building.kind !== "home" && "text-[var(--rpg-dim)]",
                         )}
                       >
                         {building.kind === "home" && value > 0 ? "+" : ""}
@@ -753,6 +757,11 @@ function BuildingPanel({ building, flows, transactions, periodRows, periodLabel,
   );
 }
 
+/** A section heading inside a window, in the menu cursor's yellow. */
+function PanelHeading({ children }: { children: ReactNode }) {
+  return <h3 className="mb-2 text-[13px] font-semibold uppercase tracking-wider text-[var(--rpg-cursor)]">{children}</h3>;
+}
+
 /** Every lot as a plain button — the same selection without needing to find it in 3D. */
 function Directory({
   buildings,
@@ -768,17 +777,17 @@ function Directory({
       {DIRECTORY.map(({ title, kinds, icon: Icon, tint }) => {
         const items = buildings.filter((b) => kinds.includes(b.kind));
         return (
-          <section
-            key={title}
-            className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-4 py-3 shadow-[var(--shadow-card)]"
-          >
-            <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-              <Icon size={15} style={{ color: tint }} />
+          <section key={title} className="rpg-window px-3 py-3">
+            <h2 className="mb-2 flex items-center gap-2 px-1 text-[15px] font-bold">
+              <span className="flex h-6 w-6 items-center justify-center rounded-md border-2 border-[var(--rpg-ink)] bg-white">
+                <Icon size={13} strokeWidth={2.4} style={{ color: tint }} />
+              </span>
               {title}
             </h2>
             {items.length === 0 ? (
-              <p className="py-2 text-sm text-[var(--text-muted)]">None this period.</p>
+              <p className="px-1 py-2 text-sm text-[var(--rpg-dim)]">None this period.</p>
             ) : (
+              // An RPG menu: the ▶ cursor marks the hovered or chosen row.
               <ul className="flex flex-col">
                 {items.map((b) => (
                   <li key={b.id}>
@@ -786,25 +795,23 @@ function Directory({
                       onClick={() => onSelect(b.id)}
                       aria-pressed={b.id === selectedId}
                       className={cn(
-                        "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-[var(--gridline)]",
-                        b.id === selectedId && "bg-[var(--gridline)]",
+                        "rpg-menu-item flex w-full items-center gap-2 rounded-md py-1.5 pl-5 pr-2 text-left text-sm transition-colors hover:bg-white/10",
+                        b.id === selectedId && "bg-white/15",
                         b.vacant && "opacity-60",
                       )}
                     >
-                      <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: b.color }} />
-                      <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{b.name}</span>
+                      <span className="h-2.5 w-2.5 shrink-0 rounded-[3px] border border-white/80" style={{ background: b.color }} />
+                      <span className="min-w-0 flex-1 truncate">{b.name}</span>
                       {b.kind === "land" && b.land ? (
-                        <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">
+                        <span className="shrink-0 tabular-nums text-[var(--rpg-dim)]">
                           {b.land.paidCount}/{b.land.total} paid
                         </span>
                       ) : b.kind === "payroll" ? (
-                        <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">
+                        <span className="shrink-0 tabular-nums text-[var(--rpg-dim)]">
                           {b.unpaid?.length ?? 0} unpaid · <span className="amount">{formatUsd(b.amount)}</span>
                         </span>
                       ) : (
-                        <span className="amount shrink-0 tabular-nums text-[var(--text-secondary)]">
-                          {formatCurrency(b.amount)}
-                        </span>
+                        <span className="amount shrink-0 tabular-nums text-[var(--rpg-dim)]">{formatCurrency(b.amount)}</span>
                       )}
                     </button>
                   </li>
