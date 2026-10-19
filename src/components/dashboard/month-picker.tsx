@@ -80,7 +80,7 @@ export function MonthPicker({ months, selected, currentMonth }: MonthPickerProps
       <MonthStepButton months={months} current={selected} step={-1} onStep={go} />
       <label className="relative flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 text-sm font-medium text-[var(--text-secondary)] shadow-[var(--shadow-card)] transition-colors hover:border-[var(--border-hairline-strong)] hover:text-[var(--text-primary)]">
         <Calendar size={15} className="pointer-events-none text-[var(--text-muted)]" />
-        <span className="pointer-events-none">
+        <span className="pointer-events-none whitespace-nowrap">
           {months.find((m) => m.value === selected)?.label ?? selected}
         </span>
         <ChevronDown size={14} className="pointer-events-none text-[var(--text-muted)]" />

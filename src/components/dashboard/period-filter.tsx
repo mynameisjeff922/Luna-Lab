@@ -68,7 +68,7 @@ export function PeriodFilter({ value, onChange, months, lastMonth }: PeriodFilte
             onStep={(month) => onChange({ kind: "month", month })}
           />
           <label className="relative flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] pl-2.5 pr-2 text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--border-hairline-strong)]">
-            <span className="pointer-events-none">{months.find((m) => m.value === value.month)?.label ?? value.month}</span>
+            <span className="pointer-events-none whitespace-nowrap">{months.find((m) => m.value === value.month)?.label ?? value.month}</span>
             <ChevronDown size={12} className="pointer-events-none text-[var(--text-muted)]" />
             <select
               value={value.month}
