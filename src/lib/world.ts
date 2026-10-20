@@ -66,7 +66,7 @@ export interface SignPlacement {
   h: number;
 }
 
-/** A Pokémon waiting outside the payroll office: one per unpaid invoice. */
+/** A townsperson waiting outside the payroll office: one per unpaid invoice. */
 export interface Waiter {
   x: number;
   z: number;
@@ -213,6 +213,8 @@ const SIDEWALK = 0.6;
 const ROAD = 2.0;
 /** Back verge between a street and the backs of the next row's lots. */
 const VERGE = 0.3;
+/** The darker border along each edge of a path. */
+const EDGE = 0.1;
 const ROW_PITCH = LOT_D + SIDEWALK + ROAD + VERGE;
 /** Lots per street on a wide screen; a phone passes fewer so the town is tall, not wide. */
 const MAX_PER_ROW = 5;
@@ -224,20 +226,27 @@ const MAX_EXPENSE = 10;
 /** Lot surface height — everything on a lot stands on this. */
 const G = 0.06;
 
-// A Pokémon-town palette: bright GBA-era grass, sandy dirt paths instead of
-// asphalt, and the deep teal-green of overworld trees.
-const GRASS = "#8fd46f";
-const LAWN = "#a8e486";
-const DIRT_LOT = "#dcc48e";
-const PAVED = "#ece2bd";
-const CONCRETE = "#e0d6b2";
-const DIRT = "#b98b5e";
-const ROCK = "#9a948a";
-const ROAD_PATH = "#e3c98a";
-const SIDEWALK_C = "#f2e8c6";
-const PEBBLE = "#cfb173";
+// Hoenn as Pokémon Emerald draws it: saturated GBA grass, warm sandy paths
+// with a crisp darker border, and deep, round overworld trees.
+const GRASS = "#3da853";
+const GRASS_DARK = "#2e8b3d";
+/** Yards: a shade lighter than the open grass, so a lot still reads as a lot. */
+const LAWN = "#4ab45e";
+const DIRT_LOT = "#d8c08c";
+/** Store forecourts: pale sand paving. */
+const PAVED = "#e2d6b2";
+/** Workplace lots: Rustboro's light stone. */
+const CONCRETE = "#d9d3c2";
+const DIRT = "#9b6a3e";
+const ROCK = "#857f75";
+/** Every walkway: Emerald's sand, edged in a darker tan where it meets the grass. */
+const PATH = "#d4c49b";
+const PATH_EDGE = "#b8a370";
+/** The fine dark speckle GBA sand tiles carry. */
+const SPECKLE = "#c0ad80";
 const FENCE = "#ffffff";
-const HEDGE = "#3f9d58";
+const HEDGE = "#2c8a3c";
+const HEDGE_TOP = "#3ea24f";
 const DOOR = "#4a3222";
 const DOOR_WOOD = "#a0623a";
 /** Ruby's window glass: a clear mid blue, always set in a white frame (`rubyWindow`). */
@@ -245,17 +254,31 @@ const WINDOW = "#4f86c6";
 const GLASS = "#bfe0f2";
 /** Glass the scene lights up at night: window panes and shopfront glass. */
 export const GLOW_COLORS: readonly string[] = [WINDOW, GLASS];
-const TRUNK = "#8a5a32";
-const LEAVES = ["#3f9d58", "#4aa862", "#378f4e"];
-const TALL_GRASS = ["#3c9a4a", "#4fb05a"];
-const FLOWERS = ["#f2626b", "#ffd84a", "#ffffff", "#f59ac5"];
+const TRUNK = "#7a4a26";
+/** Deep tree greens; each tree's crown is shaded from one of these. */
+const LEAVES = ["#2a7d3c", "#2f8a42", "#267536"];
+const TALL_GRASS = ["#2a8239", "#34964a"];
+/** Pixel wildflowers in Hoenn's red, yellow and blue. */
+const FLOWERS = ["#e8443a", "#f7cf38", "#4a7fe0"];
 const GOLD = "#f2c14e";
 const WHITE = "#ffffff";
 const CLOUD = "#ffffff";
+/** Signboards: a white face in a dark frame, on a wooden post. */
+const SIGN_FACE = "#fbfaf4";
+const SIGN_FRAME = "#2f3448";
+/** The Pokémon Center's deep terracotta, and the Poké Mart's slate blue. */
+const CENTER_RED = "#c4402e";
+const MART_BLUE = "#3c6db4";
+/** Cream stucco: the Center, the Mart and the Gym. */
+const STUCCO = "#fbf4e2";
+/** Rustboro's cut stone, for the workplaces. */
+const STONE = "#ddd6c6";
+const STONE_DARK = "#bcb3a0";
+const METAL = "#d7dbe0";
 
-// Hoenn houses: cream walls under strongly coloured roofs.
+// Hoenn houses: cream walls under reddish-brown or slate-blue roofs, alternating.
 const HOUSE_WALLS = ["#f8efd4", "#f4ecd2", "#f7ead6", "#f1ead4", "#f8f1dc", "#f3e7c8"];
-const HOUSE_ROOFS = ["#d24a32", "#3f72c8", "#3f9a4e", "#8a5ab8", "#c9762e", "#5a6a88"];
+const HOUSE_ROOFS = ["#b04a32", "#4a6fa8", "#9c3f2c", "#5a7cb0", "#b85d3a", "#3f6096"];
 
 /** Mix a hex colour towards black (amount < 0) or white (amount > 0). */
 export function shade(hex: string, amount: number): string {
@@ -286,9 +309,14 @@ function scaled(amount: number, max: number, lo: number, hi: number): number {
 /** Puts a box on a lot: offsets from the lot centre, `y0` is the box's bottom. */
 type Put = (dx: number, y0: number, dz: number, sx: number, sy: number, sz: number, color: string) => void;
 
-function putter(out: Block[], cx: number, cz: number, building?: number): Put {
+function putter(out: Block[], cx: number, cz: number, building?: number, dy = 0): Put {
   return (dx, y0, dz, sx, sy, sz, color) =>
-    out.push({ x: cx + dx, y: y0 + sy / 2, z: cz + dz, sx, sy, sz, color, building });
+    out.push({ x: cx + dx, y: y0 + dy + sy / 2, z: cz + dz, sx, sy, sz, color, building });
+}
+
+/** Scenery off the lots: the helpers draw from the lot surface (G), so this drops them onto the grass. */
+function onGrass(out: Block[], cx: number, cz: number): Put {
+  return putter(out, cx, cz, undefined, -G);
 }
 
 /** Buildings are drawn a little over life size against their lot, so they read from the default zoom. */
@@ -299,7 +327,7 @@ function enlarged(put: Put, k = CONTENT_SCALE): Put {
   return (dx, y0, dz, sx, sy, sz, color) => put(dx * k, G + (y0 - G) * k, dz * k, sx * k, sy * k, sz * k, color);
 }
 
-// ── Pokémon Ruby (Gen 3) building style ─────────────────────────────────────
+// ── Pokémon Ruby / Emerald (Gen 3) building style ───────────────────────────
 // Hoenn's buildings read by a few traits, copied here in boxes: big roofs
 // that overhang the walls on a dark eave line, with horizontal tile stripes;
 // cream walls on a darker foundation band with trimmed corners; blue-glass
@@ -315,20 +343,22 @@ function gable(put: Put, dx: number, y0: number, dz: number, w: number, d: numbe
   }
 }
 
-/** Ruby walls: the body, a darker foundation band and darker corner trim. */
+/** Ruby walls: the body, a dark foundation band and darker corner trim. */
 function walls(put: Put, dx: number, y0: number, dz: number, w: number, h: number, d: number, color: string) {
   put(dx, y0, dz, w, h, d, color);
-  put(dx, y0, dz, w + 0.04, 0.22, d + 0.04, shade(color, -0.32));
+  put(dx, y0, dz, w + 0.04, 0.24, d + 0.04, shade(color, -0.48));
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) put(dx + (sx * w) / 2, y0, dz + (sz * d) / 2, 0.12, h, 0.12, shade(color, -0.15));
   }
 }
 
-/** One Ruby window: blue glass set in a white frame, facing +z (or -z with `back`). */
+/** One Ruby window: blue glass in a white frame, split into four panes by a white cross. Faces +z (or -z with `back`). */
 function rubyWindow(put: Put, x: number, y: number, z: number, glass: string, back = false) {
   const out = back ? -1 : 1;
   put(x, y - 0.05, z, 0.42, 0.46, 0.05, WHITE);
   put(x, y, z + 0.02 * out, 0.3, 0.34, 0.05, glass);
+  put(x, y + 0.15, z + 0.04 * out, 0.3, 0.04, 0.03, WHITE);
+  put(x, y, z + 0.04 * out, 0.04, 0.34, 0.03, WHITE);
 }
 
 /**
@@ -365,32 +395,57 @@ function door(put: Put, dx: number, zFront: number, color = DOOR_WOOD) {
 }
 
 /**
- * An overworld tree: a short trunk under a round crown built from three
- * layers, darkest at the bottom like the shaded sprites towns are ringed by.
+ * A rounded block of foliage: a core with two crossed slabs through its
+ * middle, so the silhouette reads round rather than square.
  */
-function tree(put: Put, dx: number, dz: number, size = 1, seed = 0) {
-  const leaves = LEAVES[Math.floor(hash(dx, dz, seed) * LEAVES.length)];
-  const trunk = 0.4 * size;
-  put(dx, G, dz, 0.24 * size, trunk, 0.24 * size, TRUNK);
-  put(dx, G + trunk, dz, 0.8 * size, 0.35 * size, 0.8 * size, shade(leaves, -0.15));
-  put(dx, G + trunk + 0.35 * size, dz, 1.0 * size, 0.45 * size, 1.0 * size, leaves);
-  put(dx, G + trunk + 0.8 * size, dz, 0.62 * size, 0.35 * size, 0.62 * size, shade(leaves, 0.15));
+function crown(put: Put, dx: number, y0: number, dz: number, w: number, h: number, color: string) {
+  put(dx, y0, dz, w * 0.8, h, w * 0.8, color);
+  put(dx, y0 + h * 0.18, dz, w, h * 0.64, w * 0.62, color);
+  put(dx, y0 + h * 0.18, dz, w * 0.62, h * 0.64, w, color);
 }
 
-/** A tuft of tall grass — where wild Pokémon hide. */
+/**
+ * A Hoenn overworld tree: a sturdy trunk on a root flare under a bulbous
+ * crown in two tiers — dark below, lighter above, a highlight on top — like
+ * the round trees Emerald rings its towns with.
+ */
+function tree(put: Put, dx: number, dz: number, size = 1, seed = 0) {
+  const k = size;
+  const leaves = LEAVES[Math.floor(hash(dx, dz, seed) * LEAVES.length)];
+  put(dx, G, dz, 0.36 * k, 0.12 * k, 0.36 * k, shade(TRUNK, -0.18));
+  put(dx, G, dz, 0.26 * k, 0.6 * k, 0.26 * k, TRUNK);
+  crown(put, dx, G + 0.42 * k, dz, 1.2 * k, 0.62 * k, shade(leaves, -0.2));
+  crown(put, dx, G + 0.94 * k, dz, 0.92 * k, 0.5 * k, leaves);
+  put(dx + 0.06 * k, G + 1.4 * k, dz + 0.06 * k, 0.46 * k, 0.16 * k, 0.46 * k, shade(leaves, 0.2));
+}
+
+/** A tuft of tall grass — where wild Pokémon hide: dark blades with lighter tips. */
 function tallGrass(put: Put, dx: number, dz: number, seed = 0) {
   const c = TALL_GRASS[Math.floor(hash(dx, dz, seed) * TALL_GRASS.length)];
-  for (const [ox, oz] of [[-0.2, -0.15], [0.18, -0.1], [0, 0.18]]) {
-    put(dx + ox, G, dz + oz, 0.18, 0.42, 0.18, c);
+  for (const [ox, oz, h] of [[-0.2, -0.15, 0.42], [0.18, -0.1, 0.36], [0, 0.18, 0.46]]) {
+    put(dx + ox, G, dz + oz, 0.18, h, 0.18, c);
+    put(dx + ox, G + h, dz + oz, 0.1, 0.08, 0.1, shade(c, 0.25));
   }
 }
 
-/** A few flowers in a little cluster. */
+/** A mark of darker blades, like the tufts drawn on a GBA grass tile. */
+function grassTuft(put: Put, dx: number, dz: number) {
+  put(dx - 0.05, G, dz, 0.05, 0.12, 0.05, GRASS_DARK);
+  put(dx + 0.04, G, dz + 0.03, 0.05, 0.09, 0.05, GRASS_DARK);
+}
+
+/** One pixel wildflower: a plus of petals round a pale centre, just above the grass. */
+function flower(put: Put, dx: number, dz: number, color: string) {
+  put(dx, G, dz, 0.17, 0.05, 0.06, color);
+  put(dx, G, dz, 0.06, 0.05, 0.17, color);
+  put(dx, G + 0.01, dz, 0.06, 0.05, 0.06, "#fff3c4");
+}
+
+/** A few wildflowers in a little cluster. */
 function flowers(put: Put, dx: number, dz: number, seed = 0) {
   for (let i = 0; i < 3; i++) {
     const c = FLOWERS[Math.floor(hash(dx + i, dz, seed) * FLOWERS.length)];
-    put(dx + (i - 1) * 0.28, G, dz + (i % 2) * 0.22 - 0.1, 0.06, 0.16, 0.06, "#4aa862");
-    put(dx + (i - 1) * 0.28, G + 0.16, dz + (i % 2) * 0.22 - 0.1, 0.16, 0.12, 0.16, c);
+    flower(put, dx + (i - 1) * 0.28, dz + (i % 2) * 0.22 - 0.1, c);
   }
 }
 
@@ -407,6 +462,85 @@ function pokeBallEmblem(put: Put, dx: number, y: number, zFront: number, size = 
   put(dx, y + half - 0.07, zFront + 0.05, 0.12, 0.14, 0.06, WHITE);
 }
 
+/**
+ * A 5-row pixel font for the few words painted onto buildings — "MART",
+ * "GYM", the Center's "P" — so they read like GBA sprite lettering. Each
+ * glyph is its width and the runs that draw it: [x, y, w, h] on its grid,
+ * y counted from the top row.
+ */
+const GLYPHS: Record<string, { w: number; runs: [number, number, number, number][] }> = {
+  A: { w: 4, runs: [[1, 0, 2, 1], [0, 1, 1, 4], [3, 1, 1, 4], [1, 2, 2, 1]] },
+  G: { w: 4, runs: [[1, 0, 3, 1], [0, 1, 1, 3], [2, 2, 2, 1], [3, 3, 1, 1], [1, 4, 3, 1]] },
+  M: { w: 5, runs: [[0, 0, 1, 5], [4, 0, 1, 5], [1, 1, 1, 1], [3, 1, 1, 1], [2, 2, 1, 1]] },
+  P: { w: 4, runs: [[0, 0, 1, 5], [1, 0, 2, 1], [3, 1, 1, 1], [1, 2, 2, 1]] },
+  R: { w: 4, runs: [[0, 0, 1, 5], [1, 0, 2, 1], [3, 1, 1, 1], [1, 2, 2, 1], [2, 3, 1, 1], [3, 4, 1, 1]] },
+  T: { w: 3, runs: [[0, 0, 3, 1], [1, 1, 1, 4]] },
+  Y: { w: 3, runs: [[0, 0, 1, 2], [2, 0, 1, 2], [1, 2, 1, 3]] },
+};
+
+/** Writes `text` in the pixel font: centred on dx, bottom at y0, pixels `px` across, facing +z at zFront. */
+function pixelText(put: Put, text: string, dx: number, y0: number, zFront: number, px: number, color: string) {
+  const glyphs = [...text].map((c) => GLYPHS[c]);
+  const width = glyphs.reduce((sum, g) => sum + g.w, 0) + glyphs.length - 1;
+  let x = dx - (width * px) / 2;
+  for (const g of glyphs) {
+    for (const [gx, gy, w, h] of g.runs) put(x + (gx + w / 2) * px, y0 + (5 - gy - h) * px, zFront, w * px, h * px, 0.05, color);
+    x += (g.w + 1) * px;
+  }
+}
+
+/**
+ * A striped shop awning over a door, facing +z: two slabs stepping down and
+ * out from the wall, then a valance hanging off the front edge.
+ */
+function awning(put: Put, dx: number, y: number, zFront: number, w: number, colors: readonly string[], stripes = 6) {
+  const sw = w / stripes;
+  for (let i = 0; i < stripes; i++) {
+    const x = dx - w / 2 + sw * (i + 0.5);
+    const c = colors[i % colors.length];
+    put(x, y + 0.08, zFront + 0.17, sw, 0.08, 0.34, c);
+    put(x, y, zFront + 0.47, sw, 0.08, 0.3, c);
+    put(x, y - 0.1, zFront + 0.61, sw, 0.12, 0.03, c);
+  }
+}
+
+/** Automatic sliding doors: two glass panels meeting in the middle, in a pale metal frame, a mat in front. */
+function slidingDoors(put: Put, dx: number, zFront: number, w = 1.4) {
+  const panel = (w - 0.16) / 2;
+  put(dx, G, zFront, w, 1.06, 0.05, METAL);
+  put(dx - panel / 2 - 0.02, G, zFront + 0.02, panel, 0.96, 0.05, GLASS);
+  put(dx + panel / 2 + 0.02, G, zFront + 0.03, panel, 0.96, 0.05, GLASS);
+  put(dx, G, zFront + 0.045, 0.04, 0.96, 0.05, METAL);
+  put(dx, G + 0.98, zFront + 0.05, 0.34, 0.06, 0.04, "#3a3f4a");
+  put(dx, G, zFront + 0.36, w * 0.8, 0.015, 0.5, "#9a3a30");
+}
+
+/** The Pokémon Center's sign: a red pixel "P" on a white board with a red rim, facing +z. */
+function centerSign(put: Put, dx: number, y0: number, zFront: number) {
+  put(dx, y0, zFront, 0.74, 0.74, 0.06, CENTER_RED);
+  put(dx, y0 + 0.06, zFront + 0.02, 0.62, 0.62, 0.06, WHITE);
+  pixelText(put, "P", dx, y0 + 0.12, zFront + 0.06, 0.1, CENTER_RED);
+}
+
+/** The Poké Mart's sign: "MART" in white pixel letters on a blue board, facing +z. */
+function martSign(put: Put, dx: number, y0: number, zFront: number) {
+  put(dx, y0, zFront, 1.72, 0.58, 0.06, shade(MART_BLUE, -0.4));
+  put(dx, y0 + 0.05, zFront + 0.02, 1.6, 0.48, 0.06, MART_BLUE);
+  pixelText(put, "MART", dx, y0 + 0.1, zFront + 0.06, 0.075, WHITE);
+}
+
+/**
+ * A town signpost: a wooden post under a white board in a dark frame,
+ * the board's top half set back a touch so it leans like Emerald's signs.
+ */
+function signpost(put: Put, dx: number, dz: number) {
+  put(dx, G, dz, 0.1, 0.62, 0.1, TRUNK);
+  put(dx, G + 0.42, dz + 0.05, 0.66, 0.22, 0.07, SIGN_FRAME);
+  put(dx, G + 0.64, dz + 0.01, 0.66, 0.2, 0.07, SIGN_FRAME);
+  put(dx, G + 0.46, dz + 0.08, 0.56, 0.18, 0.04, SIGN_FACE);
+  put(dx, G + 0.64, dz + 0.04, 0.56, 0.16, 0.04, SIGN_FACE);
+}
+
 /** A car pointing along x. */
 function car(put: Put, dx: number, dz: number, color: string) {
   for (const [wx, wz] of [[-0.45, -0.35], [0.45, -0.35], [-0.45, 0.35], [0.45, 0.35]]) {
@@ -416,34 +550,44 @@ function car(put: Put, dx: number, dz: number, color: string) {
   put(dx - 0.1, G + 0.5, dz, 0.8, 0.32, 0.7, GLASS);
 }
 
-/** White picket fence round a lot, with a gap at the front for the path. */
+/** A straight, axis-aligned run of white pickets on two rails, from (x0, z0) to (x1, z1). */
+function pickets(put: Put, x0: number, z0: number, x1: number, z1: number, color = FENCE) {
+  const len = Math.hypot(x1 - x0, z1 - z0);
+  const alongX = Math.abs(x1 - x0) >= Math.abs(z1 - z0);
+  for (const y of [0.13, 0.31]) {
+    put((x0 + x1) / 2, G + y, (z0 + z1) / 2, alongX ? len : 0.05, 0.06, alongX ? 0.05 : len, color);
+  }
+  const n = Math.max(1, Math.round(len / 0.3));
+  for (let i = 0; i <= n; i++) put(x0 + ((x1 - x0) * i) / n, G, z0 + ((z1 - z0) * i) / n, 0.08, 0.46, 0.08, color);
+}
+
+/** White picket fence round a lot, with a gate gap at the front for the path between two capped posts. */
 function picketFence(put: Put, color = FENCE) {
   const hw = LOT_W / 2 - 0.1;
   const hd = LOT_D / 2 - 0.1;
-  const rail = (dx: number, dz: number, sx: number, sz: number) => put(dx, G + 0.28, dz, sx, 0.08, sz, color);
-  rail(0, -hd, LOT_W - 0.2, 0.06);
-  rail(-hw, 0, 0.06, LOT_D - 0.2);
-  rail(hw, 0, 0.06, LOT_D - 0.2);
-  const side = hw - 0.6;
-  rail(-(0.6 + side / 2), hd, side, 0.06);
-  rail(0.6 + side / 2, hd, side, 0.06);
-  for (let x = -hw; x <= hw + 0.01; x += (2 * hw) / 6) {
-    put(x, G, -hd, 0.1, 0.45, 0.1, color);
-    if (Math.abs(x) > 0.5) put(x, G, hd, 0.1, 0.45, 0.1, color);
-  }
-  for (let z = -hd; z <= hd + 0.01; z += (2 * hd) / 5) {
-    put(-hw, G, z, 0.1, 0.45, 0.1, color);
-    put(hw, G, z, 0.1, 0.45, 0.1, color);
+  const gate = 0.6;
+  pickets(put, -hw, -hd, hw, -hd, color);
+  pickets(put, -hw, -hd, -hw, hd, color);
+  pickets(put, hw, -hd, hw, hd, color);
+  pickets(put, -hw, hd, -gate, hd, color);
+  pickets(put, gate, hd, hw, hd, color);
+  for (const x of [-gate, gate]) {
+    put(x, G, hd, 0.14, 0.58, 0.14, color);
+    put(x, G + 0.58, hd, 0.18, 0.05, 0.18, color);
   }
 }
 
-/** A low hedge round a lot, open at the front. */
+/** A neatly trimmed hedge round a lot, open at the front: a lighter clipped top on each run. */
 function hedge(put: Put) {
   const hw = LOT_W / 2 - 0.2;
   const hd = LOT_D / 2 - 0.2;
-  put(0, G, -hd, LOT_W - 0.4, 0.45, 0.35, HEDGE);
-  put(-hw, G, 0, 0.35, 0.45, LOT_D - 0.4, HEDGE);
-  put(hw, G, 0, 0.35, 0.45, LOT_D - 0.4, HEDGE);
+  const run = (dx: number, dz: number, sx: number, sz: number) => {
+    put(dx, G, dz, sx, 0.4, sz, HEDGE);
+    put(dx, G + 0.4, dz, sx - 0.06, 0.07, sz - 0.06, HEDGE_TOP);
+  };
+  run(0, -hd, LOT_W - 0.4, 0.38);
+  run(-hw, 0, 0.38, LOT_D - 0.4);
+  run(hw, 0, 0.38, LOT_D - 0.4);
 }
 
 /** The lot itself — pickable, so tapping the yard selects what's on it. */
@@ -451,10 +595,16 @@ function lot(put: Put, color: string) {
   put(0, 0, 0, LOT_W, G, LOT_D, color);
 }
 
-/** Front path from the door to the sidewalk. */
+/** Front path from the door out across the verge to the street, in the streets' sand. */
 function path(put: Put, dx: number, fromZ: number) {
   const len = LOT_D / 2 - fromZ;
-  put(dx, G, fromZ + len / 2, 0.8, 0.02, len, SIDEWALK_C);
+  put(dx, G, fromZ + len / 2, 0.8, 0.02, len, PATH);
+  put(dx, 0, LOT_D / 2 + SIDEWALK / 2, 0.8, 0.035, SIDEWALK, PATH);
+}
+
+/** A shop's or workplace's forecourt carried on across the verge, so its front opens onto the street. */
+function apron(put: Put, w = 3.2) {
+  put(0, 0, LOT_D / 2 + SIDEWALK / 2, w, 0.035, SIDEWALK, PATH);
 }
 
 // ── Homes ───────────────────────────────────────────────────────────────────
@@ -474,19 +624,21 @@ function buildHome(lotPut: Put, put: Put, tier: number, wall: string, roof: stri
       return;
     }
     case 1: {
-      // Shack: weathered boards, a tin roof, one window.
+      // Hut: warm plank walls under a small roof in the street's colours, one window, tall grass.
       lot(lotPut, shade(LAWN, -0.08));
-      const boards = "#c8a477";
+      const boards = "#d6b386";
       walls(put, 0, G, -0.6, 2.1, 1.3, 1.8, boards);
-      gable(put, 0, G + 1.3, -0.6, 2.1, 1.8, "#8b939c", 2);
+      gable(put, 0, G + 1.3, -0.6, 2.1, 1.8, roof, 2);
       door(put, -0.4, 0.33, "#6d5236");
       rubyWindow(put, 0.5, G + 0.75, 0.33, WINDOW);
       rubyWindow(put, 0, G + 0.75, -1.53, WINDOW, true);
       path(lotPut, -0.4 * k, 0.3 * k);
+      tallGrass(put, 1.9, 1.5, 3);
+      tallGrass(put, -1.9, -2.0, 4);
       return;
     }
     case 2: {
-      // Cottage: chimney, flower boxes, a tree, a picket fence.
+      // Cottage: chimney, flower boxes, an entry porch, a tree, a picket fence.
       lot(lotPut, LAWN);
       picketFence(lotPut);
       walls(put, 0, G, -0.8, 2.8, 1.6, 2.2, wall);
@@ -495,11 +647,16 @@ function buildHome(lotPut: Put, put: Put, tier: number, wall: string, roof: stri
       door(put, 0, 0.33);
       for (const x of [-0.85, 0.85]) {
         rubyWindow(put, x, G + 0.8, 0.33, WINDOW);
-        put(x, G + 0.5, 0.42, 0.55, 0.14, 0.16, "#f28fb0");
+        put(x, G + 0.5, 0.42, 0.55, 0.14, 0.16, "#e8443a");
       }
+      // Porch: a little roof over the door on two white posts.
+      put(0, G + 1.04, 0.62, 1.1, 0.1, 0.62, roof);
+      put(-0.46, G, 0.86, 0.08, 1.04, 0.08, WHITE);
+      put(0.46, G, 0.86, 0.08, 1.04, 0.08, WHITE);
       windows(put, 0, -1.93, 2.8, G + 0.1, G + 1.5, WINDOW, false, true);
       path(lotPut, 0, 0.3 * k);
       tree(put, -2.2, 1.6, 0.9, 1);
+      flowers(put, 2.0, 1.5, 2);
       return;
     }
     case 3: {
@@ -538,7 +695,7 @@ function buildHome(lotPut: Put, put: Put, tier: number, wall: string, roof: stri
       walls(put, 1.6, G, -0.7, 1.5, 1.6, 2.2, shade(wall, -0.06));
       put(1.6, G + 1.6, -0.7, 1.65, 0.16, 2.35, roof);
       put(1.6, G, 0.42, 1.2, 1.1, 0.06, "#c9ccd1");
-      put(1.6, G, 1.5, 1.3, 0.02, 2.0, SIDEWALK_C);
+      put(1.6, G, 1.5, 1.3, 0.02, 2.0, PATH);
       car(put, 1.6, 1.6, "#3a7bd5");
       path(lotPut, -0.9 * k, 1.25 * k);
       tree(put, -2.2, 1.8, 1, 4);
@@ -608,11 +765,7 @@ const THEMES: Record<string, Theme> = {
     build: (put, s, sign) => {
       const w = 3.4 * s;
       const front = shopfront(put, w, 1.9 * s, 2.4, "#fff1dc", sign);
-      // Striped awning.
-      const n = 6;
-      for (let i = 0; i < n; i++) {
-        put(-w / 2 + (w / n) * (i + 0.5), G + 1.05, front + 0.3, w / n, 0.1, 0.6, i % 2 ? WHITE : sign);
-      }
+      awning(put, 0, G + 1.0, front, w, [sign, WHITE]);
       for (const x of [-1.5, 1.5]) {
         put(x, G, 1.7, 0.7, 0.45, 0.7, "#c79a6b");
         put(x, G + 0.45, 1.7, 0.06, 0.7, 0.06, "#6b6b6b");
@@ -657,15 +810,15 @@ const THEMES: Record<string, Theme> = {
       const h = 3.4 * s;
       const z = -0.7;
       const front = z + 1.1 + 0.03;
-      put(0, G, z, w, h, 2.2, "#f0e2cf");
-      put(0, G + h, z, w + 0.2, 0.18, 2.4, "#a8826a");
+      walls(put, 0, G, z, w, h, 2.2, "#f3e8d4");
+      put(0, G + h, z, w + 0.2, 0.18, 2.4, "#5c6a88");
       windows(put, 0, front, w, G + 0.1, G + h - 0.1, WINDOW, true);
       // Balconies every storey above the ground floor.
       for (let y = G + 0.8; y < G + h - 0.5; y += 0.8) put(0, y, front + 0.2, w * 0.85, 0.08, 0.4, sign);
       door(put, 0, front + 0.01);
       // Rooftop water tank.
       put(0.8, G + h + 0.18, z, 0.6, 0.6, 0.6, "#8f8a80");
-      put(-1.6, G, 1.6, 0.9, 0.02, 2.2, SIDEWALK_C);
+      put(-1.6, G, 1.6, 0.9, 0.02, 2.2, PATH);
     },
   },
   mall: {
@@ -685,29 +838,25 @@ const THEMES: Record<string, Theme> = {
     },
   },
   clinic: {
-    // Healthcare is the Pokémon Center: always the red roof, whatever the palette.
+    // Healthcare is the Pokémon Center: always the terracotta roof, whatever the palette.
     label: "Pokémon Center",
     build: (put, s) => {
-      // Ruby's Center: cream walls under a big striped red roof, the Poké
-      // Ball on the roof's front, a white "PC" board over glass doors.
+      // Emerald's Center: cream stucco under a big striped terracotta roof,
+      // the red "P" sign on the roof's front over automatic sliding doors.
+      // Never shorter than 1.95, so the name letters clear the doors.
       const w = 3.4 * s;
-      const h = 1.9 * s;
+      const h = Math.max(1.95, 1.9 * s);
       const z = -0.6;
       const d = 2.2;
       const front = z + d / 2 + 0.03;
-      walls(put, 0, G, z, w, h, d, "#fbf3e4");
-      gable(put, 0, G + h, z, w, d, "#e3352f", 3);
+      walls(put, 0, G, z, w, h, d, STUCCO);
+      gable(put, 0, G + h, z, w, d, CENTER_RED, 3);
       put(0, G + h + 0.02, z + (d + 0.55) / 2, w + 0.55, 0.08, 0.04, WHITE);
-      pokeBallEmblem(put, 0, G + h + 0.18, z + (d + 0.5) / 2 + 0.04, 0.6);
-      // Glass double doors in a white frame, a red awning stripe above.
-      put(0, G, front, 1.5, 1.05, 0.05, WHITE);
-      put(0, G, front + 0.02, 1.3, 0.95, 0.05, GLASS);
-      put(0, G, front + 0.04, 0.06, 0.95, 0.05, WHITE);
-      put(0, G + 1.1, front + 0.12, 1.7, 0.1, 0.3, "#e3352f");
-      put(0, G + 1.28, front + 0.03, 0.7, 0.3, 0.06, WHITE);
-      put(0, G + 1.34, front + 0.07, 0.5, 0.16, 0.02, "#e3352f");
-      windows(put, -w / 2 + 0.55, front, 0.8, G + 0.1, G + 0.95);
-      windows(put, w / 2 - 0.55, front, 0.8, G + 0.1, G + 0.95);
+      centerSign(put, 0, G + h + 0.14, z + (d + 0.5) / 2 + 0.05);
+      slidingDoors(put, 0, front, 1.5);
+      put(0, G + 1.12, front + 0.14, 1.8, 0.1, 0.34, CENTER_RED);
+      // A window either side of the doors, where the front is wide enough to fit one.
+      if (w >= 3.1) for (const side of [-1, 1]) windows(put, side * (w / 2 - 0.55), front, 0.8, G + 0.1, G + 0.95);
       windows(put, 0, z - d / 2 - 0.03, w, G + 0.1, G + h - 0.2, WINDOW, false, true);
       flowers(put, -1.8, 1.7, 5);
       flowers(put, 1.8, 1.7, 6);
@@ -776,19 +925,24 @@ const THEMES: Record<string, Theme> = {
     },
   },
   office: {
-    label: "Silph Co. tower",
+    // Rustboro's Devon Corporation: a cut-stone tower under a cornice in the company colour.
+    label: "Devon Corp. tower",
     build: (put, s, sign) => {
       const w = 2.6;
       const h = 5.4 * s;
       const z = -0.8;
-      const front = z + 1.1 + 0.03;
-      put(0, G, z, w, h, 2.2, "#c7d9ec");
-      for (let y = G + 0.9; y < G + h; y += 0.9) put(0, y, z, w + 0.06, 0.1, 2.26, "#9fb7d1");
-      windows(put, 0, front, w, G + 1.0, G + h - 0.1, GLASS);
-      put(0, G, front + 0.01, 1.2, 0.9, 0.06, GLASS);
-      put(0, G + h, z, w + 0.15, 0.2, 2.35, sign);
-      put(0.7, G + h + 0.2, z, 0.06, 1.0, 0.06, "#8f8a80");
-      put(-1.6, G, 1.8, 1.2, 0.02, 1.8, SIDEWALK_C);
+      const d = 2.2;
+      const front = z + d / 2 + 0.03;
+      walls(put, 0, G, z, w, h, d, STONE);
+      // Stone courses: a darker band between each row of windows.
+      for (let y = G + 1.1; y < G + h - 0.3; y += 0.8) put(0, y, z, w + 0.06, 0.08, d + 0.06, STONE_DARK);
+      windows(put, 0, front, w, G + 1.0, G + h - 0.1, WINDOW);
+      windows(put, 0, z - d / 2 - 0.03, w, G + 1.0, G + h - 0.1, WINDOW, false, true);
+      slidingDoors(put, 0, front, 1.2);
+      put(0, G + h, z, w + 0.3, 0.12, d + 0.3, shade(sign, -0.35));
+      put(0, G + h + 0.12, z, w + 0.14, 0.18, d + 0.14, sign);
+      put(0.7, G + h + 0.3, z, 0.06, 1.0, 0.06, "#8f8a80");
+      put(-1.6, G, 1.8, 1.2, 0.02, 1.8, PATH);
     },
   },
   warehouse: {
@@ -798,7 +952,7 @@ const THEMES: Record<string, Theme> = {
       const h = 2.2 * s;
       const z = -0.7;
       const front = z + 1.2 + 0.03;
-      put(0, G, z, w, h, 2.4, "#d8d3c8");
+      walls(put, 0, G, z, w, h, 2.4, STONE);
       gable(put, 0, G + h, z, w, 2.4, sign, 2);
       put(-0.6, G, front, 1.6, 1.4, 0.06, "#a3a8ae");
       for (let y = G + 0.2; y < G + 1.4; y += 0.25) put(-0.6, y, front + 0.02, 1.6, 0.03, 0.04, "#8a8f96");
@@ -834,21 +988,25 @@ const THEMES: Record<string, Theme> = {
     },
   },
   store: {
-    // Anything without its own look is a Poké Mart: always the blue roof.
+    // Anything without its own look is a Poké Mart: always the slate-blue roof.
     label: "Poké Mart",
     build: (put, s) => {
-      // Ruby's Mart: cream walls, a striped blue roof, a blue "MART" board.
+      // Emerald's Mart: cream stucco, a striped slate-blue roof with the
+      // "MART" board on its front, sliding doors under a blue-and-red
+      // striped awning. Never shorter than 1.95, so the name letters clear it.
       const w = 3.0 * s;
-      const h = 1.7 * s;
+      const h = Math.max(1.95, 1.7 * s);
       const z = -0.6;
       const d = 2.2;
       const front = z + d / 2 + 0.03;
-      walls(put, 0, G, z, w, h, d, "#fbf3e4");
-      gable(put, 0, G + h, z, w, d, "#3a78d4", 2);
-      put(0, G, front, 1.4, 1.05, 0.05, WHITE);
-      put(0, G, front + 0.02, 1.2, 0.95, 0.05, GLASS);
-      put(0, G + 1.12, front + 0.03, w * 0.75, 0.34, 0.08, "#3a78d4");
-      put(0, G + 1.19, front + 0.08, w * 0.5, 0.2, 0.02, WHITE);
+      walls(put, 0, G, z, w, h, d, STUCCO);
+      gable(put, 0, G + h, z, w, d, MART_BLUE, 2);
+      put(0, G + h + 0.02, z + (d + 0.55) / 2, w + 0.55, 0.08, 0.04, WHITE);
+      martSign(put, 0, G + h + 0.12, z + (d + 0.5) / 2 + 0.05);
+      slidingDoors(put, 0, front, 1.3);
+      awning(put, 0, G + 1.1, front, 1.9, [MART_BLUE, "#e0483c"]);
+      // A window either side of the doors, where the front is wide enough to fit one.
+      if (w > 2.7) for (const side of [-1, 1]) windows(put, side * (w / 2 - 0.45), front, 0.6, G + 0.1, G + 0.95);
       windows(put, 0, z - d / 2 - 0.03, w, G + 0.1, G + h - 0.2, WINDOW, false, true);
       put(1.9, G, 0.8, 0.5, 0.5, 0.5, "#c79a6b");
     },
@@ -880,11 +1038,12 @@ function themeFor(category: string, kind: "income" | "expense"): Theme {
 
 // ── Vacant lots, town hall, land plot ───────────────────────────────────────
 
-/** A small post-and-board sign near the front of a lot. */
+/** A small sign near the front of a lot: a wooden post, a white board in a dark frame, a coloured band. */
 function lotSign(put: Put, dx: number, dz: number, band: string) {
-  put(dx, G, dz, 0.08, 0.9, 0.08, "#8a6440");
-  put(dx, G + 0.55, dz + 0.05, 0.9, 0.5, 0.06, WHITE);
-  put(dx, G + 0.62, dz + 0.09, 0.7, 0.14, 0.02, band);
+  put(dx, G, dz, 0.1, 0.9, 0.1, TRUNK);
+  put(dx, G + 0.5, dz + 0.05, 0.98, 0.58, 0.06, SIGN_FRAME);
+  put(dx, G + 0.55, dz + 0.08, 0.86, 0.48, 0.04, SIGN_FACE);
+  put(dx, G + 0.7, dz + 0.11, 0.64, 0.14, 0.02, band);
 }
 
 /** Time-lapse only: nothing here this month, but the lot keeps its place. */
@@ -901,7 +1060,8 @@ function buildVacant(put: Put, band: string) {
  * climbs its pole as net worth closes on this month's goal.
  */
 function buildTownHall(lotPut: Put, put: Put, tier: number, progress: number | null) {
-  lot(lotPut, "#e7e1d3");
+  lot(lotPut, "#e6dcc0");
+  apron(lotPut);
   for (const [x, z] of [[-1.6, 2.4], [1.6, 2.4]]) {
     lotPut(x, G, z, 1.0, 0.2, 0.35, "#a07650");
     lotPut(x, G + 0.2, z - 0.15, 1.0, 0.25, 0.06, "#a07650");
@@ -914,14 +1074,15 @@ function buildTownHall(lotPut: Put, put: Put, tier: number, progress: number | n
     gable(put, 0, G + 1.2, z, 2.0, 1.6, "#8b939c", 2);
     door(put, 0, z + 0.83, "#8b939c");
   } else {
-    // A Ruby Gym: wide cream walls under a big striped slate roof, a white
-    // GYM board over double doors with the Poké Ball above it. Each tier is
-    // wider and taller; the top two get gold trim, the League corner towers.
+    // An Emerald Gym: wide cream walls under a big striped slate roof, a
+    // white board lettered GYM over double doors, the Poké Ball above it.
+    // Each tier is wider and taller; the top two get gold trim, the League
+    // corner towers.
     const w = [0, 3.0, 3.4, 3.8, 4.2, 4.4][tier];
     const h = [0, 1.6, 2.0, 2.4, 2.8, 3.2][tier];
     const front = z + d / 2 + 0.03;
     const slate = "#66789c";
-    walls(put, 0, G, z, w, h, d, "#f2e6c8");
+    walls(put, 0, G, z, w, h, d, STUCCO);
     gable(put, 0, G + h, z, w, d, slate, tier >= 3 ? 4 : 3);
     if (tier >= 4) {
       put(0, G + h, z, w + 0.6, 0.06, d + 0.6, GOLD);
@@ -933,14 +1094,14 @@ function buildTownHall(lotPut: Put, put: Put, tier: number, progress: number | n
     put(0.29, G, front + 0.02, 0.52, 0.9, 0.05, DOOR_WOOD);
     put(0, G, front + 0.2, 1.4, 0.06, 0.34, "#d8d0c0");
     put(0, G + 1.1, front + 0.02, Math.min(2.2, w * 0.6), 0.36, 0.06, WHITE);
-    put(0, G + 1.18, front + 0.06, Math.min(1.6, w * 0.45), 0.2, 0.02, "#3a3f55");
+    pixelText(put, "GYM", 0, G + 1.13, front + 0.07, 0.06, "#3a3f55");
     pokeBallEmblem(put, 0, G + 1.55, front + 0.02, 0.5);
     windows(put, -w / 2 + 0.6, front, 0.9, G + 0.1, G + h - 0.1);
     windows(put, w / 2 - 0.6, front, 0.9, G + 0.1, G + h - 0.1);
     windows(put, 0, z - d / 2 - 0.03, w, G + 0.1, G + h - 0.1, WINDOW, false, true);
     if (tier >= 5) {
       for (const side of [-1, 1]) {
-        walls(put, side * (w / 2), G, z + 0.6, 0.8, h + 1.2, 0.8, "#f2e6c8");
+        walls(put, side * (w / 2), G, z + 0.6, 0.8, h + 1.2, 0.8, STUCCO);
         gable(put, side * (w / 2), G + h + 1.2, z + 0.6, 0.8, 0.8, slate, 2);
         put(side * (w / 2), G + h + 1.8, z + 0.6, 0.3, 0.3, 0.3, GOLD);
       }
@@ -985,13 +1146,8 @@ function buildLand(lotPut: Put, put: Put, paid: number) {
     [(hw + 0.6) / 2, hd, hw - 0.6, 0.06],
   ];
   sections.slice(0, Math.min(6, paid - 1)).forEach(([x, z, sx, sz]) => {
-    lotPut(x, G + 0.28, z, sx, 0.08, sz, FENCE);
-    const long = sx > sz;
-    const n = 4;
-    for (let i = 0; i <= n; i++) {
-      const t = i / n - 0.5;
-      lotPut(long ? x + t * sx : x, G, long ? z : z + t * sz, 0.1, 0.45, 0.1, FENCE);
-    }
+    if (sx > sz) pickets(lotPut, x - sx / 2, z, x + sx / 2, z);
+    else pickets(lotPut, x, z - sz / 2, x, z + sz / 2);
   });
 
   const z = -0.8;
@@ -1035,6 +1191,7 @@ const QUEUE_SPOTS: [number, number][] = [0, 1].flatMap((row) =>
 function buildPayrollOffice(lotPut: Put, put: Put) {
   lot(lotPut, PAVED);
   hedge(lotPut);
+  apron(lotPut);
   const z = -1.1;
   const d = 2.0;
   const w = 3.6;
@@ -1292,6 +1449,7 @@ export function buildWorld(
         if (vacant) return buildVacant(put, color);
         lot(put, CONCRETE);
         hedge(put);
+        apron(put);
         theme.build(enlarged(put), scaled(c.amount, maxFlow, 0.8, 1.2), color);
       },
     })),
@@ -1350,10 +1508,10 @@ export function buildWorld(
         if (vacant) return buildVacant(put, roof);
         // The lot, fence and hedge stay lot-sized; only the buildings are enlarged.
         buildHome(put, enlarged(put), tier, HOUSE_WALLS[i % HOUSE_WALLS.length], roof);
-        // A wooden signboard in the front garden: two posts and a dark frame.
-        // The name and balance are painted onto its face by the scene.
+        // A signboard in the front garden: two wooden posts and a dark frame.
+        // The name and balance are painted onto its white face by the scene.
         for (const px of [-2.5, -1.3]) put(px, G, SIGNBOARD.z, 0.1, 1.0, 0.1, TRUNK);
-        put(SIGNBOARD.x, G + 0.5, SIGNBOARD.z, 1.62, 0.84, 0.08, "#6b4a2a");
+        put(SIGNBOARD.x, G + 0.5, SIGNBOARD.z, 1.62, 0.84, 0.08, SIGN_FRAME);
       },
     })),
   );
@@ -1433,6 +1591,7 @@ export function buildWorld(
         const put = putter(blocks, x, z, index);
         if (vacant) return buildVacant(put, color);
         lot(put, PAVED);
+        apron(put);
         theme.build(enlarged(put), scaled(c.amount, maxFlow, 0.8, 1.2), color);
       },
     })),
@@ -1481,60 +1640,96 @@ export function buildWorld(
   scenery(0, -1.6, midZ, halfW * 2 - 0.2, 1.1, halfD * 2 - 0.2, DIRT);
   scenery(0, -2.2, midZ, halfW * 2 - 0.8, 0.6, halfD * 2 - 0.8, ROCK);
 
-  // Streets are sandy dirt paths, like a Pokémon town's: a pale stone edge
-  // on the lot side and a few pebbles instead of a painted centre line.
+  // Streets are Hoenn's sandy paths: a darker, crisp border where the sand
+  // meets the grass, and the fine speckle GBA sand tiles carry.
   const crossX = -halfW + 1.6;
-  const walkFrom = crossX + ROAD / 2;
+  const top = minZ + 0.6;
+  const border = (x0: number, x1: number, zA: number, zB: number) =>
+    scenery((x0 + x1) / 2, 0, (zA + zB) / 2, x1 - x0, 0.04, zB - zA, PATH_EDGE);
   for (const rz of roadZs) {
-    scenery(0, 0, rz, halfW * 2, 0.03, ROAD, ROAD_PATH);
-    // The edge stops at the cross path rather than running over it.
-    scenery((walkFrom + halfW) / 2, 0, rz - ROAD / 2 - SIDEWALK / 2, halfW - walkFrom, 0.1, SIDEWALK, SIDEWALK_C);
-    for (let x = -halfW + 3.4; x < halfW - 0.5; x += 2.1) {
-      scenery(x + hash(x, rz) * 0.8, 0.03, rz + (hash(rz, x) - 0.5) * 1.2, 0.18, 0.04, 0.14, PEBBLE);
+    scenery(0, 0, rz, halfW * 2, 0.03, ROAD, PATH);
+    // Both edges, broken where the cross path meets the street.
+    for (const [zA, zB] of [[rz - ROAD / 2 - EDGE, rz - ROAD / 2], [rz + ROAD / 2, rz + ROAD / 2 + EDGE]]) {
+      border(-halfW, crossX - ROAD / 2, zA, zB);
+      border(crossX + ROAD / 2, halfW, zA, zB);
+    }
+    // Jittered up to 0.6 along x, so the last one still lands on the ground.
+    for (let x = -halfW + 0.5; x < halfW - 0.8; x += 0.9) {
+      scenery(x + hash(x, rz) * 0.6, 0.03, rz + (hash(rz, x) - 0.5) * (ROAD - 0.4), 0.12, 0.008, 0.08, SPECKLE);
     }
   }
-  // A cross path down the left side joins them up.
+  // A cross path down the left side joins them up, edged between the streets and across its top end.
   if (roadZs.length > 0) {
-    const top = minZ + 0.6;
     const bottom = roadZs[roadZs.length - 1] + ROAD / 2;
-    scenery(crossX, 0.005, (top + bottom) / 2, ROAD, 0.03, bottom - top, ROAD_PATH);
+    scenery(crossX, 0.005, (top + bottom) / 2, ROAD, 0.03, bottom - top, PATH);
+    const left = crossX - ROAD / 2;
+    const right = crossX + ROAD / 2;
+    border(left - EDGE, right + EDGE, top - EDGE, top);
+    let from = top - EDGE;
+    for (const rz of roadZs) {
+      border(left - EDGE, left, from, rz - ROAD / 2);
+      border(right, right + EDGE, from, rz - ROAD / 2);
+      from = rz + ROAD / 2;
+    }
   }
 
-  // Between lots along each street: a little tree, then a wooden signpost.
+  // The grass verge in front of each row of lots: a little tree, then a
+  // signpost, in each gap between lots, and wildflowers either side of every
+  // front path. Behind each street, a line of wildflowers along its edge.
   rows.forEach((row, r) => {
-    const z = z0 + r * ROW_PITCH + LOT_D / 2 + SIDEWALK / 2;
+    const front = z0 + r * ROW_PITCH + LOT_D / 2;
     for (let i = 0; i <= row.length; i++) {
-      const x = (i - row.length / 2) * pitchX;
-      const put = putter(terrain, x, z);
-      if (i % 2 === 0) {
-        tree(put, 0, 0, 0.6, i + r);
-      } else {
-        put(0, 0.1, 0, 0.1, 0.7, 0.1, TRUNK);
-        put(0, 0.55, 0.04, 0.55, 0.36, 0.08, "#c79a6b");
-        put(0, 0.62, 0.09, 0.42, 0.06, 0.02, shade("#c79a6b", -0.3));
-      }
+      const put = onGrass(terrain, (i - row.length / 2) * pitchX, front + (SIDEWALK - EDGE) / 2);
+      if (i % 2 === 0) tree(put, 0, 0, 0.5, i + r);
+      else signpost(put, 0, 0);
+    }
+    row.forEach((_, i) => {
+      const x = (i - (row.length - 1) / 2) * pitchX;
+      for (const side of [-1, 1]) flowers(onGrass(terrain, x + side * 2.4, front + 0.25), 0, 0, i * 2 + side + r * 7);
+    });
+    const verge = roadZs[r] + ROAD / 2 + EDGE + 0.1;
+    if (r === rows.length - 1) return;
+    for (let x = crossX + ROAD / 2 + EDGE + 0.4; x < halfW - 0.4; x += 0.75) {
+      if (hash(x, verge, 9) < 0.35) continue;
+      flower(onGrass(terrain, x + (hash(verge, x) - 0.5) * 0.3, verge), 0, 0, FLOWERS[Math.floor(hash(x, r, 10) * FLOWERS.length)]);
     }
   });
 
-  // A wall of trees along the back and right-hand edges — Pokémon towns are
-  // ringed by them — with tall grass and flowers in the gaps.
+  // White picket fences along the town's open sides: the front, past the
+  // last street, and the left, beside the cross path — each broken where a
+  // street runs out of town.
+  const fence = onGrass(terrain, 0, 0);
+  const frontFence = roadZs.length > 0 ? roadZs[roadZs.length - 1] + ROAD / 2 + EDGE + 0.3 : maxZ - 1.2;
+  pickets(fence, -halfW + 0.3, frontFence, halfW - 0.3, frontFence);
+  // Behind the cross path's top end, where the wall of trees stops short of it.
+  pickets(fence, -halfW + 0.3, minZ + 0.3, -halfW + 2.9, minZ + 0.3);
+  let fenceFrom = minZ + 0.3;
+  for (const rz of roadZs) {
+    pickets(fence, -halfW + 0.3, fenceFrom, -halfW + 0.3, rz - ROAD / 2 - EDGE - 0.2);
+    fenceFrom = rz + ROAD / 2 + EDGE + 0.2;
+  }
+  if (frontFence > fenceFrom) pickets(fence, -halfW + 0.3, fenceFrom, -halfW + 0.3, frontFence);
+
+  // A wall of round trees along the back and right-hand edges — Emerald
+  // rings its towns with them — with tall grass and flowers in the gaps.
   for (let x = -halfW + 3.4; x < halfW - 0.6; x += 1.15) {
-    tree(putter(terrain, x, minZ + 0.6), 0, 0, 0.95 + hash(x, 0, 2) * 0.25, x);
+    tree(onGrass(terrain, x, minZ + 0.6), 0, 0, 0.95 + hash(x, 0, 2) * 0.25, x);
   }
   const onStreet = (z: number) => roadZs.some((rz) => Math.abs(z - rz) < ROAD / 2 + SIDEWALK + 0.3);
   for (let z = minZ + 1.8; z < maxZ - 0.6; z += 1.15) {
     // The streets run out to the edge; leave their ends open.
     if (onStreet(z)) continue;
-    tree(putter(terrain, halfW - 0.6, z), 0, 0, 0.9 + hash(z, 0, 4) * 0.25, z);
-    const tufts = putter(terrain, halfW - 1.9, z);
+    tree(onGrass(terrain, halfW - 0.6, z), 0, 0, 0.9 + hash(z, 0, 4) * 0.25, z);
+    const tufts = onGrass(terrain, halfW - 1.9, z);
     if (hash(z, halfW, 5) < 0.55) tallGrass(tufts, 0, 0, z);
     else if (hash(z, halfW, 6) < 0.5) flowers(tufts, 0, 0, z);
   }
-  // Along the front edge, past the last street.
-  for (let x = -halfW + 3.6; x < halfW - 2.4; x += 1.3) {
-    const put = putter(terrain, x, maxZ - 0.7);
+  // Along the front edge, past the fence.
+  for (let x = -halfW + 1.2; x < halfW - 2.4; x += 1.3) {
+    const put = onGrass(terrain, x, maxZ - 0.7);
     if (hash(x, maxZ, 7) < 0.45) tallGrass(put, 0, 0, x);
     else if (hash(x, maxZ, 8) < 0.6) flowers(put, 0, 0, x);
+    else grassTuft(put, 0, 0);
   }
 
   // Clouds drifting high over the back corners.
@@ -1636,7 +1831,7 @@ export function buildWorld(
     b.led = { x: main.x, y: top - h / 2 - 0.06, z: main.z + main.sz / 2 + 0.16, w: main.sx * 0.94, h };
   });
 
-  // The payroll queue: one Pokémon per unpaid invoice, oldest nearest the
+  // The payroll queue: one townsperson per unpaid invoice, oldest nearest the
   // door, facing it (-z). Two rows of six fill the yard; the panel lists the rest.
   const office = buildings.find((b) => b.kind === "payroll");
   const waiters: Waiter[] = (office?.unpaid ?? []).slice(0, QUEUE_SPOTS.length).map((inv, i) => ({
