@@ -1,12 +1,13 @@
 "use client";
 
 import { useId, useMemo, useState, type KeyboardEvent } from "react";
-import { AlertTriangle, Copy, Trash2 } from "lucide-react";
+import { AlertTriangle, ChevronDown, Copy, RotateCcw, Trash2 } from "lucide-react";
 import type { TransactionType } from "@/lib/types";
 import {
   TRANSACTION_TYPES,
   blankRow,
   findPossibleDuplicate,
+  isEmptyRow,
   newKey,
   parseAmountText,
   rowProblems,
@@ -17,6 +18,7 @@ import {
 } from "@/lib/transaction-entry";
 import { formatCurrencyPrecise } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { ComboInput } from "@/components/transactions/combo-input";
 
 /**
  * The spreadsheet part of Add transactions: one row per transaction, every
@@ -48,23 +50,20 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
   const listId = useId();
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  const allCategories = useMemo(
-    () => Array.from(new Set(TRANSACTION_TYPES.flatMap((t) => vocab.categories[t]))),
-    [vocab],
-  );
-  const subListIndex = useMemo(
-    () => new Map(Object.keys(vocab.subCategories).map((c, i) => [c, i])),
-    [vocab],
-  );
+  const allCategories = vocab.allCategories;
 
   const duplicates = useMemo(
     () => new Map(rows.map((r) => [r.key, findPossibleDuplicate(r, existing)])),
     [rows, existing],
   );
 
-  // Selection only ever names rows that still exist.
-  const selectedRows = rows.filter((r) => selected.has(r.key));
-  const allSelected = rows.length > 0 && selectedRows.length === rows.length;
+  // The grid shows the live rows; deleted ones wait in the Removed group below.
+  const active = useMemo(() => rows.filter((r) => !r.removed), [rows]);
+  const removed = useMemo(() => rows.filter((r) => r.removed), [rows]);
+
+  // Selection only ever names rows that are still in the grid.
+  const selectedRows = active.filter((r) => selected.has(r.key));
+  const allSelected = active.length > 0 && selectedRows.length === active.length;
 
   const update = (key: string, patch: Partial<EntryRow>) =>
     onChange((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
@@ -80,10 +79,23 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
       return next;
     });
 
+  /**
+   * Deleting moves a row to the Removed group rather than losing it, so a
+   * statement line taken out by mistake can be put back. A row nothing was
+   * typed into has nothing to review, so it's dropped outright.
+   */
   const removeRows = (keys: Set<string>) => {
-    onChange((prev) => prev.filter((r) => !keys.has(r.key)));
+    onChange((prev) =>
+      prev.flatMap((r) => (!keys.has(r.key) ? [r] : isEmptyRow(r) ? [] : [{ ...r, removed: true }])),
+    );
     setSelected(new Set());
   };
+
+  /** Back into the grid, in the place it was deleted from. */
+  const restoreRows = (keys: Set<string>) =>
+    onChange((prev) => prev.map((r) => (keys.has(r.key) ? { ...r, removed: false } : r)));
+
+  const emptyRemoved = () => onChange((prev) => prev.filter((r) => !r.removed));
 
   const duplicateRows = (keys: Set<string>) => {
     onChange((prev) => prev.flatMap((r) => (keys.has(r.key) ? [r, { ...r, key: newKey() }] : [r])));
@@ -98,15 +110,15 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
     const step = e.key === "ArrowUp" ? -1 : 1;
     const target = index + step;
-    if (e.key === "Enter" && target === rows.length) {
+    if (e.key === "Enter" && target === active.length) {
       // Enter on the last row starts a new one, carrying the date and account over.
       e.preventDefault();
-      const last = rows[index];
+      const last = active[index];
       onChange((prev) => [...prev, blankRow({ date: last.date, type: last.type, asset: last.asset })]);
       requestAnimationFrame(() => focusCell(target, column));
       return;
     }
-    if (target < 0 || target >= rows.length) return;
+    if (target < 0 || target >= active.length) return;
     e.preventDefault();
     focusCell(target, column);
   };
@@ -145,7 +157,7 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
                   type="checkbox"
                   aria-label="Select all rows"
                   checked={allSelected}
-                  onChange={() => setSelected(allSelected ? new Set() : new Set(rows.map((r) => r.key)))}
+                  onChange={() => setSelected(allSelected ? new Set() : new Set(active.map((r) => r.key)))}
                   className="h-4 w-4 accent-[var(--series-1)]"
                 />
               </th>
@@ -163,18 +175,17 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 && (
+            {active.length === 0 && (
               <tr>
                 <td colSpan={10} className="px-4 py-10 text-left text-sm text-[var(--text-muted)] sm:text-center">
                   No rows. Use <strong>Add row</strong>, or <strong>Import statement PDF</strong>.
                 </td>
               </tr>
             )}
-            {rows.map((row, index) => {
+            {active.map((row, index) => {
               const n = index + 1;
               const problems = problemsOf(row);
               const dup = duplicates.get(row.key);
-              const subIndex = subListIndex.get(row.category);
               return (
                   <tr
                     key={row.key}
@@ -272,53 +283,31 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
                       </select>
                     </td>
                     <td className="px-1.5 py-2">
-                      <input
+                      <ComboInput
                         aria-label={`Category for row ${n}`}
-                        list={`${listId}-cat-${row.type || "all"}`}
+                        // Income doesn't lead with spending categories, and vice versa.
+                        options={row.type ? vocab.categories[row.type] : allCategories}
                         value={row.category}
-                        onChange={(e) => update(row.key, { category: e.target.value })}
+                        onValueChange={(category) => update(row.key, { category })}
                         onKeyDown={(e) => onArrow(e, index, "category")}
                         data-grid={listId}
                         data-row={index}
                         data-col="category"
-                        className={cn(cell, ok)}
+                        className={cn(cell, problems.has("category") ? bad : ok)}
                       />
-                      {/* One list per type, so Income doesn't offer spending categories. */}
-                      {index === 0 && (
-                        <>
-                          <datalist id={`${listId}-cat-all`}>
-                            {allCategories.map((c) => (
-                              <option key={c} value={c} />
-                            ))}
-                          </datalist>
-                          {TRANSACTION_TYPES.map((t) => (
-                            <datalist key={t} id={`${listId}-cat-${t}`}>
-                              {(vocab.categories[t].length ? vocab.categories[t] : allCategories).map((c) => (
-                                <option key={c} value={c} />
-                              ))}
-                            </datalist>
-                          ))}
-                          {Object.entries(vocab.subCategories).map(([c, subs], i) => (
-                            <datalist key={c} id={`${listId}-sub-${i}`}>
-                              {subs.map((s) => (
-                                <option key={s} value={s} />
-                              ))}
-                            </datalist>
-                          ))}
-                        </>
-                      )}
                     </td>
                     <td className="px-1.5 py-2">
-                      <input
+                      <ComboInput
                         aria-label={`Sub category for row ${n}`}
-                        list={subIndex === undefined ? undefined : `${listId}-sub-${subIndex}`}
+                        // Every sub, this category's own first.
+                        options={vocab.subCategories[row.category] ?? vocab.allSubCategories}
                         value={row.subCategory}
-                        onChange={(e) => update(row.key, { subCategory: e.target.value })}
+                        onValueChange={(subCategory) => update(row.key, { subCategory })}
                         onKeyDown={(e) => onArrow(e, index, "subCategory")}
                         data-grid={listId}
                         data-row={index}
                         data-col="subCategory"
-                        className={cn(cell, ok)}
+                        className={cn(cell, problems.has("subCategory") ? bad : ok)}
                       />
                     </td>
                     <td className="px-1.5 py-2">
@@ -337,7 +326,95 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
           </tbody>
         </table>
       </div>
+
+      {removed.length > 0 && (
+        <RemovedGroup
+          rows={removed}
+          onRestore={(key) => restoreRows(new Set([key]))}
+          onRestoreAll={() => restoreRows(new Set(removed.map((r) => r.key)))}
+          onEmpty={emptyRemoved}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * Rows deleted from the grid, kept for a second look — the flagged lines of a
+ * statement mostly end up here. Nothing in this group is saved.
+ */
+function RemovedGroup({
+  rows,
+  onRestore,
+  onRestoreAll,
+  onEmpty,
+}: {
+  rows: EntryRow[];
+  onRestore: (key: string) => void;
+  onRestoreAll: () => void;
+  onEmpty: () => void;
+}) {
+  const [open, setOpen] = useState(true);
+  return (
+    <section className="shrink-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-page)]">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]"
+        >
+          <ChevronDown size={14} className={cn("transition-transform", !open && "-rotate-90")} />
+          Removed · {rows.length}
+        </button>
+        <span className="text-[var(--text-muted)]">Not saved. Restore any you still want.</span>
+        <div className="ml-auto flex items-center gap-1">
+          <button type="button" onClick={onRestoreAll} className="rounded-lg px-2.5 py-1 font-semibold text-[var(--series-1)] hover:bg-white">
+            Restore all
+          </button>
+          <button
+            type="button"
+            onClick={onEmpty}
+            className="rounded-lg px-2.5 py-1 font-semibold text-[var(--text-secondary)] hover:bg-white hover:text-[var(--status-critical)]"
+          >
+            Clear list
+          </button>
+        </div>
+      </div>
+      {open && (
+        <ul className="max-h-44 overflow-auto border-t border-[var(--border-hairline)]">
+          {rows.map((row) => {
+            const amount = parseAmountText(row.amount);
+            return (
+              <li
+                key={row.key}
+                className="flex items-center gap-3 border-b border-[var(--border-hairline)] px-3 py-1.5 text-xs last:border-b-0"
+              >
+                <span className="w-24 shrink-0 tabular-nums text-[var(--text-muted)]">
+                  {row.date ? shortDate(row.date) : "No date"}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-[var(--text-secondary)]" title={row.description}>
+                  {row.description || "—"}
+                  {row.source?.notExpense && <span className="ml-2 text-amber-700">· {row.source.notExpense}</span>}
+                </span>
+                <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">
+                  {amount > 0 ? formatCurrencyPrecise(amount) : row.amount}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onRestore(row.key)}
+                  aria-label={`Restore ${row.description || "row"}`}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 font-semibold text-[var(--series-1)] hover:bg-white"
+                >
+                  <RotateCcw size={12} />
+                  Restore
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -389,7 +466,8 @@ function BulkBar({
   onClear: () => void;
 }) {
   const [category, setCategory] = useState("");
-  const subs = vocab.subCategories[category] ?? [];
+  // Every sub, the chosen category's own first.
+  const subs = (category && vocab.subCategories[category]) || vocab.allSubCategories;
   const control =
     "h-8 rounded-lg border border-[var(--border-hairline)] bg-white px-2 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--series-1)]";
 
@@ -439,21 +517,19 @@ function BulkBar({
           </option>
         ))}
       </select>
-      {subs.length > 0 && (
-        <select
-          aria-label="Set sub category for selected rows"
-          value=""
-          onChange={(e) => e.target.value && onSet({ subCategory: e.target.value })}
-          className={control}
-        >
-          <option value="">Sub category…</option>
-          {subs.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-      )}
+      <select
+        aria-label="Set sub category for selected rows"
+        value=""
+        onChange={(e) => e.target.value && onSet({ subCategory: e.target.value })}
+        className={control}
+      >
+        <option value="">Sub category…</option>
+        {subs.map((s) => (
+          <option key={s} value={s}>
+            {s}
+          </option>
+        ))}
+      </select>
       <label className="inline-flex items-center gap-1.5">
         <span className="text-[var(--text-muted)]">Paid</span>
         <input
