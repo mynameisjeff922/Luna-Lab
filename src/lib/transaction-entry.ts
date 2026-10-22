@@ -39,13 +39,21 @@ export interface ExistingTransaction {
   asset: string;
 }
 
-/** Choices the grid offers, taken from the history so spelling stays consistent. */
+/**
+ * Choices the grid offers, taken from the history so spelling stays
+ * consistent. Every list is complete — nothing you've used anywhere is out of
+ * reach — but ordered so the likeliest choices for this row come first.
+ */
 export interface EntryVocabulary {
   assets: string[];
-  /** Categories used with each type, most used first. */
+  /** Every category, those used with this type first (most used first), then the rest by overall use. */
   categories: Record<TransactionType, string[]>;
-  /** Sub categories used under each category, most used first. */
+  /** Every category, by overall use. */
+  allCategories: string[];
+  /** Every sub category, those used under this category first (most used first), then the rest by overall use. */
   subCategories: Record<string, string[]>;
+  /** Every sub category, by overall use — for a category that has no history yet. */
+  allSubCategories: string[];
 }
 
 let counter = 0;
@@ -96,7 +104,17 @@ export function parseAmountText(text: string): number {
   return Number(cleaned);
 }
 
-export type RowField = "date" | "paidDate" | "type" | "asset" | "amount";
+export type RowField = "date" | "paidDate" | "type" | "asset" | "category" | "subCategory" | "amount";
+
+/**
+ * Income and expenses must be categorised — the charts, the Sankey and Money
+ * Town all group by it, and an empty one lands in "Uncategorized". Transfers
+ * only move money between your own accounts, and have never carried one.
+ * Mirrored by POST /api/transactions.
+ */
+export function needsCategory(type: EntryRow["type"]): boolean {
+  return type === "Income" || type === "Expense";
+}
 
 /** The fields a row still needs before it can be saved. Empty when it's ready. */
 export function rowProblems(row: EntryRow): RowField[] {
@@ -105,6 +123,8 @@ export function rowProblems(row: EntryRow): RowField[] {
   if (row.paidDate && !/^\d{4}-\d{2}-\d{2}$/.test(row.paidDate)) problems.push("paidDate");
   if (!row.type) problems.push("type");
   if (!row.asset.trim()) problems.push("asset");
+  if (needsCategory(row.type) && !row.category.trim()) problems.push("category");
+  if (needsCategory(row.type) && !row.subCategory.trim()) problems.push("subCategory");
   if (!(parseAmountText(row.amount) > 0)) problems.push("amount");
   return problems;
 }
@@ -181,30 +201,68 @@ function bump(map: Map<string, number>, value: string) {
   if (value) map.set(value, (map.get(value) ?? 0) + 1);
 }
 
+/**
+ * Spellings that differ only in case ("clothing", "Clothing") as one value,
+ * written the way it's written most often — so the lists don't offer both.
+ */
+function canonicalSpellings(values: string[]): (value: string) => string {
+  const spellings = new Map<string, Map<string, number>>();
+  for (const v of values) {
+    if (!v) continue;
+    const key = v.toLowerCase();
+    const forKey = spellings.get(key) ?? new Map<string, number>();
+    bump(forKey, v);
+    spellings.set(key, forKey);
+  }
+  const canonical = new Map(Array.from(spellings, ([key, counts]) => [key, byUse(counts)[0]]));
+  return (value) => (value ? (canonical.get(value.toLowerCase()) ?? value) : value);
+}
+
+/** `first`, then everything in `all` that isn't already in it. */
+function thenTheRest(first: string[], all: string[]): string[] {
+  const seen = new Set(first);
+  return [...first, ...all.filter((v) => !seen.has(v))];
+}
+
 /** The grid's dropdown choices, from every transaction you've recorded. */
 export function buildVocabulary(transactions: Transaction[]): EntryVocabulary {
+  const category = canonicalSpellings(transactions.map((t) => t.category));
+  const sub = canonicalSpellings(transactions.map((t) => t.subCategory));
+
   const assets = new Map<string, number>();
-  const categories = Object.fromEntries(TRANSACTION_TYPES.map((t) => [t, new Map<string, number>()])) as Record<
+  const allCategories = new Map<string, number>();
+  const allSubs = new Map<string, number>();
+  const byType = Object.fromEntries(TRANSACTION_TYPES.map((t) => [t, new Map<string, number>()])) as Record<
     TransactionType,
     Map<string, number>
   >;
-  const subs = new Map<string, Map<string, number>>();
+  const byCategory = new Map<string, Map<string, number>>();
   for (const t of transactions) {
+    const c = category(t.category);
+    const s = sub(t.subCategory);
     bump(assets, t.asset);
-    bump(categories[t.type], t.category);
-    if (t.category) {
-      const forCategory = subs.get(t.category) ?? new Map<string, number>();
-      bump(forCategory, t.subCategory);
-      subs.set(t.category, forCategory);
+    bump(allCategories, c);
+    bump(allSubs, s);
+    bump(byType[t.type], c);
+    if (c) {
+      const forCategory = byCategory.get(c) ?? new Map<string, number>();
+      bump(forCategory, s);
+      byCategory.set(c, forCategory);
     }
   }
+
+  const everyCategory = byUse(allCategories);
+  const everySub = byUse(allSubs);
   return {
     assets: byUse(assets),
-    categories: Object.fromEntries(TRANSACTION_TYPES.map((t) => [t, byUse(categories[t])])) as Record<
-      TransactionType,
-      string[]
-    >,
-    subCategories: Object.fromEntries(Array.from(subs.entries()).map(([c, m]) => [c, byUse(m)])),
+    categories: Object.fromEntries(
+      TRANSACTION_TYPES.map((t) => [t, thenTheRest(byUse(byType[t]), everyCategory)]),
+    ) as Record<TransactionType, string[]>,
+    allCategories: everyCategory,
+    subCategories: Object.fromEntries(
+      Array.from(byCategory, ([c, counts]) => [c, thenTheRest(byUse(counts), everySub)]),
+    ),
+    allSubCategories: everySub,
   };
 }
 

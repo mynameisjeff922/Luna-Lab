@@ -32,7 +32,12 @@ const row = z.object({
   subCategory: label.default(""),
   description: z.string().trim().max(500).default(""),
   amount: z.number().finite().positive({ error: "Every amount must be more than zero." }),
-});
+}).refine(
+  // Same rule as needsCategory() in transaction-entry.ts: income and expenses
+  // are what the charts group by category; transfers never carry one.
+  (r) => !(r.type === "Income" || r.type === "Expense") || (r.category !== "" && r.subCategory !== ""),
+  { error: "Every income and expense needs a category and sub category." },
+);
 
 const body = z.object({
   rows: z.array(row).min(1, { error: "Add at least one transaction." }).max(MAX_ROWS),
