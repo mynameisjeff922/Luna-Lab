@@ -343,12 +343,17 @@ function SavedPanel({ saved, onMore, onDone }: { saved: Saved; onMore: () => voi
 type ImportState =
   | { kind: "idle" }
   | { kind: "reading" }
-  | { kind: "read"; rows: EntryRow[]; pages: number; fileName: string }
+  | { kind: "read"; rows: EntryRow[]; pages: number; fileName: string; dueDate: string | null }
   | { kind: "error"; message: string; needsPassword?: boolean };
 
 /**
  * Pick a statement, give its password if it has one, and preview what was
  * read before adding it to the grid. The PDF is read here, in the browser.
+ *
+ * A card bill is paid in one go, so every row from a statement shares one
+ * paid date: it's set once here (the statement's due date to start with) and
+ * each row can still be changed in the grid. Nothing that looks like a
+ * non-expense is left out — those rows arrive flagged for you to review.
  */
 function ImportPanel({
   existing,
@@ -362,8 +367,8 @@ function ImportPanel({
   const [file, setFile] = useState<File | null>(null);
   const [password, setPassword] = useState("");
   const [state, setState] = useState<ImportState>({ kind: "idle" });
-  const [dropCredits, setDropCredits] = useState(false);
   const [dropRecorded, setDropRecorded] = useState(false);
+  const [paidDate, setPaidDate] = useState("");
 
   const read = async (e: FormEvent) => {
     e.preventDefault();
@@ -373,7 +378,14 @@ function ImportPanel({
       const { readStatementPdf, StatementPasswordError } = await import("@/lib/statement-pdf");
       try {
         const result = await readStatementPdf(file, password);
-        setState({ kind: "read", rows: result.lines.map(rowFromStatement), pages: result.pages, fileName: file.name });
+        setState({
+          kind: "read",
+          rows: result.lines.map((line) => rowFromStatement(line)),
+          pages: result.pages,
+          fileName: file.name,
+          dueDate: result.dueDate,
+        });
+        setPaidDate(result.dueDate ?? "");
       } catch (error) {
         if (error instanceof StatementPasswordError) {
           setState({ kind: "error", message: error.message, needsPassword: true });
@@ -389,15 +401,14 @@ function ImportPanel({
   const preview = useMemo(() => {
     if (state.kind !== "read") return null;
     const credits = state.rows.filter((r) => r.source?.credit);
+    const flagged = state.rows.filter((r) => r.source?.notExpense).length;
     const recorded = state.rows.filter((r) => findPossibleDuplicate(r, existing) !== null);
     const charges = state.rows.filter((r) => !r.source?.credit).reduce((s, r) => s + Number(r.amount), 0);
     const creditTotal = credits.reduce((s, r) => s + Number(r.amount), 0);
     const recordedKeys = new Set(recorded.map((r) => r.key));
-    const kept = state.rows.filter(
-      (r) => !(dropCredits && r.source?.credit) && !(dropRecorded && recordedKeys.has(r.key)),
-    );
-    return { credits: credits.length, recorded: recorded.length, charges, creditTotal, kept };
-  }, [state, existing, dropCredits, dropRecorded]);
+    const kept = state.rows.filter((r) => !(dropRecorded && recordedKeys.has(r.key)));
+    return { credits: credits.length, flagged, recorded: recorded.length, charges, creditTotal, kept };
+  }, [state, existing, dropRecorded]);
 
   const field =
     "h-9 rounded-lg border border-[var(--border-hairline)] bg-white px-2.5 text-sm outline-none focus:border-[var(--series-1)]";
@@ -461,12 +472,25 @@ function ImportPanel({
                 {state.pages === 1 ? "" : "s"} · {formatCurrencyPrecise(preview.charges)} charges
                 {preview.credits > 0 && <> · {formatCurrencyPrecise(preview.creditTotal)} credits</>}
               </span>
-              {preview.credits > 0 && (
-                <label className="inline-flex items-center gap-1.5">
-                  <input type="checkbox" checked={dropCredits} onChange={(e) => setDropCredits(e.target.checked)} className="h-3.5 w-3.5 accent-[var(--series-1)]" />
-                  Leave out {preview.credits} credit{preview.credits === 1 ? "" : "s"} (payments, refunds, reversals)
-                </label>
+              {preview.flagged > 0 && (
+                <span className="inline-flex items-center gap-1 font-medium text-amber-800">
+                  <AlertCircle size={12} />
+                  {preview.flagged} look{preview.flagged === 1 ? "s" : ""} like {preview.flagged === 1 ? "it isn't an expense" : "they aren't expenses"} — highlighted in the grid to review
+                </span>
               )}
+              <label className="inline-flex items-center gap-1.5">
+                <span>Paid date for every row</span>
+                <input
+                  type="date"
+                  aria-label="Paid date for every row from this statement"
+                  value={paidDate}
+                  onChange={(e) => setPaidDate(e.target.value)}
+                  className={cn(field, "h-8 text-xs")}
+                />
+                {state.dueDate && paidDate === state.dueDate && (
+                  <span className="text-[var(--text-muted)]">the statement&apos;s due date</span>
+                )}
+              </label>
               {preview.recorded > 0 && (
                 <label className="inline-flex items-center gap-1.5">
                   <input type="checkbox" checked={dropRecorded} onChange={(e) => setDropRecorded(e.target.checked)} className="h-3.5 w-3.5 accent-[var(--series-1)]" />
@@ -476,7 +500,7 @@ function ImportPanel({
               <button
                 type="button"
                 disabled={preview.kept.length === 0}
-                onClick={() => onImport(preview.kept)}
+                onClick={() => onImport(preview.kept.map((r) => ({ ...r, paidDate })))}
                 className="ml-auto rounded-lg bg-[var(--series-1)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
               >
                 Add {preview.kept.length} to the grid

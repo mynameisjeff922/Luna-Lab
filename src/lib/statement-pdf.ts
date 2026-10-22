@@ -1,4 +1,4 @@
-import { parseStatement, type PositionedText, type StatementLine } from "@/lib/statement-parser";
+import { parseStatement, type ParsedStatement, type PositionedText } from "@/lib/statement-parser";
 
 /**
  * Reads a statement PDF in the browser with pdf.js and hands its text to
@@ -19,8 +19,7 @@ export class StatementPasswordError extends Error {
 // code 1 (needed) or 2 (incorrect).
 const INCORRECT_PASSWORD = 2;
 
-export interface ReadStatement {
-  lines: StatementLine[];
+export interface ReadStatement extends ParsedStatement {
   pages: number;
 }
 
@@ -52,7 +51,7 @@ export async function readStatementPdf(file: File, password?: string): Promise<R
         ),
       );
     }
-    return { lines: parseStatement(pages), pages: doc.numPages };
+    return { ...parseStatement(pages), pages: doc.numPages };
   } finally {
     void doc.destroy();
   }
