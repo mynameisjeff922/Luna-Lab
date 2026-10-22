@@ -105,7 +105,8 @@ export function AddTransactions({ vocab, existing }: AddTransactionsProps) {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const filled = rows.filter((r) => !isEmptyRow(r));
+  // Rows in the Removed group are kept for review but never saved or counted.
+  const filled = rows.filter((r) => !r.removed && !isEmptyRow(r));
   const incomplete = filled.filter((r) => rowProblems(r).length > 0);
 
   const discard = () => {
@@ -294,7 +295,7 @@ export function AddTransactions({ vocab, existing }: AddTransactionsProps) {
 
 /** A new row starts with the previous row's date, type and account — you usually enter a run of them. */
 function lastDefaults(rows: EntryRow[]): Partial<EntryRow> {
-  const last = [...rows].reverse().find((r) => !isEmptyRow(r));
+  const last = [...rows].reverse().find((r) => !r.removed && !isEmptyRow(r));
   return last ? { date: last.date, type: last.type, asset: last.asset } : {};
 }
 

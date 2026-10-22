@@ -27,6 +27,12 @@ export interface EntryRow {
   amount: string;
   /** What the statement printed, when the row came from one. */
   source: StatementLine | null;
+  /**
+   * Deleted from the grid but kept for review: shown in the Removed group
+   * under it, restorable, and never saved. Optional so drafts saved before
+   * it existed still load.
+   */
+  removed?: boolean;
 }
 
 /** What the server needs to tell a new row from one already recorded. */
