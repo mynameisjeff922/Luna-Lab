@@ -29,6 +29,9 @@ export default async function TransactionsPage({
     loadError = error instanceof Error ? error.message : "Failed to load transactions.";
   }
 
+  // Dropdown choices for both adding and editing.
+  const vocab = buildVocabulary(transactions);
+
   return (
     <div className="mx-auto flex h-screen max-w-[1440px] flex-col px-5 py-4 sm:px-7">
       <header className="mb-4 flex shrink-0 flex-wrap items-start justify-between gap-3">
@@ -40,9 +43,7 @@ export default async function TransactionsPage({
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <SyncTransactionsButton />
-          {!loadError && (
-            <AddTransactions vocab={buildVocabulary(transactions)} existing={recentForDuplicateCheck(transactions)} />
-          )}
+          {!loadError && <AddTransactions vocab={vocab} existing={recentForDuplicateCheck(transactions)} />}
         </div>
       </header>
 
@@ -57,23 +58,28 @@ export default async function TransactionsPage({
           </CardContent>
         </Card>
       ) : (
-        <TransactionsTable transactions={transactions} params={tableParams(await searchParams)} />
+        <TransactionsTable transactions={transactions} params={tableParams(await searchParams)} vocab={vocab} />
       )}
     </div>
   );
 }
 
-/** The table's filters from the URL, first value only; the table validates them. */
+/** The table's filters from the URL; the table validates them. */
 function tableParams(sp: Record<string, string | string[] | undefined>): TableParams {
   const one = (key: string) => {
     const v = sp[key];
     return Array.isArray(v) ? v[0] : v;
   };
+  // The multi-select filters repeat their key, one per chosen value.
+  const all = (key: string) => {
+    const v = sp[key];
+    return v === undefined ? undefined : Array.isArray(v) ? v : [v];
+  };
   return {
     q: one("q"),
-    type: one("type"),
-    category: one("category"),
-    asset: one("asset"),
+    type: all("type"),
+    category: all("category"),
+    asset: all("asset"),
     sort: one("sort"),
     dir: one("dir"),
   };

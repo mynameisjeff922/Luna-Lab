@@ -6,18 +6,17 @@ import type { Transaction } from "@/lib/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCurrencyPrecise } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { MultiSelect, multiMatches, type MultiValue } from "@/components/ui/multi-select";
 
 type FilterKey = "asset" | "category" | "subCategory" | "description";
 type SortKey = "date" | FilterKey | "amount";
 type SortDir = "asc" | "desc";
 
-const ALL = "__all__";
-
-const FILTERS: { key: FilterKey; allLabel: string }[] = [
-  { key: "asset", allLabel: "All assets" },
-  { key: "category", allLabel: "All categories" },
-  { key: "subCategory", allLabel: "All sub categories" },
-  { key: "description", allLabel: "All descriptions" },
+const FILTERS: { key: FilterKey; allLabel: string; noun: string }[] = [
+  { key: "asset", allLabel: "All assets", noun: "assets" },
+  { key: "category", allLabel: "All categories", noun: "categories" },
+  { key: "subCategory", allLabel: "All sub categories", noun: "sub categories" },
+  { key: "description", allLabel: "All descriptions", noun: "descriptions" },
 ];
 
 const COLUMNS: { key: SortKey; label: string; align?: "right" }[] = [
@@ -29,11 +28,12 @@ const COLUMNS: { key: SortKey; label: string; align?: "right" }[] = [
   { key: "amount", label: "Amount", align: "right" },
 ];
 
-const EMPTY_FILTERS: Record<FilterKey, string> = {
-  asset: ALL,
-  category: ALL,
-  subCategory: ALL,
-  description: ALL,
+/** Every filter at "everything" (`null`). */
+const EMPTY_FILTERS: Record<FilterKey, MultiValue> = {
+  asset: null,
+  category: null,
+  subCategory: null,
+  description: null,
 };
 
 function formatDate(date: Date | null, raw: string): string {
@@ -61,16 +61,16 @@ export function PeriodTransactionsTable({ transactions, kind, periodLabel }: Per
   const [sortDir, setSortDir] = useState<SortDir>("desc");
 
   const matches = (t: Transaction, skip?: FilterKey) =>
-    FILTERS.every(({ key }) => key === skip || filters[key] === ALL || t[key] === filters[key]);
+    FILTERS.every(({ key }) => key === skip || multiMatches(filters[key], t[key]));
 
   // Each dropdown offers what the *other* filters leave, so picking a category
   // narrows the sub categories and descriptions to ones that can still match.
-  // The current choice always stays listed, so it never vanishes from its own select.
+  // The current choices always stay listed, so they never vanish from their own list.
   const options = useMemo(() => {
     const result = {} as Record<FilterKey, string[]>;
     for (const { key } of FILTERS) {
       const values = new Set(transactions.filter((t) => matches(t, key)).map((t) => t[key]).filter(Boolean));
-      if (filters[key] !== ALL) values.add(filters[key]);
+      for (const v of filters[key] ?? []) values.add(v);
       result[key] = Array.from(values).sort((a, b) => a.localeCompare(b));
     }
     return result;
@@ -91,7 +91,7 @@ export function PeriodTransactionsTable({ transactions, kind, periodLabel }: Per
   }, [transactions, filters, sortKey, sortDir]);
 
   const total = rows.reduce((sum, t) => sum + Math.abs(t.amount), 0);
-  const filtered = FILTERS.some(({ key }) => filters[key] !== ALL);
+  const filtered = FILTERS.some(({ key }) => filters[key] !== null);
 
   const toggleSort = (key: SortKey) => {
     if (key === sortKey) {
@@ -124,26 +124,17 @@ export function PeriodTransactionsTable({ transactions, kind, periodLabel }: Per
       </CardHeader>
       <CardContent>
         <div className="mb-3 grid grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center">
-          {FILTERS.map(({ key, allLabel }) => (
-            <select
+          {FILTERS.map(({ key, allLabel, noun }) => (
+            <MultiSelect
               key={key}
+              className="min-w-0 md:w-[200px]"
+              buttonClassName="h-9"
               value={filters[key]}
-              onChange={(e) => setFilters((f) => ({ ...f, [key]: e.target.value }))}
-              aria-label={allLabel.replace("All ", "Filter by ")}
-              className={cn(
-                "h-9 min-w-0 rounded-xl border bg-[var(--surface-card)] px-3 text-sm outline-none transition-colors hover:border-[var(--border-hairline-strong)] focus:border-[var(--series-1)] md:max-w-[220px]",
-                filters[key] === ALL
-                  ? "border-[var(--border-hairline)] text-[var(--text-secondary)]"
-                  : "border-[var(--series-1)] text-[var(--text-primary)]",
-              )}
-            >
-              <option value={ALL}>{allLabel}</option>
-              {options[key].map((o) => (
-                <option key={o} value={o}>
-                  {o}
-                </option>
-              ))}
-            </select>
+              onChange={(value) => setFilters((f) => ({ ...f, [key]: value }))}
+              allLabel={allLabel}
+              noun={noun}
+              options={options[key]}
+            />
           ))}
           {filtered && (
             <button

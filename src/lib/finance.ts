@@ -48,29 +48,41 @@ function isTransactionType(value: string): value is TransactionType {
 }
 
 export function parseTransactions(rows: SheetCell[][]): Transaction[] {
-  return rows
-    .filter((row) => row.length > 0 && cellToString(row[3]))
-    .map((row): Transaction | null => {
-      const typeRaw = cellToString(row[3]);
-      if (!isTransactionType(typeRaw)) return null;
+  return parseTransactionRows(rows).map((r) => r.transaction);
+}
 
-      return {
-        index: cellToString(row[0]),
-        yearMonth: cellToString(row[1]),
-        rawDate: cellToString(row[2]),
-        date: parseDate(row[2]),
-        // Column K, "Paid Date". Blank means the same day as the purchase.
-        paidDate: parseDate(row[10]),
-        type: typeRaw,
-        asset: cellToString(row[4]),
-        category: cellToString(row[5]),
-        subCategory: cellToString(row[6]),
-        description: cellToString(row[7]),
-        amount: parseAmount(row[8]),
-        status: parseStatus(row[9]),
-      };
-    })
-    .filter((t): t is Transaction => t !== null);
+/**
+ * The same parse, keeping each transaction's row number in the Sheet — what
+ * an edit needs to write back to the right place. `rows` must start at row 2
+ * (the range `A2:K`); the API returns empty rows in the middle as `[]`, so an
+ * array index is always a row offset.
+ */
+export function parseTransactionRows(rows: SheetCell[][]): { sheetRow: number; transaction: Transaction }[] {
+  return rows.flatMap((row, i) => {
+    if (row.length === 0) return [];
+    const typeRaw = cellToString(row[3]);
+    if (!isTransactionType(typeRaw)) return [];
+    return [
+      {
+        sheetRow: i + 2,
+        transaction: {
+          index: cellToString(row[0]),
+          yearMonth: cellToString(row[1]),
+          rawDate: cellToString(row[2]),
+          date: parseDate(row[2]),
+          // Column K, "Paid Date". Blank means the same day as the purchase.
+          paidDate: parseDate(row[10]),
+          type: typeRaw,
+          asset: cellToString(row[4]),
+          category: cellToString(row[5]),
+          subCategory: cellToString(row[6]),
+          description: cellToString(row[7]),
+          amount: parseAmount(row[8]),
+          status: parseStatus(row[9]),
+        },
+      },
+    ];
+  });
 }
 
 /** Signed effect of a transaction on the balance of the asset it names. */

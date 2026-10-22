@@ -10,12 +10,16 @@ import {
   ArrowUpCircle,
   CheckCircle2,
   Circle,
+  Pencil,
   Search,
 } from "lucide-react";
 import type { Transaction, TransactionType } from "@/lib/types";
 import { formatCurrencyPrecise } from "@/lib/format";
 import { balanceDate } from "@/lib/finance";
 import { cn } from "@/lib/utils";
+import { MultiSelect, multiMatches, type MultiValue } from "@/components/ui/multi-select";
+import { rowFromTransaction, type EntryVocabulary } from "@/lib/transaction-entry";
+import { EditTransactions } from "@/components/transactions/edit-transactions";
 
 type SortKey =
   | "index"
@@ -93,30 +97,70 @@ function sortValue(t: Transaction, key: SortKey): number | string {
   }
 }
 
-const ALL = "__all__";
-
 const TYPES: TransactionType[] = ["Income", "Expense", "Transfer In", "Transfer Out"];
 const SORT_KEYS = new Set<string>(["yearMonth", ...COLUMNS.map((c) => c.key)]);
 const DEFAULT_SORT: SortKey = "date";
 const DEFAULT_DIR: SortDir = "desc";
 
-/** The table's query params, raw from the URL — validated here, not trusted. */
+/**
+ * The table's query params, raw from the URL — validated here, not trusted.
+ * The multi-select filters repeat their key (`?category=Food&category=Travel`);
+ * a key present with an empty value means "none selected".
+ */
 export interface TableParams {
   q?: string;
-  type?: string;
-  category?: string;
-  asset?: string;
+  type?: string[];
+  category?: string[];
+  asset?: string[];
   sort?: string;
   dir?: string;
+}
+
+/**
+ * A multi-select filter from the URL. Absent → everything; present but empty
+ * → nothing; otherwise the listed values that still exist. If none of them
+ * do (a renamed category), it falls back to everything rather than showing an
+ * empty table with no visible reason.
+ */
+function filterFromUrl(values: string[] | undefined, options: readonly string[]): MultiValue {
+  if (values === undefined) return null;
+  if (values.every((v) => v === "")) return [];
+  const valid = values.filter((v) => options.includes(v));
+  return valid.length === 0 || valid.length === options.length ? null : valid;
+}
+
+/** Write a multi-select filter back as repeated keys (nothing for "all", one empty key for "none"). */
+function filterToUrl(url: URL, key: string, value: MultiValue) {
+  url.searchParams.delete(key);
+  if (value === null) return;
+  if (value.length === 0) url.searchParams.append(key, "");
+  for (const v of value) url.searchParams.append(key, v);
 }
 
 export function TransactionsTable({
   transactions,
   params = {},
+  vocab,
 }: {
   transactions: Transaction[];
   params?: TableParams;
+  /** The edit grid's dropdown choices. Without it the table is read-only. */
+  vocab?: EntryVocabulary;
 }) {
+  // Ticked rows, for editing several at once. Held by object identity: a sync
+  // or save hands the table new objects, which clears the ticks with it.
+  const [selected, setSelected] = useState<Set<Transaction>>(new Set());
+  const [editing, setEditing] = useState<Transaction[] | null>(null);
+  useEffect(() => setSelected(new Set()), [transactions]);
+
+  const toggleRow = (t: Transaction) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(t)) next.delete(t);
+      else next.add(t);
+      return next;
+    });
+
   const categories = useMemo(
     () => Array.from(new Set(transactions.map((t) => t.category).filter(Boolean))).sort(),
     [transactions],
@@ -131,15 +175,9 @@ export function TransactionsTable({
   // anything — a renamed category — falls back to "All" rather than showing
   // an empty table with no visible reason.
   const [search, setSearch] = useState(params.q ?? "");
-  const [typeFilter, setTypeFilter] = useState<string>(
-    TYPES.includes(params.type as TransactionType) ? (params.type as string) : ALL,
-  );
-  const [categoryFilter, setCategoryFilter] = useState<string>(
-    params.category && categories.includes(params.category) ? params.category : ALL,
-  );
-  const [assetFilter, setAssetFilter] = useState<string>(
-    params.asset && assets.includes(params.asset) ? params.asset : ALL,
-  );
+  const [typeFilter, setTypeFilter] = useState<MultiValue>(() => filterFromUrl(params.type, TYPES));
+  const [categoryFilter, setCategoryFilter] = useState<MultiValue>(() => filterFromUrl(params.category, categories));
+  const [assetFilter, setAssetFilter] = useState<MultiValue>(() => filterFromUrl(params.asset, assets));
   const [sortKey, setSortKey] = useState<SortKey>(
     params.sort && SORT_KEYS.has(params.sort) ? (params.sort as SortKey) : DEFAULT_SORT,
   );
@@ -158,9 +196,9 @@ export function TransactionsTable({
       else url.searchParams.delete(key);
     };
     set("q", search.trim(), "");
-    set("type", typeFilter, ALL);
-    set("category", categoryFilter, ALL);
-    set("asset", assetFilter, ALL);
+    filterToUrl(url, "type", typeFilter);
+    filterToUrl(url, "category", categoryFilter);
+    filterToUrl(url, "asset", assetFilter);
     set("sort", sortKey, DEFAULT_SORT);
     set("dir", sortDir, DEFAULT_DIR);
     if (url.href !== window.location.href) window.history.replaceState(null, "", url);
@@ -169,9 +207,9 @@ export function TransactionsTable({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const rows = transactions.filter((t) => {
-      if (typeFilter !== ALL && t.type !== typeFilter) return false;
-      if (categoryFilter !== ALL && t.category !== categoryFilter) return false;
-      if (assetFilter !== ALL && t.asset !== assetFilter) return false;
+      if (!multiMatches(typeFilter, t.type)) return false;
+      if (!multiMatches(categoryFilter, t.category)) return false;
+      if (!multiMatches(assetFilter, t.asset)) return false;
       if (q) {
         const haystack = `${t.description} ${t.category} ${t.subCategory} ${t.asset} ${t.type} ${t.yearMonth}`.toLowerCase();
         if (!haystack.includes(q)) return false;
@@ -236,9 +274,28 @@ export function TransactionsTable({
             className="h-10 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] pl-9 pr-3 text-sm outline-none transition-colors placeholder:text-[var(--text-muted)] focus:border-[var(--series-1)]"
           />
         </div>
-        <FilterSelect value={typeFilter} onChange={setTypeFilter} allLabel="All Transactions" options={TYPES} />
-        <FilterSelect value={categoryFilter} onChange={setCategoryFilter} allLabel="All Categories" options={categories} />
-        <FilterSelect value={assetFilter} onChange={setAssetFilter} allLabel="All Assets" options={assets} />
+        <MultiSelect className="w-44" value={typeFilter} onChange={setTypeFilter} allLabel="All Transactions" noun="types" options={TYPES} />
+        <MultiSelect className="w-48" value={categoryFilter} onChange={setCategoryFilter} allLabel="All Categories" noun="categories" options={categories} />
+        <MultiSelect className="w-40" value={assetFilter} onChange={setAssetFilter} allLabel="All Assets" noun="assets" options={assets} />
+        {vocab && selected.size > 0 && (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setEditing(filtered.filter((t) => selected.has(t)))}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[var(--series-1)] px-3 text-sm font-semibold text-white"
+            >
+              <Pencil size={14} />
+              Edit {selected.size} selected
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelected(new Set())}
+              className="h-10 rounded-xl px-3 text-sm font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-card)]"
+            >
+              Clear
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Table — only this scrolls */}
@@ -246,6 +303,17 @@ export function TransactionsTable({
         <table className="w-full border-collapse text-sm">
           <thead className="sticky top-0 z-10">
             <tr className="bg-[var(--surface-card)] text-left text-xs uppercase tracking-wide text-[var(--text-muted)] shadow-[0_1px_0_var(--border-hairline)]">
+              {vocab && (
+                <th className="w-10 px-4 py-3.5">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all shown transactions"
+                    checked={filtered.length > 0 && filtered.every((t) => selected.has(t))}
+                    onChange={(e) => setSelected(e.target.checked ? new Set(filtered) : new Set())}
+                    className="h-4 w-4 accent-[var(--series-1)]"
+                  />
+                </th>
+              )}
               {COLUMNS.map((col) => {
                 const activeSort = sortKey === col.key;
                 const SortIcon = !activeSort ? ArrowDownUp : sortDir === "asc" ? ArrowUpWideNarrow : ArrowDownWideNarrow;
@@ -266,13 +334,31 @@ export function TransactionsTable({
                   </th>
                 );
               })}
+              {vocab && <th className="w-12 px-2 py-3.5" aria-label="Edit" />}
             </tr>
           </thead>
           <tbody>
             {filtered.map((t, i) => {
               const TypeIcon = TYPE_ICON[t.type];
               return (
-                <tr key={`${t.index}-${i}`} className="border-t border-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-page)]">
+                <tr
+                  key={`${t.index}-${i}`}
+                  className={cn(
+                    "group border-t border-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-page)]",
+                    selected.has(t) && "bg-blue-50/50",
+                  )}
+                >
+                  {vocab && (
+                    <td className="px-4 py-3">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select transaction ${t.index}`}
+                        checked={selected.has(t)}
+                        onChange={() => toggleRow(t)}
+                        className="h-4 w-4 accent-[var(--series-1)]"
+                      />
+                    </td>
+                  )}
                   <td className="whitespace-nowrap px-4 py-3 tabular-nums text-[var(--text-muted)]">{t.index}</td>
                   <td className="whitespace-nowrap px-4 py-3 tabular-nums text-[var(--text-secondary)]">{formatDate(t.date, t.rawDate)}</td>
                   <td className="whitespace-nowrap px-4 py-3 tabular-nums text-[var(--text-secondary)]">
@@ -312,12 +398,25 @@ export function TransactionsTable({
                       </span>
                     )}
                   </td>
+                  {vocab && (
+                    <td className="px-2 py-3 text-right">
+                      <button
+                        type="button"
+                        aria-label={`Edit transaction ${t.index}`}
+                        title="Edit"
+                        onClick={() => setEditing([t])}
+                        className="rounded-lg p-1.5 text-[var(--text-muted)] transition-colors hover:bg-white hover:text-[var(--series-1)] sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100"
+                      >
+                        <Pencil size={14} />
+                      </button>
+                    </td>
+                  )}
                 </tr>
               );
             })}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={COLUMNS.length} className="px-3 py-16 text-center text-sm text-[var(--text-muted)]">
+                <td colSpan={COLUMNS.length + (vocab ? 2 : 0)} className="px-3 py-16 text-center text-sm text-[var(--text-muted)]">
                   No transactions match your filters.
                 </td>
               </tr>
@@ -329,6 +428,9 @@ export function TransactionsTable({
       <p className="shrink-0 pb-1 text-center text-xs text-[var(--text-muted)]">
         Showing {filtered.length} of {transactions.length} transactions · All amounts in Philippine Peso (PHP)
       </p>
+      {vocab && editing && (
+        <EditTransactions initialRows={editing.map(rowFromTransaction)} vocab={vocab} onClose={() => setEditing(null)} />
+      )}
     </div>
   );
 }
@@ -360,33 +462,5 @@ function StatTile({
       <p className={cn("amount mt-1.5 text-lg font-bold tabular-nums", toneCls[tone])}>{display}</p>
       <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{count} transaction{count === 1 ? "" : "s"}</p>
     </div>
-  );
-}
-
-function FilterSelect({
-  value,
-  onChange,
-  allLabel,
-  options,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  allLabel: string;
-  options: string[];
-}) {
-  return (
-    <select
-      aria-label={allLabel}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className="h-10 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 text-sm text-[var(--text-secondary)] outline-none transition-colors hover:border-[var(--border-hairline-strong)] focus:border-[var(--series-1)]"
-    >
-      <option value={ALL}>{allLabel}</option>
-      {options.map((o) => (
-        <option key={o} value={o}>
-          {o}
-        </option>
-      ))}
-    </select>
   );
 }
