@@ -1,17 +1,15 @@
 "use client";
 
-import { Fragment, useId, useMemo, useState, type KeyboardEvent } from "react";
-import { AlertTriangle, Copy, Scissors, Trash2 } from "lucide-react";
+import { useId, useMemo, useState, type KeyboardEvent } from "react";
+import { AlertTriangle, Copy, Trash2 } from "lucide-react";
 import type { TransactionType } from "@/lib/types";
 import {
   TRANSACTION_TYPES,
-  addMonths,
   blankRow,
   findPossibleDuplicate,
   newKey,
   parseAmountText,
   rowProblems,
-  splitInstallments,
   type EntryRow,
   type EntryVocabulary,
   type ExistingTransaction,
@@ -49,7 +47,6 @@ function shortDate(iso: string): string {
 export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: EntryGridProps) {
   const listId = useId();
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [splitting, setSplitting] = useState<string | null>(null);
 
   const allCategories = useMemo(
     () => Array.from(new Set(TRANSACTION_TYPES.flatMap((t) => vocab.categories[t]))),
@@ -90,12 +87,6 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
 
   const duplicateRows = (keys: Set<string>) => {
     onChange((prev) => prev.flatMap((r) => (keys.has(r.key) ? [r, { ...r, key: newKey() }] : [r])));
-  };
-
-  const split = (key: string, count: number, firstPaid: string) => {
-    onChange((prev) => prev.flatMap((r) => (r.key === key ? splitInstallments(r, count, firstPaid) : [r])));
-    setSplitting(null);
-    setSelected(new Set());
   };
 
   /**
@@ -168,7 +159,7 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
               <th className="w-[120px] px-1.5 py-2.5 font-medium">Account</th>
               <th className="w-[150px] px-1.5 py-2.5 font-medium">Category</th>
               <th className="w-[150px] px-1.5 py-2.5 font-medium">Sub category</th>
-              <th className="w-[100px] px-1.5 py-2.5" aria-label="Row actions" />
+              <th className="w-[76px] px-1.5 py-2.5" aria-label="Row actions" />
             </tr>
           </thead>
           <tbody>
@@ -185,10 +176,11 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
               const dup = duplicates.get(row.key);
               const subIndex = subListIndex.get(row.category);
               return (
-                <Fragment key={row.key}>
                   <tr
+                    key={row.key}
                     className={cn(
                       "border-t border-[var(--border-hairline)] align-top",
+                      row.source?.notExpense && "bg-amber-50/70",
                       selected.has(row.key) && "bg-blue-50/50",
                     )}
                   >
@@ -331,13 +323,6 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
                     </td>
                     <td className="px-1.5 py-2">
                       <div className="flex items-center justify-end gap-0.5 pt-0.5">
-                        <IconButton
-                          label={`Split row ${n} into installments`}
-                          onClick={() => setSplitting(splitting === row.key ? null : row.key)}
-                          active={splitting === row.key}
-                        >
-                          <Scissors size={14} />
-                        </IconButton>
                         <IconButton label={`Duplicate row ${n}`} onClick={() => duplicateRows(new Set([row.key]))}>
                           <Copy size={14} />
                         </IconButton>
@@ -347,15 +332,6 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
                       </div>
                     </td>
                   </tr>
-                  {splitting === row.key && (
-                    <tr className="bg-[var(--surface-page)]">
-                      <td />
-                      <td colSpan={9} className="px-1.5 pb-3 pt-1">
-                        <SplitForm row={row} onSplit={(count, first) => split(row.key, count, first)} onCancel={() => setSplitting(null)} />
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
               );
             })}
           </tbody>
@@ -370,18 +346,16 @@ function RowNotes({ row, duplicate }: { row: EntryRow; duplicate: ExistingTransa
   const source = row.source;
   const notes: string[] = [];
   if (source?.foreign) notes.push(source.foreign);
-  if (source?.installment) {
-    notes.push(
-      source.installment.startsWith("00/")
-        ? "Installment conversion — reverses the original charge"
-        : `Installment ${source.installment}`,
-    );
-  }
+  // "00/03" already explains itself through `notExpense`.
+  if (source?.installment && !source.installment.startsWith("00/")) notes.push(`Installment ${source.installment}`);
   if (!source && !duplicate) return null;
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1 text-[11px] leading-4 text-[var(--text-muted)]">
-      {source?.credit && (
-        <span className="rounded bg-emerald-50 px-1.5 font-semibold text-emerald-700">Credit / payment</span>
+      {source?.notExpense && (
+        <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 font-semibold text-amber-800">
+          <AlertTriangle size={11} />
+          Not an expense? {source.notExpense}
+        </span>
       )}
       {notes.map((note) => (
         <span key={note}>{note}</span>
@@ -393,65 +367,6 @@ function RowNotes({ row, duplicate }: { row: EntryRow; duplicate: ExistingTransa
           {formatCurrencyPrecise(duplicate.amount)}
         </span>
       )}
-    </div>
-  );
-}
-
-function SplitForm({
-  row,
-  onSplit,
-  onCancel,
-}: {
-  row: EntryRow;
-  onSplit: (count: number, firstPaid: string) => void;
-  onCancel: () => void;
-}) {
-  const total = parseAmountText(row.amount);
-  const defaultFirst = row.paidDate || (row.date ? addMonths(row.date, 1) : "");
-  const [count, setCount] = useState(3);
-  const [firstPaid, setFirstPaid] = useState(defaultFirst);
-  const each = total > 0 && count >= 2 ? Math.floor((total * 100) / count) / 100 : null;
-  const ready = each !== null && Boolean(firstPaid) && count <= 60;
-
-  return (
-    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-white px-3 py-2.5 text-sm text-[var(--text-secondary)]">
-      <span>
-        Split <strong className="text-[var(--text-primary)]">{total > 0 ? formatCurrencyPrecise(total) : "this row"}</strong> into
-      </span>
-      <input
-        type="number"
-        min={2}
-        max={60}
-        aria-label="Number of monthly payments"
-        value={count}
-        onChange={(e) => setCount(Math.max(0, Math.floor(Number(e.target.value))))}
-        className={cn(cell, ok, "w-16")}
-      />
-      <span>monthly payments, first paid</span>
-      <input
-        type="date"
-        aria-label="First payment date"
-        value={firstPaid}
-        onChange={(e) => setFirstPaid(e.target.value)}
-        className={cn(cell, ok, "w-[148px]")}
-      />
-      {each !== null && <span className="text-[var(--text-muted)]">≈ {formatCurrencyPrecise(each)} each</span>}
-      <span className="basis-full text-xs text-[var(--text-muted)] sm:basis-auto">
-        All keep the purchase date, so the full amount counts as that month&apos;s spending.
-      </span>
-      <div className="ml-auto flex gap-2">
-        <button type="button" onClick={onCancel} className="rounded-lg px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--surface-page)]">
-          Cancel
-        </button>
-        <button
-          type="button"
-          disabled={!ready}
-          onClick={() => onSplit(count, firstPaid)}
-          className="rounded-lg bg-[var(--series-1)] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-        >
-          Split
-        </button>
-      </div>
     </div>
   );
 }
@@ -570,13 +485,11 @@ function IconButton({
   onClick,
   children,
   danger,
-  active,
 }: {
   label: string;
   onClick: () => void;
   children: React.ReactNode;
   danger?: boolean;
-  active?: boolean;
 }) {
   return (
     <button
@@ -587,7 +500,6 @@ function IconButton({
       className={cn(
         "flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--surface-page)]",
         danger ? "hover:text-[var(--status-critical)]" : "hover:text-[var(--series-1)]",
-        active && "bg-blue-50 text-[var(--series-1)]",
       )}
     >
       {children}

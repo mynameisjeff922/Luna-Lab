@@ -67,10 +67,22 @@ export function blankRow(defaults: Partial<EntryRow> = {}): EntryRow {
   };
 }
 
-/** A statement line as a row: only what the statement says — date, description, amount. */
-export function rowFromStatement(line: StatementLine): EntryRow {
+/** The account card bills are paid from, so a statement's rows start on it. */
+export const STATEMENT_ACCOUNT = "RCBC";
+
+/**
+ * A statement line as a row: the statement's date, description and amount,
+ * plus the usual case filled in — an Expense, paid from RCBC on the
+ * statement's paid date. Lines that probably aren't expenses (payments,
+ * refunds, installment conversions) are prefilled the same way and flagged
+ * through `source.notExpense`, so you review them rather than lose them.
+ */
+export function rowFromStatement(line: StatementLine, paidDate = ""): EntryRow {
   return blankRow({
     date: line.date,
+    paidDate,
+    type: "Expense",
+    asset: STATEMENT_ACCOUNT,
     description: line.description,
     amount: line.amount.toFixed(2),
     source: line,
@@ -82,37 +94,6 @@ export function parseAmountText(text: string): number {
   const cleaned = text.replace(/[₱,\s]/g, "");
   if (!/^\d*\.?\d+$/.test(cleaned)) return NaN;
   return Number(cleaned);
-}
-
-/** "yyyy-mm-dd" plus `months`, the day clamped to the target month (Jan 31 + 1 → Feb 28). */
-export function addMonths(iso: string, months: number): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  const first = new Date(y, m - 1 + months, 1);
-  const lastDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  const date = new Date(first.getFullYear(), first.getMonth(), Math.min(d, lastDay));
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
-/**
- * One purchase as `count` monthly payments. Every part keeps the purchase
- * date — so the whole amount is that month's spending — and gets its own paid
- * date a month apart, so each balance drops only when that payment is made.
- * Amounts are split to the centavo; the last part takes the rounding, so the
- * parts always add back up to the original.
- */
-export function splitInstallments(row: EntryRow, count: number, firstPaid: string): EntryRow[] {
-  const total = parseAmountText(row.amount);
-  if (!(total > 0) || count < 2 || !firstPaid) return [row];
-  const cents = Math.round(total * 100);
-  const each = Math.floor(cents / count);
-  const base = row.description.trim();
-  return Array.from({ length: count }, (_, i) => ({
-    ...row,
-    key: newKey(),
-    paidDate: addMonths(firstPaid, i),
-    amount: ((i === count - 1 ? cents - each * (count - 1) : each) / 100).toFixed(2),
-    description: base ? `${base} (${i + 1}/${count})` : `Installment ${i + 1}/${count}`,
-  }));
 }
 
 export type RowField = "date" | "paidDate" | "type" | "asset" | "amount";
