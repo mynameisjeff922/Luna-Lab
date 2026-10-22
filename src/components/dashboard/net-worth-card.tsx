@@ -6,6 +6,8 @@ interface NetWorthCardProps {
   netWorth: number;
   changePct: number | null;
   prevMonthLabel: string;
+  /** Spent but not yet paid (future paid dates) — left out of `netWorth`. 0 hides the line. */
+  scheduled?: number;
 }
 
 function ChipGraphic() {
@@ -19,7 +21,7 @@ function ChipGraphic() {
   );
 }
 
-export function NetWorthCard({ netWorth, changePct, prevMonthLabel }: NetWorthCardProps) {
+export function NetWorthCard({ netWorth, changePct, prevMonthLabel, scheduled = 0 }: NetWorthCardProps) {
   const up = changePct != null && changePct >= 0;
 
   return (
@@ -43,7 +45,15 @@ export function NetWorthCard({ netWorth, changePct, prevMonthLabel }: NetWorthCa
           <p className="amount text-[32px] font-semibold leading-tight tracking-tight">{formatCurrency(netWorth)}</p>
           <PrivacyToggle />
         </div>
-        <p className="mt-1 text-xs text-white/60">Across all assets</p>
+        <p className="mt-1 text-xs text-white/60">
+          Across all assets
+          {scheduled > 0 && (
+            <>
+              {" · "}
+              <span className="amount">{formatCurrency(scheduled)}</span> still to pay
+            </>
+          )}
+        </p>
       </div>
 
       <div className="relative mt-4 flex items-end justify-between">

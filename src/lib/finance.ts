@@ -1,5 +1,6 @@
 import type { SheetCell } from "@/lib/sheets";
 import type { Transaction, TransactionType } from "@/lib/types";
+import { todayInAppZone } from "@/lib/tasks";
 
 const TRANSACTION_TYPES: TransactionType[] = ["Income", "Expense", "Transfer In", "Transfer Out"];
 
@@ -58,6 +59,8 @@ export function parseTransactions(rows: SheetCell[][]): Transaction[] {
         yearMonth: cellToString(row[1]),
         rawDate: cellToString(row[2]),
         date: parseDate(row[2]),
+        // Column K, "Paid Date". Blank means the same day as the purchase.
+        paidDate: parseDate(row[10]),
         type: typeRaw,
         asset: cellToString(row[4]),
         category: cellToString(row[5]),
@@ -82,13 +85,41 @@ function signedAmount(t: Transaction): number {
   }
 }
 
+/**
+ * The day a transaction moves its account's balance: when it was paid, or,
+ * with no paid date, when it happened.
+ *
+ * Two dates, two questions. Spending ("what did I buy in September?") buckets
+ * on `date`, the purchase; balances ("what was in RCBC at the end of
+ * September?") bucket on this. A card purchase paid next month, or converted
+ * into three installments, is one month's spending and several months' payments.
+ */
+export function balanceDate(t: Transaction): Date | null {
+  return t.paidDate ?? t.date;
+}
+
+/**
+ * Whether a transaction has reached its account by the end of the Manila day
+ * `today`. Undated rows always count, as they always have; a payment dated
+ * later than today (the next installments) doesn't count until that day comes.
+ */
+function hasSettled(t: Transaction, today: Date): boolean {
+  const d = balanceDate(t);
+  return d === null || d <= today;
+}
+
+/** Settled by the end of `date` — the "as of" figures. Undated rows can't be placed in time, so they're left out. */
+function settledBy(t: Transaction, date: Date): boolean {
+  const d = balanceDate(t);
+  return d !== null && d <= date;
+}
+
 export interface AssetBalance {
   asset: string;
   balance: number;
 }
 
-/** Asset balances, computed dynamically from full transaction history. */
-export function getAssetBalances(transactions: Transaction[]): AssetBalance[] {
+function sumByAsset(transactions: Transaction[]): AssetBalance[] {
   const balances = new Map<string, number>();
   for (const t of transactions) {
     if (!t.asset) continue;
@@ -99,16 +130,33 @@ export function getAssetBalances(transactions: Transaction[]): AssetBalance[] {
     .sort((a, b) => b.balance - a.balance);
 }
 
+/** Asset balances today: everything paid so far, from the full transaction history. */
+export function getAssetBalances(transactions: Transaction[], today = todayInAppZone()): AssetBalance[] {
+  return sumByAsset(transactions.filter((t) => hasSettled(t, today)));
+}
+
 /**
  * Asset balances at the end of `date` — the time-lapse's homes. Undated rows
  * are left out, as getNetWorthAsOf does, since they can't be placed in time.
  */
 export function getAssetBalancesAsOf(transactions: Transaction[], date: Date): AssetBalance[] {
-  return getAssetBalances(transactions.filter((t) => t.date !== null && t.date <= date));
+  return sumByAsset(transactions.filter((t) => settledBy(t, date)));
 }
 
-export function getNetWorth(transactions: Transaction[]): number {
-  return transactions.reduce((sum, t) => sum + signedAmount(t), 0);
+/** Net worth today: everything paid so far. */
+export function getNetWorth(transactions: Transaction[], today = todayInAppZone()): number {
+  return transactions.filter((t) => hasSettled(t, today)).reduce((sum, t) => sum + signedAmount(t), 0);
+}
+
+/**
+ * Money already spent but not yet paid — the installments and card bills
+ * whose paid date is still ahead. Today's net worth leaves it out (the money
+ * is still in the account), so it is shown beside it instead.
+ */
+export function getScheduledPayments(transactions: Transaction[], today = todayInAppZone()): number {
+  return transactions
+    .filter((t) => !hasSettled(t, today))
+    .reduce((sum, t) => sum - signedAmount(t), 0);
 }
 
 function isSameMonth(date: Date | null, reference: Date): boolean {
@@ -236,10 +284,15 @@ export function monthLabel(year: number, monthIndex: number): string {
   return new Date(year, monthIndex, 1).toLocaleDateString("en-US", { month: "short", year: "numeric" });
 }
 
-/** Cumulative net worth at each month's end, from the first transaction month to now. */
+/**
+ * Cumulative net worth at each month's end, from the first transaction month
+ * to now. Placed by paid date (`balanceDate`), so each point is what the
+ * accounts actually held.
+ */
 export function getNetWorthOverTime(transactions: Transaction[], reference = new Date()): NetWorthPoint[] {
   const dated = transactions
-    .filter((t): t is Transaction & { date: Date } => t.date !== null)
+    .map((t) => ({ t, date: balanceDate(t) }))
+    .filter((d): d is { t: Transaction; date: Date } => d.date !== null)
     .sort((a, b) => a.date.getTime() - b.date.getTime());
 
   if (dated.length === 0) return [];
@@ -257,7 +310,7 @@ export function getNetWorthOverTime(transactions: Transaction[], reference = new
   while (year < endYear || (year === endYear && month <= endMonth)) {
     const monthEnd = new Date(year, month + 1, 0, 23, 59, 59, 999);
     while (i < dated.length && dated[i].date <= monthEnd) {
-      running += signedAmount(dated[i]);
+      running += signedAmount(dated[i].t);
       i++;
     }
     points.push({ label: monthLabel(year, month), netWorth: running });
@@ -295,10 +348,10 @@ export function withNetWorthGoal(points: NetWorthPoint[]): NetWorthPoint[] {
   });
 }
 
-/** Net worth as of a given moment (inclusive). Undated transactions are excluded. */
+/** Net worth as of a given moment (inclusive), by paid date. Undated transactions are excluded. */
 export function getNetWorthAsOf(transactions: Transaction[], date: Date): number {
   return transactions
-    .filter((t) => t.date !== null && t.date <= date)
+    .filter((t) => settledBy(t, date))
     .reduce((sum, t) => sum + signedAmount(t), 0);
 }
 
