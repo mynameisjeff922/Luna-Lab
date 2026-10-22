@@ -258,7 +258,7 @@ export function AddTransactions({ vocab, existing }: AddTransactionsProps) {
                   )}
                   {!error && incomplete.length > 0 && (
                     <span className="mr-auto text-xs text-[var(--text-muted)]">
-                      {incomplete.length} of {filled.length} still need a date, type, account or amount
+                      {incomplete.length} of {filled.length} aren&apos;t ready — every row needs a date, type, account and amount, and income and expenses a category and sub category
                     </span>
                   )}
                   <button
