@@ -1,5 +1,6 @@
 import type { Transaction, TransactionType } from "@/lib/types";
 import type { StatementLine } from "@/lib/statement-parser";
+import { snapshotOf, type TransactionSnapshot } from "@/lib/transactions-edit";
 
 /**
  * The Add transactions grid — rows typed in by hand or read off a statement,
@@ -33,6 +34,8 @@ export interface EntryRow {
    * it existed still load.
    */
   removed?: boolean;
+  /** When editing an existing transaction: its values before the edit, which name its Sheet row. */
+  original?: TransactionSnapshot;
 }
 
 /** What the server needs to tell a new row from one already recorded. */
@@ -101,6 +104,39 @@ export function rowFromStatement(line: StatementLine, paidDate = ""): EntryRow {
     amount: line.amount.toFixed(2),
     source: line,
   });
+}
+
+/** An existing transaction as a row to edit, remembering what it was. */
+export function rowFromTransaction(t: Transaction): EntryRow {
+  const original = snapshotOf(t);
+  return blankRow({
+    date: original.date ?? "",
+    paidDate: original.paidDate ?? "",
+    type: t.type,
+    asset: t.asset,
+    category: t.category,
+    subCategory: t.subCategory,
+    description: t.description,
+    amount: original.amount.toFixed(2),
+    original,
+  });
+}
+
+/** Whether an edited row differs from what it was. Rows being added always count. */
+export function isChanged(row: EntryRow): boolean {
+  const o = row.original;
+  if (!o) return true;
+  const amount = parseAmountText(row.amount);
+  return (
+    row.date !== (o.date ?? "") ||
+    (row.paidDate || null) !== o.paidDate ||
+    row.type !== o.type ||
+    row.asset.trim() !== o.asset.trim() ||
+    row.category.trim() !== o.category.trim() ||
+    row.subCategory.trim() !== o.subCategory.trim() ||
+    row.description.trim() !== o.description.trim() ||
+    !(Math.abs(amount - o.amount) < 0.006)
+  );
 }
 
 /** "1,234.50" → 1234.5; NaN for anything that isn't a plain amount. */
