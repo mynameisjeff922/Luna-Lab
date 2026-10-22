@@ -14,12 +14,14 @@ import {
 } from "lucide-react";
 import type { Transaction, TransactionType } from "@/lib/types";
 import { formatCurrencyPrecise } from "@/lib/format";
+import { balanceDate } from "@/lib/finance";
 import { cn } from "@/lib/utils";
 
 type SortKey =
   | "index"
   | "yearMonth"
   | "date"
+  | "paidDate"
   | "type"
   | "asset"
   | "category"
@@ -33,6 +35,7 @@ type SortDir = "asc" | "desc";
 const COLUMNS: { key: SortKey; label: string; align?: "right" | "center"; className?: string }[] = [
   { key: "index", label: "#" },
   { key: "date", label: "Date" },
+  { key: "paidDate", label: "Paid" },
   { key: "type", label: "Transaction" },
   { key: "asset", label: "Assets" },
   { key: "category", label: "Category" },
@@ -76,6 +79,11 @@ function sortValue(t: Transaction, key: SortKey): number | string {
       return Number(t.index) || 0;
     case "date":
       return t.date ? t.date.getTime() : -Infinity;
+    case "paidDate": {
+      // Unpaid-later rows sort by the day they hit the account, same as balances do.
+      const d = balanceDate(t);
+      return d ? d.getTime() : -Infinity;
+    }
     case "amount":
       return Math.abs(t.amount);
     case "status":
@@ -267,6 +275,15 @@ export function TransactionsTable({
                 <tr key={`${t.index}-${i}`} className="border-t border-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-page)]">
                   <td className="whitespace-nowrap px-4 py-3 tabular-nums text-[var(--text-muted)]">{t.index}</td>
                   <td className="whitespace-nowrap px-4 py-3 tabular-nums text-[var(--text-secondary)]">{formatDate(t.date, t.rawDate)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 tabular-nums text-[var(--text-secondary)]">
+                    {t.paidDate && t.date?.getTime() !== t.paidDate.getTime() ? (
+                      formatDate(t.paidDate, "")
+                    ) : (
+                      <span className="text-[var(--text-muted)]" title="Paid the same day">
+                        —
+                      </span>
+                    )}
+                  </td>
                   <td className="whitespace-nowrap px-4 py-3">
                     <span className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium", TYPE_PILL[t.type])}>
                       <TypeIcon size={11} />

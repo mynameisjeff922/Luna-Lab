@@ -11,6 +11,7 @@ import {
   getNetWorth,
   getNetWorthAsOf,
   getNetWorthOverTime,
+  getScheduledPayments,
   pctChange,
   withNetWorthGoal,
 } from "@/lib/finance";
@@ -85,6 +86,8 @@ export default async function DashboardPage({
 
   const netWorth = isCurrentMonth ? getNetWorth(transactions) : getNetWorthAsOf(transactions, endOfSelectedMonth);
   const netWorthPrev = getNetWorthAsOf(transactions, endOfPrevMonth);
+  // Installments and card bills not yet paid; only meaningful for "now".
+  const scheduledPayments = isCurrentMonth ? getScheduledPayments(transactions) : 0;
   const netWorthChange = pctChange(netWorth, netWorthPrev);
 
   const monthlyIncome = getMonthlyIncome(transactions, reference);
@@ -138,7 +141,12 @@ export default async function DashboardPage({
 
       <div className="flex flex-col gap-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-[1.25fr_1fr_1fr_1fr]">
-          <NetWorthCard netWorth={netWorth} changePct={netWorthChange} prevMonthLabel={prevMonthLabel} />
+          <NetWorthCard
+            netWorth={netWorth}
+            changePct={netWorthChange}
+            prevMonthLabel={prevMonthLabel}
+            scheduled={scheduledPayments}
+          />
           <StatCard
             label="This month's income"
             value={formatCurrency(monthlyIncome)}
