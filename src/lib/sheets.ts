@@ -249,3 +249,53 @@ export async function writeTransactionsToSheet(
 
   return { firstRow, lastRow };
 }
+
+/** Where each editable field lives in the Income Expense tab. Status (J) is never edited. */
+const EDIT_COLUMNS = {
+  date: "C",
+  type: "D",
+  asset: "E",
+  category: "F",
+  subCategory: "G",
+  description: "H",
+  amount: "I",
+  paidDate: "K",
+} as const satisfies Record<keyof SheetTransaction, string>;
+
+export type SheetCellEdit = {
+  [K in keyof SheetTransaction]: { row: number; field: K; value: SheetTransaction[K] };
+}[keyof SheetTransaction];
+
+/**
+ * Write individual cells of existing rows — only the ones an edit changed, so
+ * a formula in a cell you didn't touch (an amount typed as `=94195+22312.96`)
+ * survives. One request for the lot. Not retried, like every write here.
+ */
+export async function updateTransactionCells(edits: SheetCellEdit[]): Promise<void> {
+  if (edits.length === 0) return;
+  const spreadsheetId = getSpreadsheetId();
+  const sheets = google.sheets({ version: "v4", auth: getAuth(WRITE_SCOPES) });
+
+  const data = edits.map((e) => {
+    let value: string | number;
+    switch (e.field) {
+      case "date":
+        value = sheetDate(e.value);
+        break;
+      case "paidDate":
+        value = e.value ? sheetDate(e.value) : "";
+        break;
+      case "amount":
+        value = e.value;
+        break;
+      default:
+        value = sheetText(e.value);
+    }
+    return { range: `'${TAB}'!${EDIT_COLUMNS[e.field]}${e.row}`, values: [[value]] };
+  });
+
+  await sheets.spreadsheets.values.batchUpdate(
+    { spreadsheetId, requestBody: { valueInputOption: "USER_ENTERED", data } },
+    { timeout: WRITE_TIMEOUT_MS, retry: false },
+  );
+}

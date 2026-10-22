@@ -7,6 +7,7 @@ import {
   TRANSACTION_TYPES,
   blankRow,
   findPossibleDuplicate,
+  isChanged,
   isEmptyRow,
   newKey,
   parseAmountText,
@@ -34,6 +35,13 @@ interface EntryGridProps {
   existing: ExistingTransaction[];
   /** Outline the cells a row still needs — turned on by the first save attempt. */
   showProblems: boolean;
+  /**
+   * "edit" works on rows that already exist: no Duplicate (a copy would name
+   * the same Sheet row twice), no new row on Enter, no "possibly recorded"
+   * hint (every row would match itself), and removing a row means leaving it
+   * unchanged. Defaults to "add".
+   */
+  mode?: "add" | "edit";
 }
 
 const cell =
@@ -46,15 +54,16 @@ function shortDate(iso: string): string {
   return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: EntryGridProps) {
+export function EntryGrid({ rows, onChange, vocab, existing, showProblems, mode = "add" }: EntryGridProps) {
+  const editing = mode === "edit";
   const listId = useId();
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const allCategories = vocab.allCategories;
 
   const duplicates = useMemo(
-    () => new Map(rows.map((r) => [r.key, findPossibleDuplicate(r, existing)])),
-    [rows, existing],
+    () => new Map(rows.map((r) => [r.key, editing ? null : findPossibleDuplicate(r, existing)])),
+    [rows, existing, editing],
   );
 
   // The grid shows the live rows; deleted ones wait in the Removed group below.
@@ -110,7 +119,7 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter") return;
     const step = e.key === "ArrowUp" ? -1 : 1;
     const target = index + step;
-    if (e.key === "Enter" && target === active.length) {
+    if (e.key === "Enter" && target === active.length && !editing) {
       // Enter on the last row starts a new one, carrying the date and account over.
       e.preventDefault();
       const last = active[index];
@@ -142,7 +151,7 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
           vocab={vocab}
           allCategories={allCategories}
           onSet={updateSelected}
-          onDuplicate={() => duplicateRows(selected)}
+          onDuplicate={editing ? undefined : () => duplicateRows(selected)}
           onDelete={() => removeRows(selected)}
           onClear={() => setSelected(new Set())}
         />
@@ -312,10 +321,12 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
                     </td>
                     <td className="px-1.5 py-2">
                       <div className="flex items-center justify-end gap-0.5 pt-0.5">
-                        <IconButton label={`Duplicate row ${n}`} onClick={() => duplicateRows(new Set([row.key]))}>
-                          <Copy size={14} />
-                        </IconButton>
-                        <IconButton label={`Delete row ${n}`} onClick={() => removeRows(new Set([row.key]))} danger>
+                        {!editing && (
+                          <IconButton label={`Duplicate row ${n}`} onClick={() => duplicateRows(new Set([row.key]))}>
+                            <Copy size={14} />
+                          </IconButton>
+                        )}
+                        <IconButton label={editing ? `Leave row ${n} unchanged` : `Delete row ${n}`} onClick={() => removeRows(new Set([row.key]))} danger>
                           <Trash2 size={14} />
                         </IconButton>
                       </div>
@@ -333,6 +344,7 @@ export function EntryGrid({ rows, onChange, vocab, existing, showProblems }: Ent
           onRestore={(key) => restoreRows(new Set([key]))}
           onRestoreAll={() => restoreRows(new Set(removed.map((r) => r.key)))}
           onEmpty={emptyRemoved}
+          note={editing ? "Left as they are in the Sheet. Restore any you still want to change." : undefined}
         />
       )}
     </div>
@@ -348,11 +360,13 @@ function RemovedGroup({
   onRestore,
   onRestoreAll,
   onEmpty,
+  note = "Not saved. Restore any you still want.",
 }: {
   rows: EntryRow[];
   onRestore: (key: string) => void;
   onRestoreAll: () => void;
   onEmpty: () => void;
+  note?: string;
 }) {
   const [open, setOpen] = useState(true);
   return (
@@ -367,7 +381,7 @@ function RemovedGroup({
           <ChevronDown size={14} className={cn("transition-transform", !open && "-rotate-90")} />
           Removed · {rows.length}
         </button>
-        <span className="text-[var(--text-muted)]">Not saved. Restore any you still want.</span>
+        <span className="text-[var(--text-muted)]">{note}</span>
         <div className="ml-auto flex items-center gap-1">
           <button type="button" onClick={onRestoreAll} className="rounded-lg px-2.5 py-1 font-semibold text-[var(--series-1)] hover:bg-white">
             Restore all
@@ -425,9 +439,11 @@ function RowNotes({ row, duplicate }: { row: EntryRow; duplicate: ExistingTransa
   if (source?.foreign) notes.push(source.foreign);
   // "00/03" already explains itself through `notExpense`.
   if (source?.installment && !source.installment.startsWith("00/")) notes.push(`Installment ${source.installment}`);
-  if (!source && !duplicate) return null;
+  const edited = row.original !== undefined && isChanged(row);
+  if (!source && !duplicate && !edited) return null;
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1 text-[11px] leading-4 text-[var(--text-muted)]">
+      {edited && <span className="rounded bg-blue-50 px-1.5 font-semibold text-[var(--series-1)]">Edited</span>}
       {source?.notExpense && (
         <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 font-semibold text-amber-800">
           <AlertTriangle size={11} />
@@ -461,7 +477,8 @@ function BulkBar({
   vocab: EntryVocabulary;
   allCategories: string[];
   onSet: (patch: Partial<EntryRow>) => void;
-  onDuplicate: () => void;
+  /** Absent when editing existing rows, which can't be duplicated. */
+  onDuplicate?: () => void;
   onDelete: () => void;
   onClear: () => void;
 }) {
@@ -542,9 +559,11 @@ function BulkBar({
         />
       </label>
       <div className="ml-auto flex items-center gap-1">
-        <button type="button" onClick={onDuplicate} className="rounded-lg px-2.5 py-1.5 font-semibold hover:bg-white">
-          Duplicate
-        </button>
+        {onDuplicate && (
+          <button type="button" onClick={onDuplicate} className="rounded-lg px-2.5 py-1.5 font-semibold hover:bg-white">
+            Duplicate
+          </button>
+        )}
         <button type="button" onClick={onDelete} className="rounded-lg px-2.5 py-1.5 font-semibold text-[var(--status-critical)] hover:bg-white">
           Delete
         </button>

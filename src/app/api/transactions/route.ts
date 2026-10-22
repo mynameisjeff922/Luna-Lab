@@ -1,11 +1,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isoDate, readBody } from "@/lib/validate";
-import { writeTransactionsToSheet } from "@/lib/sheets";
+import { fetchIncomeExpenseRowsUncached, updateTransactionCells, writeTransactionsToSheet } from "@/lib/sheets";
+import { parseTransactionRows } from "@/lib/finance";
+import { planEdits } from "@/lib/transactions-edit";
 import { syncTransactionsFromSheet } from "@/lib/transactions-sync";
 import { logError } from "@/lib/log";
 
 /**
+ * POST saves new transactions; PATCH edits existing ones (below).
+ *
  * Save new transactions — typed into the Add transactions grid, or read off a
  * bank statement there. They are written into the Google Sheet, the same rows
  * you'd otherwise type them into, and then the usual sync replaces the
@@ -77,6 +81,84 @@ export async function POST(req: Request) {
     written: rows.length,
     firstRow: written.firstRow,
     lastRow: written.lastRow,
+    synced: sync.ok,
+    syncError: sync.ok ? null : sync.error,
+  });
+}
+
+/**
+ * The row an edit names — what the app showed before the edit. Lenient where
+ * history is: old rows can be undated or uncategorised, and must still be
+ * findable so they can be fixed.
+ */
+const snapshot = z.object({
+  date: isoDate.nullable(),
+  paidDate: isoDate.nullable(),
+  type: z.string(),
+  asset: z.string(),
+  category: z.string(),
+  subCategory: z.string(),
+  description: z.string(),
+  amount: z.number().finite(),
+});
+
+const editBody = z.object({
+  edits: z
+    .array(z.object({ original: snapshot, next: row }))
+    .min(1, { error: "Nothing to change." })
+    .max(MAX_ROWS),
+});
+
+const EDIT_OPERATION = "PATCH /api/transactions";
+
+/**
+ * Edit existing transactions in the Sheet, then sync. Each edit finds its row
+ * by content (see src/lib/transactions-edit.ts) and only the changed cells are
+ * written. If any row can't be found — the Sheet changed since the last sync —
+ * nothing is written and the response says to sync first.
+ */
+export async function PATCH(req: Request) {
+  const parsed = await readBody(req, editBody);
+  if (!parsed.ok) return parsed.response;
+  const edits = parsed.data.edits.map((e) => ({
+    original: e.original,
+    next: { ...e.next, paidDate: e.next.paidDate ?? null, amount: Math.round(e.next.amount * 100) / 100 },
+  }));
+
+  let plan;
+  try {
+    plan = planEdits(parseTransactionRows(await fetchIncomeExpenseRowsUncached()), edits);
+  } catch (error) {
+    logError(EDIT_OPERATION, error, { step: "read-sheet" });
+    const message = error instanceof Error ? error.message : "Failed to read the Google Sheet.";
+    return NextResponse.json({ error: `Couldn't read the Sheet: ${message}` }, { status: 502 });
+  }
+  if (!plan.ok) {
+    return NextResponse.json(
+      {
+        error: `${plan.missing.length} of these rows ${plan.missing.length === 1 ? "isn't" : "aren't"} in the Sheet as shown here — it has changed since the last sync. Nothing was saved. Press Sync from Sheet, then make the edit again.`,
+        missing: plan.missing,
+      },
+      { status: 409 },
+    );
+  }
+
+  if (plan.cells.length > 0) {
+    try {
+      await updateTransactionCells(plan.cells);
+    } catch (error) {
+      logError(EDIT_OPERATION, error, { step: "write-sheet", cells: plan.cells.length });
+      const message = error instanceof Error ? error.message : "Failed to write to the Google Sheet.";
+      return NextResponse.json({ error: `Couldn't write to the Sheet: ${message}` }, { status: 502 });
+    }
+  }
+
+  // Written, whatever the sync does next — same rule as POST.
+  const sync = plan.cells.length > 0 ? await syncTransactionsFromSheet(EDIT_OPERATION) : { ok: true as const };
+  return NextResponse.json({
+    ok: true,
+    changedRows: plan.changedRows,
+    changedCells: plan.cells.length,
     synced: sync.ok,
     syncError: sync.ok ? null : sync.error,
   });
