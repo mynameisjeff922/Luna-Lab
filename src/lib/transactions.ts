@@ -14,6 +14,7 @@ export interface TransactionRow {
   year_month: string;
   raw_date: string;
   date: string | null;
+  paid_date: string | null;
   type: TransactionType;
   asset: string;
   category: string;
@@ -31,6 +32,7 @@ export function rowToTransaction(row: TransactionRow): Transaction {
     // Postgres `date` returns "yyyy-mm-dd"; parsed as a LOCAL date so month
     // bucketing matches what the rest of the app expects (never new Date(str)).
     date: row.date ? parseIsoDate(row.date) : null,
+    paidDate: row.paid_date ? parseIsoDate(row.paid_date) : null,
     type: row.type,
     asset: row.asset,
     category: row.category,
@@ -43,7 +45,7 @@ export function rowToTransaction(row: TransactionRow): Transaction {
 }
 
 const SELECT_COLUMNS =
-  "sheet_index, year_month, raw_date, date, type, asset, category, sub_category, description, amount, status";
+  "sheet_index, year_month, raw_date, date, paid_date, type, asset, category, sub_category, description, amount, status";
 
 /**
  * Full transaction history. Every consumer (dashboard, insights, transactions
