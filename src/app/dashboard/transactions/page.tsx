@@ -5,6 +5,8 @@ import type { Transaction } from "@/lib/types";
 import { Card, CardContent } from "@/components/ui/card";
 import { TransactionsTable, type TableParams } from "@/components/dashboard/transactions-table";
 import { SyncTransactionsButton } from "@/components/dashboard/sync-transactions-button";
+import { AddTransactions } from "@/components/transactions/add-transactions";
+import { buildVocabulary, recentForDuplicateCheck } from "@/lib/transaction-entry";
 
 export const metadata: Metadata = {
   title: "Transactions",
@@ -33,10 +35,15 @@ export default async function TransactionsPage({
         <div>
           <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text-primary)]">Transactions</h1>
           <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
-            View all your income, expenses, and transfers — entered in your Google Sheet, synced here.
+            View all your income, expenses, and transfers — kept in your Google Sheet, synced here.
           </p>
         </div>
-        <SyncTransactionsButton />
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <SyncTransactionsButton />
+          {!loadError && (
+            <AddTransactions vocab={buildVocabulary(transactions)} existing={recentForDuplicateCheck(transactions)} />
+          )}
+        </div>
       </header>
 
       {loadError ? (

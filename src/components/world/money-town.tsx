@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import type { Transaction } from "@/lib/types";
 import {
+  balanceDate,
   getAssetBalancesAsOf,
   getCategoryTotals,
   getNetWorth,
@@ -608,7 +609,12 @@ function BuildingPanel({ building, flows, transactions, periodRows, periodLabel,
   const recent = useMemo(() => {
     if (building.kind === "home") {
       return transactions
-        .filter((t) => t.asset === building.name && (!asOf || (t.date !== null && t.date <= asOf)))
+        .filter((t) => {
+          if (t.asset !== building.name) return false;
+          // A home is a balance, so "as of" goes by when the money moved.
+          const d = balanceDate(t);
+          return !asOf || (d !== null && d <= asOf);
+        })
         .sort(newestFirst)
         .slice(0, 6);
     }
