@@ -60,6 +60,16 @@ export function daysToPay(entry: PayrollEntry): number | null {
 }
 
 /**
+ * Whole days an invoice has been waiting, as of `today` — the running count
+ * shown for unpaid invoices in place of Days to pay. Never negative, so an
+ * invoice dated ahead of today reads 0.
+ */
+export function daysSinceInvoice(entry: PayrollEntry, today: Date): number {
+  const ms = today.getTime() - parseIsoDate(entry.invoiceDate).getTime();
+  return Math.max(0, Math.floor(ms / 86_400_000));
+}
+
+/**
  * Expected days until payment: rolling average of the 4 most recently paid
  * invoices, always excluding the first two ever paid (their turnaround was
  * from a different payment rhythm). Null until at least one eligible payment.
