@@ -6,7 +6,9 @@ import { Banknote, Check, Copy, Hourglass, Pencil, ReceiptText, Timer, Trash2, U
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatUsdWhole } from "@/lib/invoice";
 import {
+  PAST_DUE_DAYS,
   averageDaysToPay,
+  daysSinceInvoice,
   daysToPay,
   daysWorked,
   estimatedPayDate,
@@ -17,6 +19,7 @@ import {
   type PayrollEntry,
 } from "@/lib/payroll";
 import { cn } from "@/lib/utils";
+import { todayInAppZone } from "@/lib/tasks";
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
@@ -128,6 +131,8 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
   };
 
   const avgDays = useMemo(() => averageDaysToPay(entries), [entries]);
+  // The Manila day, not the device's, so the server render and the phone count the same days.
+  const today = todayInAppZone();
 
   const totals = useMemo(() => {
     const received = entries.filter((e) => e.paid).reduce((sum, e) => sum + e.amount, 0);
@@ -288,6 +293,8 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
             <tbody>
               {entries.map((entry) => {
                 const days = daysToPay(entry);
+                // Unpaid: how long it has been waiting so far.
+                const waiting = entry.paid ? null : daysSinceInvoice(entry, today);
                 const estimate = estimatedPayDate(entry, avgDays);
                 const worked = daysWorked(entry);
                 return (
@@ -424,12 +431,26 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
                       />
                     </td>
                     <td
-                      className={cn(
-                        "py-2.5 pr-2 text-center tabular-nums",
-                        days === null ? "text-xs italic text-[var(--text-muted)]" : "text-[var(--text-secondary)]",
-                      )}
+                      className="py-2.5 pr-2 text-center tabular-nums text-[var(--text-secondary)]"
+                      title={
+                        waiting !== null
+                          ? `${waiting} day${waiting === 1 ? "" : "s"} since the invoice date${avgDays !== null ? ` · usually paid in ~${Math.round(avgDays)}` : ""}`
+                          : undefined
+                      }
                     >
-                      {days !== null ? days : avgDays !== null && !entry.paid ? `~${Math.round(avgDays)}` : ""}
+                      {waiting !== null ? (
+                        <span
+                          className={cn(
+                            "inline-flex flex-col items-center leading-tight",
+                            waiting > PAST_DUE_DAYS ? "text-[var(--status-critical)]" : "text-amber-700",
+                          )}
+                        >
+                          <span className="font-semibold">{waiting}</span>
+                          <span className="text-[10px] font-medium uppercase tracking-wide opacity-80">so far</span>
+                        </span>
+                      ) : (
+                        (days ?? "")
+                      )}
                     </td>
                     <td className="py-2.5 text-right">
                       <button

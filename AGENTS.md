@@ -94,6 +94,7 @@ Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps
 ## Payroll tracker rules
 
 - Stats: Total received (paid), Receivable (unpaid), Total pay (sum), Avg days to get paid.
+- **Days to pay for an unpaid invoice is a running count** — days since the invoice date as of the Manila day (`daysSinceInvoice(entry, todayInAppZone())`, so the server render and the phone agree), labelled "so far", amber until it passes `PAST_DUE_DAYS` (30) and red after, the same threshold Money Town's queue uses. The rolling-average estimate moved to its tooltip; paid invoices still show their real days to pay.
 - **Estimated pay date** for unpaid invoices = invoice date + rolling average of the **4 most recent** paid invoices' days-to-pay, always **excluding the first two ever paid** (they were outliers). No estimate until at least one eligible payment.
 - Invoice PDFs are archived at `Desktop/ROMTech Files/Invoice/` — the Link column stores `file:///` URLs there (browsers can't open them from the page, hence copy-path buttons).
 
