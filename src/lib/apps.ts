@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { CheckSquare, House, LayoutDashboard, Lightbulb, Map, ReceiptText } from "lucide-react";
+import { CheckSquare, LayoutDashboard, Lightbulb, Map, ReceiptText, Search } from "lucide-react";
 
 export interface AppCard {
   title: string;
@@ -20,12 +20,13 @@ export const APPS: AppCard[] = [
     gradient: "linear-gradient(135deg, #1e56c8 0%, #123a8f 45%, #0b1a4a 100%)",
   },
   {
-    title: "Money Town",
-    description: "Your finances as a little 3D Pokémon town — bigger balances, nicer houses.",
-    href: "/dashboard/world",
-    icon: House,
-    // Sky into lawn into hedge green — the scene's own colours.
-    gradient: "linear-gradient(135deg, #5fb0e8 0%, #3f9a6a 50%, #1d4d3a 100%)",
+    // Took Money Town's place on the hub; Money Town is still in the dashboard sidebar.
+    title: "Finders Keepers",
+    description: "A hidden-object game in Money Town's style — twelve lost things in a busy market square.",
+    href: "/games/finders-keepers",
+    icon: Search,
+    // Market sand into the HUD's deep blue.
+    gradient: "linear-gradient(135deg, #e0b866 0%, #3157c6 55%, #0e1a4a 100%)",
   },
   {
     // Replaces the Speaking Practice Wheel card — the wheel lives on as a daily
