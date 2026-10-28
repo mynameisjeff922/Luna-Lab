@@ -13,6 +13,7 @@ import {
   rankFor,
 } from "@/lib/finders-keepers";
 import type { SeekTap } from "./seek-scene";
+import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 // three.js only ever loads on this page, and only in the browser.
@@ -20,7 +21,7 @@ const SeekScene = dynamic(() => import("./seek-scene"), {
   ssr: false,
   loading: () => (
     <div className="flex h-full items-center justify-center">
-      <p className="rpg-window flex items-center gap-2 px-3 py-1.5 text-sm">
+      <p className="flex items-center gap-2 rounded-xl bg-white/90 px-3 py-1.5 text-sm text-[var(--text-secondary)] shadow-[var(--shadow-card)]">
         <Loader2 size={15} className="animate-spin" />
         Setting up the market…
       </p>
@@ -162,19 +163,23 @@ export function FindersKeepers() {
   };
 
   return (
-    <div className="rpg-hud mx-auto flex max-w-[1440px] flex-col gap-4 px-4 py-4 sm:px-7">
+    <div className="mx-auto flex max-w-[1440px] flex-col gap-4 px-4 py-4 sm:px-7">
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Link href="/" className="rpg-button flex h-8 items-center gap-1.5 px-2.5 text-sm" aria-label="Back to the hub">
+        <Link
+          href="/"
+          className="flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-white px-3 text-sm font-medium text-[var(--text-secondary)] shadow-[var(--shadow-card)] hover:text-[var(--text-primary)]"
+          aria-label="Back to the hub"
+        >
           <ArrowLeft size={15} />
           Hub
         </Link>
         <div className="mr-auto">
-          <h1 className="text-xl font-bold leading-6 text-[var(--rpg-ink)]">Finders Keepers</h1>
+          <h1 className="text-xl font-semibold leading-6 text-[var(--text-primary)]">Finders Keepers</h1>
           <p className="text-sm text-[var(--text-secondary)]">
             {scene.title} · {scene.difficulty}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2 text-[13px]">
+        <div className="flex flex-wrap gap-2 text-sm">
           <Stat icon={<Timer size={14} />} label="Time" value={clock(elapsed)} />
           <Stat icon={<Check size={14} />} label="Found" value={`${foundCount}/${scene.items.length}`} />
           <Stat icon={<X size={14} />} label="Misses" value={`${misses}`} />
@@ -185,7 +190,7 @@ export function FindersKeepers() {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div
           ref={sceneRef}
-          className="relative isolate h-[60vh] min-h-[380px] overflow-hidden rounded-xl border-4 border-white bg-[linear-gradient(180deg,#8fd0f5_0%,#d6efff_100%)] shadow-[0_0_0_3px_var(--rpg-ink),0_12px_28px_-14px_rgb(14_26_74/0.55)] lg:h-[calc(100dvh-170px)] lg:min-h-[540px]"
+          className="relative isolate h-[60vh] min-h-[380px] overflow-hidden rounded-2xl border border-[var(--border-hairline)] bg-[linear-gradient(180deg,#8fd0f5_0%,#d6efff_100%)] shadow-[var(--shadow-card)] lg:h-[calc(100dvh-170px)] lg:min-h-[540px]"
         >
           <SeekScene
             scene={scene}
@@ -201,8 +206,8 @@ export function FindersKeepers() {
             <span
               key={p.id}
               className={cn(
-                "pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full animate-[fk-pop_0.9s_ease-out_forwards] text-lg font-bold [text-shadow:0_0_3px_#0e1a4a,0_0_3px_#0e1a4a]",
-                p.good ? "text-[#8ff0a4]" : "text-[#ff9d92]",
+                "pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full animate-[fk-pop_0.9s_ease-out_forwards] rounded-full bg-white px-2 py-0.5 text-sm font-bold shadow-md",
+                p.good ? "text-[var(--status-good-text)]" : "text-[var(--status-critical)]",
               )}
               style={{ left: p.x, top: p.y }}
             >
@@ -212,7 +217,7 @@ export function FindersKeepers() {
 
           {phase === "playing" && message && (
             <p
-              className="rpg-window pointer-events-none absolute inset-x-3 bottom-3 z-10 mx-auto w-fit max-w-[calc(100%-1.5rem)] px-3 py-1.5 text-sm leading-5"
+              className="pointer-events-none absolute inset-x-3 bottom-3 z-10 mx-auto w-fit max-w-[calc(100%-1.5rem)] rounded-xl border border-[var(--border-hairline)] bg-white/90 px-3 py-2 text-sm leading-5 text-[var(--text-primary)] shadow-[var(--shadow-card)] backdrop-blur"
               aria-live="polite"
             >
               {message}
@@ -221,20 +226,24 @@ export function FindersKeepers() {
 
           {phase === "intro" && (
             <Overlay>
-              <h2 className="text-lg font-bold">Market Day</h2>
-              <p className="mt-2 text-sm leading-5 text-[var(--rpg-dim)]">
+              <h2 className="text-lg font-semibold text-[var(--text-primary)]">Market Day</h2>
+              <p className="mt-2 text-sm leading-5 text-[var(--text-secondary)]">
                 Twelve people came to the lost property desk this morning. Everything they lost is somewhere in the
                 square — behind things, under things, inside things, or hiding among things just like it.
               </p>
-              <ul className="mt-3 space-y-1 text-left text-sm leading-5">
-                <li>▸ Drag to look around, scroll or pinch to zoom, right-drag or two fingers to pan.</li>
-                <li>▸ Tap a lost thing to pick it up. Tap boxes, bins and lids to open them.</li>
+              <ul className="mt-3 list-disc space-y-1 pl-5 text-left text-sm leading-5 text-[var(--text-secondary)]">
+                <li>Drag to look around, scroll or pinch to zoom, right-drag or two fingers to pan.</li>
+                <li>Tap a lost thing to pick it up. Tap boxes, bins and lids to open them.</li>
                 <li>
-                  ▸ A tap on nothing costs {MISS_PENALTY}s. A hint costs {HINT_PENALTY}s, and you only have{" "}
+                  A tap on nothing costs {MISS_PENALTY}s. A hint costs {HINT_PENALTY}s, and you only have{" "}
                   {START_HINTS} — gold coins hidden in the square buy more.
                 </li>
               </ul>
-              <button type="button" onClick={start} className="rpg-button mt-4 h-9 px-5 text-sm">
+              <button
+                type="button"
+                onClick={start}
+                className="mt-4 h-10 rounded-xl bg-[var(--series-1)] px-6 text-sm font-semibold text-white"
+              >
                 Start
               </button>
             </Overlay>
@@ -242,9 +251,9 @@ export function FindersKeepers() {
 
           {phase === "done" && (
             <Overlay>
-              <p className="text-sm text-[var(--rpg-dim)]">All {scene.items.length} returned!</p>
-              <p className="mt-1 text-5xl font-bold text-[var(--rpg-cursor)]">{rankFor(total)}</p>
-              <dl className="mx-auto mt-3 grid w-fit grid-cols-[auto_auto] gap-x-6 gap-y-0.5 text-left text-sm">
+              <p className="text-sm text-[var(--text-secondary)]">All {scene.items.length} returned!</p>
+              <p className="mt-1 text-5xl font-bold text-[var(--series-1)]">{rankFor(total)}</p>
+              <dl className="mx-auto mt-3 grid w-fit grid-cols-[auto_auto] gap-x-6 gap-y-0.5 text-left text-sm text-[var(--text-secondary)]">
                 <dt>Time</dt>
                 <dd className="text-right">{clock(elapsed)}</dd>
                 <dt>Misses</dt>
@@ -259,15 +268,19 @@ export function FindersKeepers() {
                 <dd className="text-right">
                   {coinCount}/{scene.coins.length}
                 </dd>
-                <dt className="font-bold">Final</dt>
-                <dd className="text-right font-bold">{clock(total)}</dd>
+                <dt className="font-semibold text-[var(--text-primary)]">Final</dt>
+                <dd className="text-right font-semibold text-[var(--text-primary)]">{clock(total)}</dd>
               </dl>
-              <p className="mt-2 text-xs text-[var(--rpg-dim)]">
+              <p className="mt-2 text-xs text-[var(--text-muted)]">
                 {RANKS.filter((r) => r.max !== Infinity)
                   .map((r) => `${r.rank} ≤ ${clock(r.max)}`)
                   .join(" · ")}
               </p>
-              <button type="button" onClick={start} className="rpg-button mt-4 inline-flex h-9 items-center gap-1.5 px-4 text-sm">
+              <button
+                type="button"
+                onClick={start}
+                className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-xl bg-[var(--series-1)] px-5 text-sm font-semibold text-white"
+              >
                 <RotateCcw size={14} />
                 Play again
               </button>
@@ -275,21 +288,21 @@ export function FindersKeepers() {
           )}
         </div>
 
-        <aside className="rpg-window flex flex-col gap-3 px-3 py-3 lg:max-h-[calc(100dvh-170px)] lg:overflow-y-auto">
+        <Card className="flex flex-col gap-3 px-4 py-4 hover:shadow-[var(--shadow-card)] lg:max-h-[calc(100dvh-170px)] lg:overflow-y-auto">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-bold">Lost property</h2>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">Lost property</h2>
             <button
               type="button"
               onClick={spendHint}
               disabled={phase !== "playing" || hintsLeft === 0}
-              className="rpg-button inline-flex h-8 items-center gap-1.5 px-2.5 text-sm"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--series-1)] px-3 text-xs font-semibold text-white disabled:opacity-40"
               title={`Shows where one thing is, for ${HINT_PENALTY}s`}
             >
               <Lightbulb size={14} />
               Hint ({hintsLeft})
             </button>
           </div>
-          <ul className="grid grid-cols-2 gap-x-2 gap-y-0.5 lg:grid-cols-1">
+          <ul className="grid grid-cols-2 gap-1 lg:grid-cols-1">
             {scene.items.map((item, i) => (
               <li key={item.name}>
                 <button
@@ -298,22 +311,33 @@ export function FindersKeepers() {
                   disabled={phase !== "playing"}
                   aria-pressed={selected === i}
                   className={cn(
-                    "rpg-menu-item w-full rounded px-1 py-1 text-left text-sm leading-5",
-                    state.found[i] && "text-[var(--rpg-good)] line-through decoration-2",
+                    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm leading-5 text-[var(--text-primary)] hover:bg-[var(--surface-page)] disabled:hover:bg-transparent",
+                    selected === i && "bg-[var(--surface-page)] font-medium",
+                    state.found[i] && "text-[var(--text-muted)] line-through",
                   )}
                 >
+                  <span
+                    className={cn(
+                      "flex h-4 w-4 shrink-0 items-center justify-center rounded-full border",
+                      state.found[i]
+                        ? "border-[var(--status-good)] bg-[var(--status-good)] text-white"
+                        : "border-[var(--border-hairline-strong)]",
+                    )}
+                  >
+                    {state.found[i] && <Check size={11} strokeWidth={3} />}
+                  </span>
                   {item.name}
                 </button>
               </li>
             ))}
           </ul>
           {selected !== null && phase === "playing" && (
-            <p className="rounded-md bg-[rgb(14_26_74/0.35)] px-2.5 py-2 text-sm leading-5">
-              <span className="font-bold">{scene.items[selected].name}</span>
+            <p className="rounded-xl bg-[var(--surface-page)] px-3 py-2 text-sm leading-5 text-[var(--text-secondary)]">
+              <span className="font-semibold text-[var(--text-primary)]">{scene.items[selected].name}</span>
               <br />“{scene.items[selected].clue}”
             </p>
           )}
-        </aside>
+        </Card>
       </div>
     </div>
   );
@@ -321,18 +345,23 @@ export function FindersKeepers() {
 
 function Stat({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
   return (
-    <span className="rpg-window flex h-8 items-center gap-1.5 px-2.5" aria-label={`${label}: ${value}`}>
-      {icon}
+    <span
+      className="flex h-9 items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-white px-3 font-medium text-[var(--text-primary)] shadow-[var(--shadow-card)]"
+      aria-label={`${label}: ${value}`}
+    >
+      <span className="text-[var(--text-muted)]">{icon}</span>
       <span className="tabular-nums">{value}</span>
     </span>
   );
 }
 
-/** A message window over a dimmed scene: hides the square until you start, so nobody gets a free look. */
+/** A card over a dimmed scene: hides the square until you start, so nobody gets a free look. */
 function Overlay({ children }: { children: ReactNode }) {
   return (
-    <div className="absolute inset-0 z-20 flex items-center justify-center bg-[rgb(14_26_74/0.72)] p-4 backdrop-blur-sm">
-      <div className="rpg-window max-h-full w-full max-w-md overflow-y-auto px-5 py-4 text-center">{children}</div>
+    <div className="absolute inset-0 z-20 flex items-center justify-center bg-[rgb(16_24_40/0.55)] p-4 backdrop-blur-sm">
+      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white px-5 py-5 text-center shadow-[var(--shadow-card-hover)]">
+        {children}
+      </div>
     </div>
   );
 }
