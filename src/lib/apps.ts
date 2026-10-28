@@ -25,8 +25,8 @@ export const APPS: AppCard[] = [
     description: "A hidden-object game in Money Town's style — twelve lost things in a busy market square.",
     href: "/games/finders-keepers",
     icon: Search,
-    // Market sand into the HUD's deep blue.
-    gradient: "linear-gradient(135deg, #e0b866 0%, #3157c6 55%, #0e1a4a 100%)",
+    // Money Town's card colours, since this card took its place: sky into lawn into hedge green.
+    gradient: "linear-gradient(135deg, #5fb0e8 0%, #3f9a6a 50%, #1d4d3a 100%)",
   },
   {
     // Replaces the Speaking Practice Wheel card — the wheel lives on as a daily
