@@ -31,6 +31,7 @@ Single-user personal dashboard. Next.js 15 (App Router) + TypeScript + Tailwind 
 | `/dashboard/pitc-payroll` | PITC Payroll — invoice submission/payment tracker | `src/components/payroll/payroll-tracker.tsx` |
 | `/invoice` | Invoice generator — semi-monthly PDF via jsPDF | `src/components/invoice/invoice-generator.tsx` |
 | `/tasks` | Daily Tasks — month grid of recurring habits (daily/weekly/monthly) + one-off list with deadlines, consistency stats | `src/components/tasks/*` |
+| `/games/finders-keepers` | Finders Keepers — a hidden-object game in Money Town's voxel style. One hard scene (Market Day): twelve lost things hidden behind, under, on top of and inside things, among decoys; riddle clues, +10s per missed tap, two hint charms (+1 per gold coin found), ranked S–C on time. Took Money Town's hub card | `src/components/finders-keepers/*`, scene data in `src/lib/finders-keepers.ts` |
 | `/games/wheel-of-topics` | Speaking practice wheel (Web Audio, no files). No hub card — reached from its Daily Task, which passes `?from=/tasks` so the back link returns there | `src/components/wheel/*` |
 | `/ideas` | Idea board kanban | `src/components/ideas/idea-board.tsx` |
 | `/itinerary` | Trip planner — days derived from the trip's start/end dates; items tagged Activity, Food or Shopping, tickable, editable in place, with an area chip and a location that opens in Google Maps. Three tabs — Itinerary (the day board), Food, Shopping — plus a ¥ ⇄ ₱ converter beside them. Undated items wait in Unscheduled (activities) or the Food view | `src/components/itinerary/itinerary-board.tsx` |
@@ -163,7 +164,8 @@ Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps
 
 ## Money Town rules (`/dashboard/world`)
 
-- **three.js stays off every other page.** `money-town.tsx` loads `town-scene.tsx` through `next/dynamic` with `ssr: false`; nothing else may import `three`, `@react-three/*` or `town-scene.tsx` directly, or the bundle lands on pages that never draw 3D.
+- **three.js stays off every other page.** `money-town.tsx` loads `town-scene.tsx` through `next/dynamic` with `ssr: false`; nothing else may import `three`, `@react-three/*` or `town-scene.tsx` directly, or the bundle lands on pages that never draw 3D. Finders Keepers does the same with `seek-scene.tsx`. Both scenes share the toon material from `town-material.tsx`, which only those two dynamically loaded modules may import.
+- **No hub card.** Money Town gave its hub card to Finders Keepers (2026-10); it is reached from the dashboard sidebar (`nav.ts`).
 - **`buildWorld()` (`src/lib/world.ts`) is plain data** — no three.js, no `"use client"`. It returns `buildings` (what the HTML panel and directory read), `blocks` (lots and everything on them), `terrain` (ground, streets, verges, street trees, signposts, fences) and `clouds`, all as unit boxes. The scene only renders what it's given, so 3D and text can't disagree.
 - **Draw calls stay flat.** Every box is an instance of one `BoxGeometry`: terrain, clouds, and lots are three `instancedMesh`es, whatever the data. Don't add a mesh per building — picking reads `e.instanceId` → `blocks[i].building`, and selection/hover recolour instances (others dim) instead of adding outline meshes.
 - **Phone budget:** `dpr={[1, 1.5]}`, `frameloop="demand"` (frames only on orbit, data change, or the grow animation, which calls `invalidate()` until done), one 1024² shadow map. The grow animation is skipped under `prefers-reduced-motion`.
@@ -206,6 +208,15 @@ Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps
 - **Time-lapse lays out a fixed roster, never one month's data.** `getTownRoster()` takes every account ever used and the categories condensed by **all-time** totals (tail in a permanent "Other"); each month is fitted onto it (`fitToRoster`), and a lot with nothing that month is a vacant dirt lot with a "For sale" / "For lease" sign. Same roster → same rows → lots never move between months. Live mode keeps its own per-period condensation and hides closed accounts.
 - **Each month shows the town as of then:** homes from `getAssetBalancesAsOf(month end)`, workplaces/stores and traffic from that month's rows, town hall from `getNetWorthAsOf(month end)` and that month's goal, land from `getLandProgress(paid, month end)`. 0.6s per month (`STEP_MS`); it stops on the last month. Dragging the slider or tapping the scene pauses it; the period filter is replaced by "Replaying: Mar 2025" until "Live".
 - **No pop-up grow during the time-lapse.** `TownScene`'s `animate` prop is false while replaying, so each month swaps in place instead of every lot rising from zero; `animate` is read when the data changes, not reacted to.
+
+## Finders Keepers rules (`/games/finders-keepers`)
+
+- **Built from Money Town's parts.** `src/lib/finders-keepers.ts` is plain data like `buildWorld()`, drawn with world.ts's exported helpers and palette (`tree`, `walls`, `gable`, `windows`, `door`, `awning`, `flowers`, `pickets`, `G`, colours…). Those were exported for this; changing one changes both scenes.
+- **Every box is a `SeekBlock`** in one instanced mesh. `tag` says what a tap means (`item`, `coin`, `container`); untagged scenery is a miss. A container's moving parts carry `opens` — an offset and a per-axis size multiplier, because boxes can't rotate, so a lid that swings open is a thin slab that becomes a thin slab the other way round. An item's `inside` keeps it untappable until its container is opened.
+- **Tap resolution, most specific first** (`resolve` in `seek-scene.tsx`): the item or coin hit, an unopened container, anything visible within `TAP_ALLOWANCE` of the hit point (fingers are wider than a key), an opened container (nothing), else a miss. There is deliberately no hover highlight — on a hard level the cursor must not give anything away.
+- **The intro window covers the scene** until Start, so the square can't be scouted before the clock runs.
+- **Found boxes are parked at y −100 at a sliver of scale**, never zero: a zero-scale instance matrix can't be inverted for picking.
+- Progress and best times aren't saved yet — a round lives in component state.
 
 ## Removed features
 
