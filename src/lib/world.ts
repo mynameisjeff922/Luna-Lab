@@ -224,14 +224,14 @@ const MAX_INCOME = 5;
 const MAX_EXPENSE = 10;
 
 /** Lot surface height — everything on a lot stands on this. */
-const G = 0.06;
+export const G = 0.06;
 
 // Hoenn as Pokémon Emerald draws it: saturated GBA grass, warm sandy paths
 // with a crisp darker border, and deep, round overworld trees.
-const GRASS = "#3da853";
-const GRASS_DARK = "#2e8b3d";
+export const GRASS = "#3da853";
+export const GRASS_DARK = "#2e8b3d";
 /** Yards: a shade lighter than the open grass, so a lot still reads as a lot. */
-const LAWN = "#4ab45e";
+export const LAWN = "#4ab45e";
 const DIRT_LOT = "#d8c08c";
 /** Store forecourts: pale sand paving. */
 const PAVED = "#e2d6b2";
@@ -240,45 +240,45 @@ const CONCRETE = "#d9d3c2";
 const DIRT = "#9b6a3e";
 const ROCK = "#857f75";
 /** Every walkway: Emerald's sand, edged in a darker tan where it meets the grass. */
-const PATH = "#d4c49b";
-const PATH_EDGE = "#b8a370";
+export const PATH = "#d4c49b";
+export const PATH_EDGE = "#b8a370";
 /** The fine dark speckle GBA sand tiles carry. */
-const SPECKLE = "#c0ad80";
-const FENCE = "#ffffff";
+export const SPECKLE = "#c0ad80";
+export const FENCE = "#ffffff";
 const HEDGE = "#2c8a3c";
 const HEDGE_TOP = "#3ea24f";
-const DOOR = "#4a3222";
-const DOOR_WOOD = "#a0623a";
+export const DOOR = "#4a3222";
+export const DOOR_WOOD = "#a0623a";
 /** Ruby's window glass: a clear mid blue, always set in a white frame (`rubyWindow`). */
-const WINDOW = "#4f86c6";
-const GLASS = "#bfe0f2";
+export const WINDOW = "#4f86c6";
+export const GLASS = "#bfe0f2";
 /** Glass the scene lights up at night: window panes and shopfront glass. */
 export const GLOW_COLORS: readonly string[] = [WINDOW, GLASS];
-const TRUNK = "#7a4a26";
+export const TRUNK = "#7a4a26";
 /** Deep tree greens; each tree's crown is shaded from one of these. */
-const LEAVES = ["#2a7d3c", "#2f8a42", "#267536"];
-const TALL_GRASS = ["#2a8239", "#34964a"];
+export const LEAVES = ["#2a7d3c", "#2f8a42", "#267536"];
+export const TALL_GRASS = ["#2a8239", "#34964a"];
 /** Pixel wildflowers in Hoenn's red, yellow and blue. */
-const FLOWERS = ["#e8443a", "#f7cf38", "#4a7fe0"];
-const GOLD = "#f2c14e";
-const WHITE = "#ffffff";
+export const FLOWERS = ["#e8443a", "#f7cf38", "#4a7fe0"];
+export const GOLD = "#f2c14e";
+export const WHITE = "#ffffff";
 const CLOUD = "#ffffff";
 /** Signboards: a white face in a dark frame, on a wooden post. */
 const SIGN_FACE = "#fbfaf4";
 const SIGN_FRAME = "#2f3448";
 /** The Pokémon Center's deep terracotta, and the Poké Mart's slate blue. */
-const CENTER_RED = "#c4402e";
-const MART_BLUE = "#3c6db4";
+export const CENTER_RED = "#c4402e";
+export const MART_BLUE = "#3c6db4";
 /** Cream stucco: the Center, the Mart and the Gym. */
-const STUCCO = "#fbf4e2";
+export const STUCCO = "#fbf4e2";
 /** Rustboro's cut stone, for the workplaces. */
-const STONE = "#ddd6c6";
-const STONE_DARK = "#bcb3a0";
-const METAL = "#d7dbe0";
+export const STONE = "#ddd6c6";
+export const STONE_DARK = "#bcb3a0";
+export const METAL = "#d7dbe0";
 
 // Hoenn houses: cream walls under reddish-brown or slate-blue roofs, alternating.
-const HOUSE_WALLS = ["#f8efd4", "#f4ecd2", "#f7ead6", "#f1ead4", "#f8f1dc", "#f3e7c8"];
-const HOUSE_ROOFS = ["#b04a32", "#4a6fa8", "#9c3f2c", "#5a7cb0", "#b85d3a", "#3f6096"];
+export const HOUSE_WALLS = ["#f8efd4", "#f4ecd2", "#f7ead6", "#f1ead4", "#f8f1dc", "#f3e7c8"];
+export const HOUSE_ROOFS = ["#b04a32", "#4a6fa8", "#9c3f2c", "#5a7cb0", "#b85d3a", "#3f6096"];
 
 /** Mix a hex colour towards black (amount < 0) or white (amount > 0). */
 export function shade(hex: string, amount: number): string {
@@ -293,7 +293,7 @@ export function shade(hex: string, amount: number): string {
 }
 
 /** Deterministic 0–1 noise, so the town looks the same on every load. */
-function hash(x: number, z: number, seed = 0): number {
+export function hash(x: number, z: number, seed = 0): number {
   const s = Math.sin(x * 127.1 + z * 311.7 + seed * 74.7) * 43758.5453;
   return s - Math.floor(s);
 }
@@ -307,7 +307,7 @@ function scaled(amount: number, max: number, lo: number, hi: number): number {
 // ── Drawing helpers ─────────────────────────────────────────────────────────
 
 /** Puts a box on a lot: offsets from the lot centre, `y0` is the box's bottom. */
-type Put = (dx: number, y0: number, dz: number, sx: number, sy: number, sz: number, color: string) => void;
+export type Put = (dx: number, y0: number, dz: number, sx: number, sy: number, sz: number, color: string) => void;
 
 function putter(out: Block[], cx: number, cz: number, building?: number, dy = 0): Put {
   return (dx, y0, dz, sx, sy, sz, color) =>
@@ -334,7 +334,7 @@ function enlarged(put: Put, k = CONTENT_SCALE): Put {
 // windows in white frames; dark-framed doors on a little stone step.
 
 /** Ruby roof: a dark overhanging eave, then striped slabs stepping in to a dark ridge along x. */
-function gable(put: Put, dx: number, y0: number, dz: number, w: number, d: number, color: string, steps = 3) {
+export function gable(put: Put, dx: number, y0: number, dz: number, w: number, d: number, color: string, steps = 3) {
   put(dx, y0, dz, w + 0.55, 0.1, d + 0.55, shade(color, -0.4));
   for (let k = 0; k < steps; k++) {
     const depth = (d + 0.5) * (1 - k / steps);
@@ -344,7 +344,7 @@ function gable(put: Put, dx: number, y0: number, dz: number, w: number, d: numbe
 }
 
 /** Ruby walls: the body, a dark foundation band and darker corner trim. */
-function walls(put: Put, dx: number, y0: number, dz: number, w: number, h: number, d: number, color: string) {
+export function walls(put: Put, dx: number, y0: number, dz: number, w: number, h: number, d: number, color: string) {
   put(dx, y0, dz, w, h, d, color);
   put(dx, y0, dz, w + 0.04, 0.24, d + 0.04, shade(color, -0.48));
   for (const sx of [-1, 1]) {
@@ -353,7 +353,7 @@ function walls(put: Put, dx: number, y0: number, dz: number, w: number, h: numbe
 }
 
 /** One Ruby window: blue glass in a white frame, split into four panes by a white cross. Faces +z (or -z with `back`). */
-function rubyWindow(put: Put, x: number, y: number, z: number, glass: string, back = false) {
+export function rubyWindow(put: Put, x: number, y: number, z: number, glass: string, back = false) {
   const out = back ? -1 : 1;
   put(x, y - 0.05, z, 0.42, 0.46, 0.05, WHITE);
   put(x, y, z + 0.02 * out, 0.3, 0.34, 0.05, glass);
@@ -365,7 +365,7 @@ function rubyWindow(put: Put, x: number, y: number, z: number, glass: string, ba
  * Windows on a face from y0 to y1: one row per storey, as many columns as
  * fit. Faces +z at `zFront`; pass `back` for the -z face at that z.
  */
-function windows(
+export function windows(
   put: Put,
   dx: number,
   zFront: number,
@@ -388,7 +388,7 @@ function windows(
 }
 
 /** Ruby door: a dark frame round a wooden door, on a pale stone step. */
-function door(put: Put, dx: number, zFront: number, color = DOOR_WOOD) {
+export function door(put: Put, dx: number, zFront: number, color = DOOR_WOOD) {
   put(dx, G, zFront, 0.6, 0.9, 0.05, DOOR);
   put(dx, G, zFront + 0.02, 0.46, 0.8, 0.05, color);
   put(dx, G, zFront + 0.2, 0.72, 0.06, 0.34, "#d8d0c0");
@@ -398,7 +398,7 @@ function door(put: Put, dx: number, zFront: number, color = DOOR_WOOD) {
  * A rounded block of foliage: a core with two crossed slabs through its
  * middle, so the silhouette reads round rather than square.
  */
-function crown(put: Put, dx: number, y0: number, dz: number, w: number, h: number, color: string) {
+export function crown(put: Put, dx: number, y0: number, dz: number, w: number, h: number, color: string) {
   put(dx, y0, dz, w * 0.8, h, w * 0.8, color);
   put(dx, y0 + h * 0.18, dz, w, h * 0.64, w * 0.62, color);
   put(dx, y0 + h * 0.18, dz, w * 0.62, h * 0.64, w, color);
@@ -409,7 +409,7 @@ function crown(put: Put, dx: number, y0: number, dz: number, w: number, h: numbe
  * crown in two tiers — dark below, lighter above, a highlight on top — like
  * the round trees Emerald rings its towns with.
  */
-function tree(put: Put, dx: number, dz: number, size = 1, seed = 0) {
+export function tree(put: Put, dx: number, dz: number, size = 1, seed = 0) {
   const k = size;
   const leaves = LEAVES[Math.floor(hash(dx, dz, seed) * LEAVES.length)];
   put(dx, G, dz, 0.36 * k, 0.12 * k, 0.36 * k, shade(TRUNK, -0.18));
@@ -420,7 +420,7 @@ function tree(put: Put, dx: number, dz: number, size = 1, seed = 0) {
 }
 
 /** A tuft of tall grass — where wild Pokémon hide: dark blades with lighter tips. */
-function tallGrass(put: Put, dx: number, dz: number, seed = 0) {
+export function tallGrass(put: Put, dx: number, dz: number, seed = 0) {
   const c = TALL_GRASS[Math.floor(hash(dx, dz, seed) * TALL_GRASS.length)];
   for (const [ox, oz, h] of [[-0.2, -0.15, 0.42], [0.18, -0.1, 0.36], [0, 0.18, 0.46]]) {
     put(dx + ox, G, dz + oz, 0.18, h, 0.18, c);
@@ -435,14 +435,14 @@ function grassTuft(put: Put, dx: number, dz: number) {
 }
 
 /** One pixel wildflower: a plus of petals round a pale centre, just above the grass. */
-function flower(put: Put, dx: number, dz: number, color: string) {
+export function flower(put: Put, dx: number, dz: number, color: string) {
   put(dx, G, dz, 0.17, 0.05, 0.06, color);
   put(dx, G, dz, 0.06, 0.05, 0.17, color);
   put(dx, G + 0.01, dz, 0.06, 0.05, 0.06, "#fff3c4");
 }
 
 /** A few wildflowers in a little cluster. */
-function flowers(put: Put, dx: number, dz: number, seed = 0) {
+export function flowers(put: Put, dx: number, dz: number, seed = 0) {
   for (let i = 0; i < 3; i++) {
     const c = FLOWERS[Math.floor(hash(dx + i, dz, seed) * FLOWERS.length)];
     flower(put, dx + (i - 1) * 0.28, dz + (i % 2) * 0.22 - 0.1, c);
@@ -493,7 +493,7 @@ function pixelText(put: Put, text: string, dx: number, y0: number, zFront: numbe
  * A striped shop awning over a door, facing +z: two slabs stepping down and
  * out from the wall, then a valance hanging off the front edge.
  */
-function awning(put: Put, dx: number, y: number, zFront: number, w: number, colors: readonly string[], stripes = 6) {
+export function awning(put: Put, dx: number, y: number, zFront: number, w: number, colors: readonly string[], stripes = 6) {
   const sw = w / stripes;
   for (let i = 0; i < stripes; i++) {
     const x = dx - w / 2 + sw * (i + 0.5);
@@ -533,7 +533,7 @@ function martSign(put: Put, dx: number, y0: number, zFront: number) {
  * A town signpost: a wooden post under a white board in a dark frame,
  * the board's top half set back a touch so it leans like Emerald's signs.
  */
-function signpost(put: Put, dx: number, dz: number) {
+export function signpost(put: Put, dx: number, dz: number) {
   put(dx, G, dz, 0.1, 0.62, 0.1, TRUNK);
   put(dx, G + 0.42, dz + 0.05, 0.66, 0.22, 0.07, SIGN_FRAME);
   put(dx, G + 0.64, dz + 0.01, 0.66, 0.2, 0.07, SIGN_FRAME);
@@ -551,7 +551,7 @@ function car(put: Put, dx: number, dz: number, color: string) {
 }
 
 /** A straight, axis-aligned run of white pickets on two rails, from (x0, z0) to (x1, z1). */
-function pickets(put: Put, x0: number, z0: number, x1: number, z1: number, color = FENCE) {
+export function pickets(put: Put, x0: number, z0: number, x1: number, z1: number, color = FENCE) {
   const len = Math.hypot(x1 - x0, z1 - z0);
   const alongX = Math.abs(x1 - x0) >= Math.abs(z1 - z0);
   for (const y of [0.13, 0.31]) {
