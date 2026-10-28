@@ -7,7 +7,6 @@ import * as THREE from "three";
 import type { Block, Building, Route, SignPlacement, Waiter, World } from "@/lib/world";
 import { GLOW_COLORS, shade } from "@/lib/world";
 import { formatCurrency } from "@/lib/format";
-import { pixelFont } from "./pixel-font";
 import { TownMaterial } from "./town-material";
 
 interface TownSceneProps {
@@ -524,8 +523,8 @@ const SLOT_H = 128;
 const ATLAS_COLS = 2;
 /** A garden signboard's painted face, in atlas pixels — matched to the board's 1.46 × 0.7 face. */
 const POSTER_W = 268;
-/** GBA-style pixel lettering; the atlas is redrawn once it has loaded (see SignMesh). */
-const LETTER_FONT = `${pixelFont.style.fontFamily}, "Arial Black", "Segoe UI", system-ui, sans-serif`;
+/** Plain, heavy system lettering — always installed, so the atlas never waits on a font download. */
+const LETTER_FONT = '"Arial Black", "Segoe UI", system-ui, sans-serif';
 
 interface SignDraw {
   place: SignPlacement;
@@ -691,22 +690,9 @@ function buildSigns(buildings: Building[], hideAmounts: boolean, night: boolean,
 function SignMesh({ buildings, hideAmounts, night }: { buildings: Building[]; hideAmounts: boolean; night: boolean }) {
   const gl = useThree((s) => s.gl);
   const invalidate = useThree((s) => s.invalidate);
-  // A canvas draws with whatever font is ready, and never redraws by itself:
-  // repaint the atlas once the pixel face has loaded.
-  const [fontReady, setFontReady] = useState(false);
-  useEffect(() => {
-    let live = true;
-    const ready = () => live && setFontReady(true);
-    document.fonts.load(`700 88px ${LETTER_FONT}`).then(ready, ready);
-    return () => {
-      live = false;
-    };
-  }, []);
   const { geometry, texture } = useMemo(
     () => buildSigns(buildings, hideAmounts, night, gl.capabilities.getMaxAnisotropy()),
-    // fontReady isn't read inside: it is here to rebuild the atlas in the loaded font.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [buildings, hideAmounts, night, gl, fontReady],
+    [buildings, hideAmounts, night, gl],
   );
   useEffect(() => {
     invalidate();
@@ -730,7 +716,9 @@ function SelectedLabel({ world, selectedId }: Pick<TownSceneProps, "world" | "se
   const top = building.height + 0.9;
   return (
     <Html position={[building.x, top, building.z]} center zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
-      <div className="rpg-window whitespace-nowrap px-2.5 py-0.5 text-[13px] font-semibold leading-5">{building.name}</div>
+      <div className="whitespace-nowrap rounded-full bg-[var(--text-primary)] px-2.5 py-1 text-xs font-semibold text-white shadow-lg">
+        {building.name}
+      </div>
     </Html>
   );
 }
