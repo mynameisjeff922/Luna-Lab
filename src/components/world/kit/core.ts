@@ -153,12 +153,15 @@ export function sphereGeo(r: number, seg = 14) {
   return cached(`s${r.toFixed(3)},${seg}`, () => new THREE.SphereGeometry(r, seg, Math.max(6, Math.round(seg * 0.75))));
 }
 
-export function coneGeo(r: number, h: number, seg: number) {
-  return cached(`k${[r, h, seg].map((v) => v.toFixed(3)).join()}`, () => new THREE.ConeGeometry(r, h, seg));
+/** A cone; `open` with a theta range gives one wedge of an umbrella. */
+export function coneGeo(r: number, h: number, seg: number, open = false, thetaStart = 0, thetaLength = Math.PI * 2) {
+  const key = `k${[r, h, seg, thetaStart, thetaLength].map((v) => v.toFixed(3)).join()}${open}`;
+  return cached(key, () => new THREE.ConeGeometry(r, h, seg, 1, open, thetaStart, thetaLength));
 }
 
-export function torusGeo(r: number, tube: number, radial: number, tubular: number) {
-  return cached(`t${[r, tube, radial, tubular].join()}`, () => new THREE.TorusGeometry(r, tube, radial, tubular));
+/** A torus in the xy plane (facing +z); `arc` < 2π gives part of a ring, from +x anticlockwise. */
+export function torusGeo(r: number, tube: number, radial: number, tubular: number, arc = Math.PI * 2) {
+  return cached(`t${[r, tube, radial, tubular, arc.toFixed(3)].join()}`, () => new THREE.TorusGeometry(r, tube, radial, tubular, arc));
 }
 
 /** A one-off geometry (gable ends, pediments) made ready to merge. Not cached: each is built once per lot. */

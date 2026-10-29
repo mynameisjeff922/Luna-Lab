@@ -56,30 +56,7 @@ export function makeLotMaterial(): LotMaterial {
   return { material, dim, night };
 }
 
-/**
- * Instance colours above 1.0 glow: at night the lit windows of the lots
- * still drawn as boxes are pushed past 1, and the excess is added as light
- * of their own. The fragment shader only sees USE_COLOR — three defines
- * USE_INSTANCING_COLOR for the vertex stage alone.
- */
-const addGlow: THREE.Material["onBeforeCompile"] = (shader) => {
-  shader.fragmentShader = shader.fragmentShader.replace(
-    "#include <color_fragment>",
-    "#include <color_fragment>\n#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )\n\ttotalEmissiveRadiance += max( vColor.rgb - 1.0, vec3( 0.0 ) );\n#endif",
-  );
-};
-const boxCacheKey = () => "money-town-box";
-
-/** For the instanced box meshes (terrain, clouds, lots not yet rebuilt, walkers): same shading as the lots. */
-export function BoxMaterial({ opacity = 1 }: { opacity?: number }) {
-  return (
-    <meshStandardMaterial
-      roughness={ROUGHNESS}
-      metalness={0}
-      transparent={opacity < 1}
-      opacity={opacity}
-      onBeforeCompile={addGlow}
-      customProgramCacheKey={boxCacheKey}
-    />
-  );
+/** The townsfolk's material (an instanced mesh with per-instance colours): the same matte shading as the lots. */
+export function WalkerMaterial() {
+  return <meshStandardMaterial roughness={ROUGHNESS} metalness={0} />;
 }

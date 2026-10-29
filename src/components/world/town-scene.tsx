@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import type { Block, Building, Route, SignPlacement, Waiter, World } from "@/lib/world";
-import { GLOW_COLORS, shade } from "@/lib/world";
+import type { Building, Route, TextSign, Waiter, World } from "@/lib/world";
+import { shade } from "@/lib/world";
 import { formatCurrency } from "@/lib/format";
-import { lotGeometry } from "./kit/buildings";
-import { BoxMaterial, asWritten, makeLotMaterial } from "./kit/material";
+import { cloudGeometry, lotGeometry, terrainGeometry } from "./kit/buildings";
+import { rbox } from "./kit/core";
+import { WalkerMaterial, asWritten, makeLotMaterial } from "./kit/material";
 
 interface TownSceneProps {
   world: World;
@@ -53,145 +54,59 @@ function grown(t: number, last: number) {
   return t >= last * GROW_STAGGER + GROW_SECONDS;
 }
 
-const box = new THREE.BoxGeometry(1, 1, 1);
+/** Every walker part is one of these, scaled per part: a soft rounded block, so heads read round and bodies as capsules. */
+const PART = rbox(1, 1, 1, 0.3);
 const WHITE_HEX = "#ffffff";
 const scratch = new THREE.Object3D();
 const scratchColor = new THREE.Color();
-
-function writeMatrix(mesh: THREE.InstancedMesh, i: number, b: Block, grow = 1) {
-  scratch.position.set(b.x, b.y * grow, b.z);
-  scratch.scale.set(b.sx, Math.max(1e-3, b.sy * grow), b.sz);
-  scratch.updateMatrix();
-  mesh.setMatrixAt(i, scratch.matrix);
-}
 
 /** Room for `n` instances, rounded up so small data changes reuse the same mesh. */
 function capacityFor(n: number) {
   return Math.max(64, Math.ceil(n / 256) * 256);
 }
 
-/** Static boxes — ground, streets, trees, clouds. One draw call each. */
-function StaticBlocks({ blocks, shadows = true, opacity = 1 }: { blocks: Block[]; shadows?: boolean; opacity?: number }) {
-  const ref = useRef<THREE.InstancedMesh>(null);
-  const capacity = capacityFor(blocks.length);
-
-  useLayoutEffect(() => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    blocks.forEach((b, i) => {
-      writeMatrix(mesh, i, b);
-      mesh.setColorAt(i, asWritten(scratchColor, b.color));
-    });
-    mesh.count = blocks.length;
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [blocks]);
-
-  return (
-    <instancedMesh
-      key={capacity}
-      ref={ref}
-      args={[box, undefined, capacity]}
-      castShadow={shadows}
-      receiveShadow={shadows}
-      raycast={() => null}
-    >
-      <BoxMaterial opacity={opacity} />
-    </instancedMesh>
-  );
-}
+// ── The ground, streets and scenery ─────────────────────────────────────────
 
 /**
- * Every building part in one instanced mesh. Picking reads the instance id
- * back to its building; selection dims everything else rather than adding
- * meshes, so a tap costs no extra draw calls.
+ * The ground slab, streets and everything round the lots — trees, flowers,
+ * fences, signposts — as one merged mesh, and the clouds as another: two
+ * draw calls. The terrain depends only on where the lots are, so it is
+ * rebuilt only when the layout changes, not every month of the time-lapse.
  */
-function Buildings({ world, selectedId, onSelect, animate, night }: Omit<TownSceneProps, "traffic" | "hideAmounts">) {
-  const ref = useRef<THREE.InstancedMesh>(null);
+function Terrain({ world, night }: { world: World; night: boolean }) {
   const invalidate = useThree((s) => s.invalidate);
-  const [hovered, setHovered] = useState<number | null>(null);
-  const { blocks, buildings } = world;
-  const capacity = capacityFor(blocks.length);
-  const selected = selectedId === null ? -1 : buildings.findIndex((b) => b.id === selectedId);
-
-  // Rise out of the ground whenever the data changes, a building at a time.
-  const growStart = useRef<number | null>(null);
-  const reducedMotion = useMemo(prefersReducedMotion, []);
-
+  const layout = `${world.halfW},${world.halfD}:${world.buildings.map((b) => `${b.x},${b.z}`).join(";")}`;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const ground = useMemo(() => terrainGeometry(world), [layout]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const clouds = useMemo(() => cloudGeometry(world.clouds), [layout]);
+  useEffect(
+    () => () => {
+      ground.dispose();
+      clouds.dispose();
+    },
+    [ground, clouds],
+  );
+  const groundLook = useMemo(makeLotMaterial, []);
+  const cloudLook = useMemo(makeLotMaterial, []);
+  useEffect(
+    () => () => {
+      groundLook.material.dispose();
+      cloudLook.material.dispose();
+    },
+    [groundLook, cloudLook],
+  );
   useLayoutEffect(() => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    // Final matrices first: the bounding sphere (used for picking and culling)
-    // must hold the finished buildings, not the half-grown ones.
-    blocks.forEach((b, i) => writeMatrix(mesh, i, b));
-    mesh.count = blocks.length;
-    mesh.computeBoundingSphere();
-    mesh.instanceMatrix.needsUpdate = true;
-    growStart.current = reducedMotion || !animate ? null : -1;
+    groundLook.night.value = night ? 1 : 0;
+    cloudLook.night.value = night ? 1 : 0;
     invalidate();
-    // `animate` is read at the moment the data changes, not reacted to:
-    // flipping it must not replay the grow on the current town.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blocks, reducedMotion, invalidate]);
-
-  useLayoutEffect(() => {
-    const mesh = ref.current;
-    if (!mesh) return;
-    blocks.forEach((b, i) => {
-      asWritten(scratchColor, b.color);
-      if (selected >= 0 && b.building !== selected) asWritten(scratchColor, shade(b.color, 0.55));
-      else if (b.building === hovered) asWritten(scratchColor, shade(b.color, 0.25));
-      // At night the glass lights up: a warm colour pushed past 1.0, and the
-      // material turns the excess into light of its own (see addGlow).
-      if (night && GLOW_COLORS.includes(b.color)) scratchColor.setRGB(1.85, 1.6, 1.15);
-      mesh.setColorAt(i, scratchColor);
-    });
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    invalidate();
-  }, [blocks, selected, hovered, night, invalidate]);
-
-  useFrame(({ clock }) => {
-    const mesh = ref.current;
-    if (!mesh || growStart.current === null) return;
-    if (growStart.current < 0) growStart.current = clock.elapsedTime;
-    const t = clock.elapsedTime - growStart.current;
-    blocks.forEach((b, i) => writeMatrix(mesh, i, b, growth(t, b.building ?? 0)));
-    mesh.instanceMatrix.needsUpdate = true;
-    if (grown(t, buildings.length)) growStart.current = null;
-    else invalidate();
-  });
-
-  const pick = (e: ThreeEvent<PointerEvent | MouseEvent>) =>
-    e.instanceId === undefined ? null : (blocks[e.instanceId]?.building ?? null);
+  }, [groundLook, cloudLook, night, invalidate]);
 
   return (
-    <instancedMesh
-      key={capacity}
-      ref={ref}
-      args={[box, undefined, capacity]}
-      castShadow
-      receiveShadow
-      onPointerMove={(e) => {
-        if (e.pointerType !== "mouse") return;
-        e.stopPropagation();
-        const index = pick(e);
-        setHovered(index);
-        document.body.style.cursor = index === null ? "" : "pointer";
-      }}
-      onPointerOut={() => {
-        setHovered(null);
-        document.body.style.cursor = "";
-      }}
-      onClick={(e) => {
-        if (e.delta > TAP_SLOP) return;
-        e.stopPropagation();
-        const index = pick(e);
-        if (index !== null) onSelect(buildings[index].id);
-      }}
-    >
-      <BoxMaterial />
-    </instancedMesh>
+    <>
+      <mesh geometry={ground} material={groundLook.material} castShadow receiveShadow raycast={() => null} />
+      <mesh geometry={clouds} material={cloudLook.material} raycast={() => null} />
+    </>
   );
 }
 
@@ -281,7 +196,7 @@ function KitLot({ building, index, geometry, dim, night, world, animate, onSelec
 function KitLots({ world, selectedId, onSelect, animate, night }: Omit<TownSceneProps, "traffic" | "hideAmounts">) {
   const [hovered, setHovered] = useState<number | null>(null);
   const lots = useMemo(
-    () => world.buildings.flatMap((b, index) => (b.model ? [{ building: b, index, geometry: lotGeometry(b.model) }] : [])),
+    () => world.buildings.map((building, index) => ({ building, index, geometry: lotGeometry(building.model) })),
     [world.buildings],
   );
   const selected = selectedId === null ? -1 : world.buildings.findIndex((b) => b.id === selectedId);
@@ -585,12 +500,12 @@ function Traffic({ routes, waiters, selectedId, enabled, animate, night }: Traff
     <instancedMesh
       key={capacity}
       ref={ref}
-      args={[box, undefined, capacity]}
+      args={[PART, undefined, capacity]}
       castShadow
       frustumCulled={false}
       raycast={() => null}
     >
-      <BoxMaterial />
+      <WalkerMaterial />
     </instancedMesh>
   );
 }
@@ -618,16 +533,17 @@ function useOnScreen(ref: RefObject<HTMLElement | null>) {
   return inView && tabVisible;
 }
 
-// ── Signs: names that are part of the buildings ─────────────────────────────
+// ── Signs: name boards and garden signboards ────────────────────────────────
 
 /**
- * Every sign is a flat quad in the scene, textured from one shared atlas:
- * hotel-style letters mounted on the top of each workplace's, store's and the
- * payroll office's front wall, and a painted face on each home's garden
- * signboard (name and balance). Being real geometry, they sit in perspective,
- * hide behind whatever stands in front of them, turn with the town, and
- * vanish from behind (front faces only). All of them together are ONE mesh —
- * one draw call — rebuilt only when the town or privacy mode changes.
+ * Every sign's face is a flat quad in the scene, textured from one shared
+ * atlas: each lot's name board (where `lotSign` puts it; the kit draws the
+ * frame round it) and each home's garden signboard (name and balance).
+ * Being real geometry, they sit in perspective, hide behind whatever stands
+ * in front of them, turn with the town, and vanish from behind (front faces
+ * only). All of them together are ONE mesh — one draw call — rebuilt only
+ * when the town or privacy mode changes. Unlit, so at night they glow like
+ * lit signs.
  */
 const SLOT_W = 512;
 const SLOT_H = 128;
@@ -636,23 +552,6 @@ const ATLAS_COLS = 2;
 const POSTER_W = 268;
 /** Plain, heavy system lettering — always installed, so the atlas never waits on a font download. */
 const LETTER_FONT = '"Arial Black", "Segoe UI", system-ui, sans-serif';
-
-interface SignDraw {
-  place: SignPlacement;
-  /** Atlas pixels used, centred in the slot. The quad keeps this aspect, so letters are as big as the facade allows. */
-  usedW: number;
-  usedH: number;
-}
-
-/**
- * By day the letters are dark, in a deep shade of the lot's colour with a
- * white rim, so they read on cream and pastel walls alike (like the dark
- * letters on a hotel facade). At night they're redrawn lit: bright fill,
- * dark rim.
- */
-function letterColors(hex: string, night: boolean): { fill: string; rim: string } {
-  return night ? { fill: shade(hex, 0.35), rim: "#1d2236" } : { fill: shade(hex, -0.55), rim: "#ffffff" };
-}
 
 /**
  * Splits a long name onto two lines at the space nearest its middle, so
@@ -668,41 +567,33 @@ function letterLines(text: string): string[] {
   return [text.slice(0, best), text.slice(best + 1)];
 }
 
-/** Draws a building's name as mounted letters; returns the box it used, centred in the slot. */
-function drawLetters(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  name: string,
-  { fill, rim }: { fill: string; rim: string },
-): { usedW: number; usedH: number } {
-  const lines = letterLines(name.toUpperCase());
-  // As big as fits: one line can use the whole slot height, two lines half each.
-  let size = lines.length === 1 ? 88 : 52;
-  ctx.font = `700 ${size}px ${LETTER_FONT}`;
-  const widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
-  const fit = (SLOT_W - 24) / widest;
+/** The part of a slot a board of this shape uses, centred in the slot. */
+function boardArea(sign: TextSign) {
+  const aspect = sign.w / sign.h;
+  return aspect >= SLOT_W / SLOT_H ? { usedW: SLOT_W, usedH: SLOT_W / aspect } : { usedW: SLOT_H * aspect, usedH: SLOT_H };
+}
+
+/** Paints a name board: its face colour, and the words as big as fit, on one line or two. */
+function drawBoard(ctx: CanvasRenderingContext2D, x: number, y: number, sign: TextSign) {
+  const { usedW, usedH } = boardArea(sign);
+  const left = x + (SLOT_W - usedW) / 2;
+  const top = y + (SLOT_H - usedH) / 2;
+  ctx.fillStyle = sign.face;
+  ctx.fillRect(left, top, usedW, usedH);
+  const lines = letterLines(sign.text);
+  let size = usedH * (lines.length === 1 ? 0.64 : 0.4);
+  ctx.font = `900 ${size}px ${LETTER_FONT}`;
+  const fit = (usedW * 0.88) / Math.max(...lines.map((l) => ctx.measureText(l).width));
   if (fit < 1) {
-    size = Math.floor(size * fit);
-    ctx.font = `700 ${size}px ${LETTER_FONT}`;
+    size *= fit;
+    ctx.font = `900 ${size}px ${LETTER_FONT}`;
   }
-  const width = Math.max(...lines.map((l) => ctx.measureText(l).width));
-  const lineH = size * 1.08;
-  const cx = x + SLOT_W / 2;
-  const top = y + SLOT_H / 2 - (lineH * lines.length) / 2;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  // A rim round each letter, like the returns on mounted channel letters.
-  ctx.lineJoin = "round";
-  ctx.lineWidth = Math.max(4, size * 0.14);
-  lines.forEach((line, i) => {
-    const cy = top + lineH * (i + 0.5);
-    ctx.strokeStyle = rim;
-    ctx.strokeText(line, cx, cy);
-    ctx.fillStyle = fill;
-    ctx.fillText(line, cx, cy);
-  });
-  return { usedW: Math.min(SLOT_W, width + 20), usedH: Math.min(SLOT_H, lineH * lines.length + 12) };
+  ctx.fillStyle = sign.ink;
+  const lineH = size * 1.1;
+  lines.forEach((line, i) => ctx.fillText(line, left + usedW / 2, top + usedH / 2 + (i - (lines.length - 1) / 2) * lineH + size * 0.04));
+  return { usedW, usedH };
 }
 
 function drawBoardFace(
@@ -739,15 +630,15 @@ function drawBoardFace(
 }
 
 /** Builds the atlas texture and one geometry holding every sign's quad. */
-function buildSigns(buildings: Building[], hideAmounts: boolean, night: boolean, anisotropy: number) {
-  const signs = buildings.filter((b) => b.poster || b.led);
+function buildSigns(buildings: Building[], hideAmounts: boolean, anisotropy: number) {
+  const signs = buildings.filter((b) => b.poster || b.sign);
   const rows = Math.max(1, Math.ceil(signs.length / ATLAS_COLS));
   const canvas = document.createElement("canvas");
   canvas.width = SLOT_W * ATLAS_COLS;
   canvas.height = SLOT_H * rows;
   const ctx = canvas.getContext("2d")!;
 
-  const draws: SignDraw[] = signs.map((b, i) => {
+  const draws = signs.map((b, i) => {
     const x = (i % ATLAS_COLS) * SLOT_W;
     const y = Math.floor(i / ATLAS_COLS) * SLOT_H;
     if (b.poster) {
@@ -756,22 +647,14 @@ function buildSigns(buildings: Building[], hideAmounts: boolean, night: boolean,
       drawBoardFace(ctx, x, y, b.name, balance, !hideAmounts && b.amount < 0, b.color);
       return { place: b.poster, usedW: POSTER_W, usedH: SLOT_H };
     }
-    return { place: b.led!, ...drawLetters(ctx, x, y, b.name, letterColors(b.color, night)) };
+    return { place: b.sign!, ...drawBoard(ctx, x, y, b.sign!) };
   });
 
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
   draws.forEach(({ place, usedW, usedH }, i) => {
-    // Fit the used part of the slot inside the placement, keeping its aspect.
-    const aspect = usedW / usedH;
-    let h = place.h;
-    let w = h * aspect;
-    if (w > place.w) {
-      w = place.w;
-      h = w / aspect;
-    }
-    const { x, y, z } = place;
+    const { x, y, z, w, h } = place;
     positions.push(x - w / 2, y - h / 2, z, x + w / 2, y - h / 2, z, x + w / 2, y + h / 2, z, x - w / 2, y + h / 2, z);
     const sx = (i % ATLAS_COLS) * SLOT_W + (SLOT_W - usedW) / 2;
     const sy = Math.floor(i / ATLAS_COLS) * SLOT_H + (SLOT_H - usedH) / 2;
@@ -799,12 +682,12 @@ function buildSigns(buildings: Building[], hideAmounts: boolean, night: boolean,
   return { geometry, texture };
 }
 
-function SignMesh({ buildings, hideAmounts, night }: { buildings: Building[]; hideAmounts: boolean; night: boolean }) {
+function SignMesh({ buildings, hideAmounts }: { buildings: Building[]; hideAmounts: boolean }) {
   const gl = useThree((s) => s.gl);
   const invalidate = useThree((s) => s.invalidate);
   const { geometry, texture } = useMemo(
-    () => buildSigns(buildings, hideAmounts, night, gl.capabilities.getMaxAnisotropy()),
-    [buildings, hideAmounts, night, gl],
+    () => buildSigns(buildings, hideAmounts, gl.capabilities.getMaxAnisotropy()),
+    [buildings, hideAmounts, gl],
   );
   useEffect(() => {
     invalidate();
@@ -816,8 +699,8 @@ function SignMesh({ buildings, hideAmounts, night }: { buildings: Building[]; hi
 
   return (
     <mesh geometry={geometry} raycast={() => null}>
-      {/* Unlit, so the letters stay bright at night — they read as lit signs then. */}
-      <meshBasicMaterial map={texture} transparent alphaTest={0.05} toneMapped={false} polygonOffset polygonOffsetFactor={-2} />
+      {/* Unlit, so the signs stay bright at night — they read as lit signs then. */}
+      <meshBasicMaterial map={texture} toneMapped={false} polygonOffset polygonOffsetFactor={-2} />
     </mesh>
   );
 }
@@ -825,7 +708,7 @@ function SignMesh({ buildings, hideAmounts, night }: { buildings: Building[]; hi
 function SelectedLabel({ world, selectedId }: Pick<TownSceneProps, "world" | "selectedId">) {
   const building = world.buildings.find((b) => b.id === selectedId);
   if (!building) return null;
-  const top = (building.model ? lotGeometry(building.model).boundingBox!.max.y : building.height) + 0.9;
+  const top = lotGeometry(building.model).boundingBox!.max.y + 0.9;
   return (
     <Html position={[building.x, top, building.z]} center zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
       <div className="whitespace-nowrap rounded-full bg-[var(--text-primary)] px-2.5 py-1 text-xs font-semibold text-white shadow-lg">
@@ -876,7 +759,8 @@ function CameraRig({ halfW, halfD }: { halfW: number; halfD: number }) {
       enablePan={false}
       enableDamping
       dampingFactor={0.12}
-      minDistance={distance * 0.4}
+      // Close enough to see a lot's detail: tiles, shutters, flower boxes.
+      minDistance={distance * 0.25}
       // Room to zoom out far enough that the town fits side-on too.
       maxDistance={Math.max(distance, sideOn) * 1.35}
       // Never under the ground, never straight down onto the roofs — but all
@@ -949,9 +833,7 @@ export default function TownScene({
         shadow-camera-near={1}
         shadow-camera-far={world.radius * 5}
       />
-      <StaticBlocks blocks={world.terrain} />
-      <StaticBlocks blocks={world.clouds} shadows={false} opacity={0.92} />
-      <Buildings world={world} selectedId={selectedId} onSelect={onSelect} animate={animate} night={night} />
+      <Terrain world={world} night={night} />
       <KitLots world={world} selectedId={selectedId} onSelect={onSelect} animate={animate} night={night} />
       <Traffic
         routes={world.routes}
@@ -961,9 +843,10 @@ export default function TownScene({
         animate={traffic && onScreen && !reducedMotion}
         night={night}
       />
-      <SignMesh buildings={world.buildings} hideAmounts={hideAmounts} night={night} />
+      <SignMesh buildings={world.buildings} hideAmounts={hideAmounts} />
       <SelectedLabel world={world} selectedId={selectedId} />
-      <CameraRig halfW={world.halfW} halfD={world.halfD} />    </Canvas>
+      <CameraRig halfW={world.halfW} halfD={world.halfD} />
+    </Canvas>
     </div>
   );
 }
