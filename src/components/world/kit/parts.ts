@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { shade } from "@/lib/world";
+import { G, LOT_D, LOT_W, SIDEWALK, shade } from "@/lib/world";
 import {
   B,
   Bb,
@@ -32,6 +32,19 @@ export const LAMP = "#ffe7a3";
 export const WATER = "#6ec6f0";
 export const IRON = "#2f3440";
 export const STONE_STEP = "#cfc8ba";
+
+/** The front edge of every lot, in lot coordinates. */
+export const FRONT = LOT_D / 2;
+
+/** The lot plate: a rounded slab whose top is the lot surface. Part of the lot's mesh, so tapping the yard selects it. */
+export function plate(g: Group, color: string) {
+  B(g, LOT_W, 0.16, LOT_D, color, 0, G - 0.08, 0, 0.06);
+}
+
+/** The front path's last stretch, across the verge to the street (on the grass, outside the lot; `g` is the lot's root). */
+export function vergePath(g: Group, x: number, w: number, color = PATH) {
+  Bb(g, w, 0.035, SIDEWALK, color, x, 0, FRONT + SIDEWALK / 2, 0.012);
+}
 
 // ── Roofs: shingle tiles laid in staggered rows down both slopes ──
 
@@ -239,16 +252,7 @@ export function slidingDoors(g: Group, x: number, z: number, w = 1.8, h = 1.4) {
   Bb(g, 0.5, 0.08, 0.06, "#3a3f4a", x, h + 0.02, z + 0.07, 0.02);
 }
 
-// ── Signs and emblems ──
-
-/**
- * A sign board — dark frame, plain face — facing +z. The words go on it as
- * part of the scene's sign atlas (SignMesh), which handles privacy and night.
- */
-export function signBoard(g: Group, x: number, y: number, z: number, w: number, h: number, face: string, border: string) {
-  B(g, w + 0.1, h + 0.1, 0.1, border, x, y, z, 0.04);
-  B(g, w, h, 0.02, face, x, y, z + 0.06, 0.005);
-}
+// ── Emblems ──
 
 const POKE_RED = "#e3352f";
 const POKE_INK = "#2f2f35";
@@ -280,12 +284,13 @@ export function path(g: Group, x: number, z0: number, z1: number, w = 0.85, c = 
   Bb(g, w, 0.03, z1 - z0, c, x, 0, (z0 + z1) / 2, 0.012);
 }
 
-export function tree(g: Group, x: number, z: number, s = 1) {
+/** A round tree: a trunk under four leafy balls. `seg` lowers the detail for the dozens round the town's edge. */
+export function tree(g: Group, x: number, z: number, s = 1, seg = 16) {
   cyl(g, 0.12 * s, 0.19 * s, 0.95 * s, "#8a5a32", x, 0, z, 10);
-  ball(g, 0.78 * s, LEAF[0], x, 1.28 * s, z, 16);
-  ball(g, 0.56 * s, LEAF[1], x + 0.38 * s, 1.18 * s, z + 0.16 * s, 14);
-  ball(g, 0.52 * s, LEAF[1], x - 0.33 * s, 1.22 * s, z - 0.2 * s, 14);
-  ball(g, 0.5 * s, LEAF[2], x + 0.05 * s, 1.8 * s, z + 0.06 * s, 14);
+  ball(g, 0.78 * s, LEAF[0], x, 1.28 * s, z, seg);
+  ball(g, 0.56 * s, LEAF[1], x + 0.38 * s, 1.18 * s, z + 0.16 * s, seg - 2);
+  ball(g, 0.52 * s, LEAF[1], x - 0.33 * s, 1.22 * s, z - 0.2 * s, seg - 2);
+  ball(g, 0.5 * s, LEAF[2], x + 0.05 * s, 1.8 * s, z + 0.06 * s, seg - 2);
 }
 
 export function bush(g: Group, x: number, z: number, s = 1, c = "#3f9a48") {
@@ -294,13 +299,33 @@ export function bush(g: Group, x: number, z: number, s = 1, c = "#3f9a48") {
   ball(g, 0.25 * s, shade(c, -0.06), x - 0.24 * s, 0.2 * s, z - 0.05 * s, 12);
 }
 
-export function flowers(g: Group, x: number, z: number, n = 6, spread = 0.55) {
+export function flowers(g: Group, x: number, z: number, n = 6, spread = 0.55, seg = 8) {
   for (let k = 0; k < n; k++) {
     const fx = x + (rnd() - 0.5) * spread;
     const fz = z + (rnd() - 0.5) * spread * 0.6;
     cyl(g, 0.012, 0.012, 0.2, "#3a8a3a", fx, 0, fz, 5);
-    ball(g, 0.06, FLOWER[k % 4], fx, 0.22, fz, 8);
+    ball(g, 0.06, FLOWER[(k + Math.floor(rnd() * 4)) % 4], fx, 0.22, fz, seg);
   }
+}
+
+/** Tall grass: a clump of pointed blades. */
+export function tallGrass(g: Group, x: number, z: number) {
+  for (let i = 0; i < 6; i++) {
+    put(g, coneGeo(0.07, 0.42, 5), i % 2 ? "#3c9a46" : "#2f8a3e", x + ((i % 3) - 1) * 0.16, 0.2, z + (Math.floor(i / 3) - 0.5) * 0.18);
+  }
+}
+
+/** A thin rod from (x0, y0) to (x1, y1) at depth z: bike frames, railings, rafters. */
+export function rod(g: Group, x0: number, y0: number, x1: number, y1: number, z: number, c: string, t = 0.05) {
+  const len = Math.hypot(x1 - x0, y1 - y0);
+  put(g, rbox(len, t, t, t * 0.3), c, (x0 + x1) / 2, (y0 + y1) / 2, z, 0, 0, Math.atan2(y1 - y0, x1 - x0));
+}
+
+/** A town signpost: a wooden post under a white board in a dark frame, leaning back a touch. */
+export function signpost(g: Group, x: number, z: number) {
+  cyl(g, 0.05, 0.06, 0.62, "#8a5a32", x, 0, z, 8);
+  put(g, rbox(0.7, 0.42, 0.07, 0.03), "#2f3448", x, 0.68, z + 0.04, -0.15);
+  put(g, rbox(0.6, 0.32, 0.03, 0.01), "#fbfaf4", x, 0.68, z + 0.08, -0.15);
 }
 
 /** White pickets on two rails, along x or z. */
@@ -383,3 +408,10 @@ export function logs(g: Group, x: number, z: number) {
     put(g, cylinderGeo(0.1, 0.1, 0.9, 10), "#a57446", x, 0.1 + (i % 2) * 0.17 + (i > 1 ? 0.17 : 0), z + (i % 2) * 0.2 - (i > 1 ? 0.1 : 0), 0, 0, Math.PI / 2);
   }
 }
+
+/**
+ * The roof overhang over a wall that carries a name board. The mockup's
+ * 0.32 hides a board under it from the town's camera; this short one leaves
+ * it in view.
+ */
+export const SIGN_EAVE = 0.15;
