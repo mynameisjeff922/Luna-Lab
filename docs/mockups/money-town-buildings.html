@@ -1,0 +1,608 @@
+<title>Money Town Buildings</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<style>
+  /* Layout: intro, one big spinnable viewer, then a grid of every building as a picture card that loads into the viewer. */
+  :root {
+    --bg: #eef3ea; --surface: #ffffff; --fg: #1d2a22; --muted: #586a5e; --line: #d3dccf;
+    --accent: #2f7d4a; --tag: #e3efe2; --sky: #a9dcf5;
+    --display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+    --body: "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #141b16; --surface: #1d2620; --fg: #e8efe9; --muted: #a2b2a7; --line: #2f3b33; --accent: #7fcf97; --tag: #24332a; color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { --bg: #141b16; --surface: #1d2620; --fg: #e8efe9; --muted: #a2b2a7; --line: #2f3b33; --accent: #7fcf97; --tag: #24332a; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 16px; line-height: 1.55;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 28px 48px;
+  }
+  .wrap { max-width: 1240px; margin: 0 auto; display: grid; gap: 24px; }
+  header { display: grid; gap: 8px; max-width: 70ch; }
+  .eyebrow { font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+  h1 { font-family: var(--display); font-weight: 800; font-size: clamp(30px, 5vw, 44px); line-height: 1.05; margin: 0; text-wrap: balance; }
+  header p { margin: 0; color: var(--muted); }
+  .viewer { position: relative; aspect-ratio: 16 / 10; max-width: 100%; border-radius: 18px; overflow: hidden; background: var(--sky); border: 1px solid var(--line); }
+  .viewer canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .cap { position: absolute; left: 14px; top: 14px; background: rgb(255 255 255 / 0.9); color: #1d2a22; border-radius: 12px; padding: 8px 14px; display: grid; line-height: 1.3; max-width: calc(100% - 28px); }
+  .cap b { font-family: var(--display); font-size: 20px; }
+  .cap span { font-size: 14px; color: #586a5e; }
+  .hint { position: absolute; right: 12px; bottom: 12px; font-size: 12px; background: rgb(0 0 0 / 0.55); color: #fff; padding: 3px 10px; border-radius: 99px; pointer-events: none; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 14px; }
+  .card { all: unset; cursor: pointer; display: grid; background: var(--surface); border: 2px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .card:hover { border-color: var(--accent); }
+  .card:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  .thumb { aspect-ratio: 4 / 3; max-width: 100%; background: var(--sky); display: grid; place-items: center; color: #4d6a7a; font-size: 13px; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .meta { padding: 10px 12px 12px; display: grid; gap: 2px; }
+  .meta b { font-family: var(--display); font-size: 17px; line-height: 1.2; }
+  .meta span { font-size: 13px; color: var(--muted); }
+  footer { color: var(--muted); font-size: 14px; max-width: 72ch; }
+  .err { padding: 24px; color: #1d2a22; }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Money Town · option 2, up close</div>
+    <h1>Your buildings, in the rounded 3D style</h1>
+    <p>Each building Money Town draws today, redone with much more detail: tiled roofs, framed windows with shutters and flower boxes, stone foundations, porches, lanterns, signs and props. Tap any card to load it into the viewer and spin it round.</p>
+  </header>
+
+  <section class="viewer" id="viewer">
+    <canvas id="view" aria-label="Interactive 3D view of the selected building"></canvas>
+    <div class="cap"><b id="vname">Pokémon Center</b><span id="vrole">Health spending</span></div>
+    <span class="hint">Drag to rotate · pinch or scroll to zoom</span>
+  </section>
+
+  <section class="grid" id="grid" aria-label="Buildings"></section>
+
+  <footer>Still a mockup drawn in code, with example sizes rather than your real amounts. In the real town every lot keeps its job (house tier from the balance, shop look from the category) and these pieces get batched together so your phone can draw the whole town at once.</footer>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(() => {
+if (!window.THREE) { document.getElementById("viewer").innerHTML = '<p class="err">The 3D library could not load. Check your connection and reload.</p>'; return; }
+const T = THREE;
+const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// ── Palette ──
+const GRASS = "#78c85a", PATH = "#ecd6a4", GLASS = "#86c3ee", WHITE = "#ffffff", GOLD = "#f2c14e";
+const LEAF = ["#2f8a3e", "#3a9a48", "#4cad55"], FLOWER = ["#f05a3c", "#f8d238", "#5a86f0", "#f59ac5"];
+const SKY = "#a9dcf5";
+
+// ── Deterministic randomness, so every view of a building matches ──
+const seeded = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+let rnd = seeded(1);
+function shade(hex, a) { const c = new T.Color(hex), t = a < 0 ? 0 : 1, k = Math.abs(a); c.r += (t - c.r) * k; c.g += (t - c.g) * k; c.b += (t - c.b) * k; return "#" + c.getHexString(); }
+
+// ── Shared geometry and materials ──
+const mats = {};
+const mat = (c) => mats[c] || (mats[c] = new T.MeshStandardMaterial({ color: c, roughness: 0.82, metalness: 0 }));
+const GLOW = new T.MeshStandardMaterial({ color: "#ffe7a3", emissive: "#ffcf6a", emissiveIntensity: 0.75, roughness: 0.5 });
+const WATER = new T.MeshStandardMaterial({ color: "#6ec6f0", emissive: "#3a8cc0", emissiveIntensity: 0.25, roughness: 0.2 });
+const geos = {};
+function rrShape(w, h, r) {
+  r = Math.max(0.0005, Math.min(r, w / 2 - 0.0005, h / 2 - 0.0005));
+  const s = new T.Shape(), x = -w / 2, y = -h / 2;
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r);
+  s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+  s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+  return s;
+}
+function rbox(w, h, d, r = 0.05) {
+  r = Math.min(r, w * 0.3, h * 0.3, d * 0.3);
+  const key = [w, h, d, r].map((v) => v.toFixed(3)).join();
+  if (geos[key]) return geos[key];
+  let geo;
+  if (r < 0.004) geo = new T.BoxGeometry(w, h, d);
+  else {
+    geo = new T.ExtrudeGeometry(rrShape(w - 2 * r, h - 2 * r, r * 0.8), { depth: Math.max(0.001, d - 2 * r), bevelEnabled: true, bevelThickness: r, bevelSize: r, bevelSegments: 2, curveSegments: 3 });
+    geo.center();
+  }
+  return (geos[key] = geo);
+}
+function put(g, geo, color, x, y, z, rx = 0, ry = 0, rz = 0, m) {
+  const o = new T.Mesh(geo, m || mat(color)); o.position.set(x, y, z); o.rotation.set(rx, ry, rz);
+  o.castShadow = o.receiveShadow = true; g.add(o); return o;
+}
+const B = (g, w, h, d, c, x, y, z, r = 0.05) => put(g, rbox(w, h, d, r), c, x, y, z);
+const Bb = (g, w, h, d, c, x, y0, z, r = 0.05) => B(g, w, h, d, c, x, y0 + h / 2, z, r);
+const cyl = (g, rt, rb, h, c, x, y0, z, seg = 16) => put(g, new T.CylinderGeometry(rt, rb, h, seg), c, x, y0 + h / 2, z);
+const ball = (g, r, c, x, y, z, seg = 14) => put(g, new T.SphereGeometry(r, seg, Math.max(6, Math.round(seg * 0.75))), c, x, y, z);
+const grp = (g, x, y, z, ry = 0) => { const o = new T.Group(); o.position.set(x, y, z); o.rotation.y = ry; g.add(o); return o; };
+
+// ── Roofs: shingle tiles laid in staggered rows down both slopes ──
+const TILE_GEO = rbox(0.34, 0.05, 0.3, 0.018);
+const TILE_MAT = new T.MeshStandardMaterial({ color: WHITE, roughness: 0.7 });
+function roof(g, { x = 0, y, z = 0, w, d, h, color, oh = 0.32, wall = null, trim = WHITE }) {
+  const D = d / 2 + oh, W = w + 2 * oh, L = Math.hypot(h, D), a = Math.atan2(h, D), y0 = y - (oh * h) / D;
+  if (wall) {
+    const s = new T.Shape(); s.moveTo(-d / 2, 0); s.lineTo(d / 2, 0); s.lineTo(0, y0 + h - y); s.closePath();
+    const geo = new T.ExtrudeGeometry(s, { depth: w - 0.02, bevelEnabled: false });
+    geo.translate(0, 0, -(w - 0.02) / 2); geo.rotateY(Math.PI / 2); put(g, geo, wall, x, y, z);
+  }
+  const s2 = new T.Shape(); s2.moveTo(-D, 0); s2.lineTo(D, 0); s2.lineTo(0, h); s2.closePath();
+  const depth = wall ? w - 0.04 : W - 0.06;
+  const core = new T.ExtrudeGeometry(s2, { depth, bevelEnabled: false });
+  core.translate(0, 0, -depth / 2); core.rotateY(Math.PI / 2); put(g, core, shade(color, -0.35), x, y0 - 0.02, z);
+  const rows = Math.max(3, Math.round(L / 0.19)), cols = Math.ceil(W / 0.31) + 1;
+  const im = new T.InstancedMesh(TILE_GEO, TILE_MAT, rows * cols * 2);
+  im.castShadow = im.receiveShadow = true;
+  const dm = new T.Object3D(), col = new T.Color(); let n = 0;
+  for (const side of [1, -1]) for (let i = 0; i < rows; i++) {
+    const t = (i + 0.5) / rows, zz = side * D * (1 - t), yy = y0 + h * t, nz = (side * h) / L, ny = D / L;
+    for (let j = 0; j < cols; j++) {
+      const xx = -W / 2 + 0.155 + j * 0.31 + (i % 2 ? 0.155 : 0);
+      if (xx > W / 2 - 0.08) continue;
+      dm.position.set(x + xx, yy + ny * 0.045, z + zz + nz * 0.045); dm.rotation.set(side * a, 0, 0); dm.updateMatrix();
+      im.setMatrixAt(n, dm.matrix); im.setColorAt(n, col.set(shade(color, (rnd() - 0.6) * 0.16 - (rows - i) * 0.006))); n++;
+    }
+  }
+  im.count = n; g.add(im);
+  put(g, new T.CylinderGeometry(0.09, 0.09, W + 0.06, 12), shade(color, -0.4), x, y0 + h + 0.05, z, 0, 0, Math.PI / 2);
+  for (const sx of [-1, 1]) for (const side of [1, -1]) put(g, rbox(0.07, 0.1, L + 0.04, 0.02), trim, x + sx * (W / 2 + 0.03), y0 + h / 2 + (D / L) * 0.08, z + (side * D) / 2 + ((side * h) / L) * 0.08, side * a);
+  for (const side of [1, -1]) B(g, W, 0.08, 0.07, trim, x, y0 + 0.03, z + side * (D + 0.01), 0.02);
+}
+
+// ── Walls, stone foundations, timber ──
+function stoneFace(g, cx, cz, width, ry, y0 = 0, hgt = 0.36) {
+  const o = grp(g, cx, y0, cz, ry);
+  for (let row = 0; row < 2; row++) {
+    let x = -width / 2 + (row ? 0.14 : 0);
+    while (x < width / 2 - 0.05) {
+      const wv = Math.min(0.22 + rnd() * 0.22, width / 2 - x);
+      if (wv > 0.07) B(o, wv - 0.035, hgt / 2 - 0.035, 0.08, shade("#a9a296", (rnd() - 0.5) * 0.22), x + wv / 2, row * (hgt / 2) + hgt / 4, 0.03, 0.03);
+      x += wv;
+    }
+  }
+}
+function walls(g, { x = 0, z = 0, w, d, h, c, y0 = 0, stone = true, corners = true }) {
+  Bb(g, w, h, d, c, x, y0, z, 0.06);
+  if (stone) {
+    stoneFace(g, x, z + d / 2, w, 0, y0); stoneFace(g, x, z - d / 2, w, Math.PI, y0);
+    stoneFace(g, x - w / 2, z, d, -Math.PI / 2, y0); stoneFace(g, x + w / 2, z, d, Math.PI / 2, y0);
+  }
+  if (corners) for (const sx of [-1, 1]) for (const sz of [-1, 1]) Bb(g, 0.14, h - 0.36, 0.14, shade(c, -0.12), x + (sx * w) / 2, y0 + 0.36, z + (sz * d) / 2, 0.04);
+}
+const TIMBER = "#7a4e2c";
+function beam(g, x0, y0, x1, y1, z, c = TIMBER) {
+  const len = Math.hypot(x1 - x0, y1 - y0);
+  put(g, rbox(len, 0.1, 0.07, 0.02), c, (x0 + x1) / 2, (y0 + y1) / 2, z, 0, 0, Math.atan2(y1 - y0, x1 - x0));
+}
+
+// ── Windows and doors (built facing +z, turned with ry) ──
+function win(g, x, y, z, { w = 0.6, h = 0.72, ry = 0, shut = null, box = false, arch = false } = {}) {
+  const o = grp(g, x, y, z, ry);
+  B(o, w + 0.14, h + 0.14, 0.08, WHITE, 0, 0, 0, 0.03);
+  B(o, w, h, 0.06, GLASS, 0, 0, 0.03, 0.02);
+  B(o, 0.045, h, 0.04, WHITE, 0, 0, 0.07, 0.01);
+  B(o, w, 0.045, 0.04, WHITE, 0, h * 0.08, 0.07, 0.01);
+  if (arch) put(o, new T.CylinderGeometry(w / 2 + 0.07, w / 2 + 0.07, 0.08, 20, 1, false, -Math.PI / 2, Math.PI), WHITE, 0, h / 2, 0, Math.PI / 2, 0, 0);
+  B(o, w + 0.28, 0.07, 0.2, "#efebe2", 0, -h / 2 - 0.1, 0.07, 0.02);
+  if (shut) for (const s of [-1, 1]) {
+    const sx = s * (w / 2 + w * 0.22 + 0.1);
+    B(o, w * 0.44, h + 0.1, 0.05, shut, sx, 0, 0.02, 0.02);
+    for (let k = -1; k <= 1; k++) B(o, w * 0.34, 0.03, 0.02, shade(shut, -0.28), sx, k * h * 0.28, 0.055, 0.005);
+  }
+  if (box) {
+    B(o, w + 0.14, 0.16, 0.2, "#8a5530", 0, -h / 2 - 0.23, 0.14, 0.03);
+    for (let k = 0; k < 5; k++) {
+      const fx = -w / 2 + 0.06 + (k * (w - 0.12)) / 4;
+      ball(o, 0.065, "#3a9a48", fx, -h / 2 - 0.13, 0.13, 8); ball(o, 0.055, FLOWER[k % 4], fx + 0.02, -h / 2 - 0.08, 0.2, 8);
+    }
+  }
+  return o;
+}
+function door(g, x, z, { c = "#9a5a30", w = 0.72, h = 1.28, ry = 0, y0 = 0, lamp = true, double = false, step = true } = {}) {
+  const o = grp(g, x, y0, z, ry);
+  if (step) Bb(o, w + 0.42, 0.08, 0.46, "#cfc8ba", 0, 0, 0.2, 0.03);
+  Bb(o, w + 0.18, h + 0.12, 0.08, WHITE, 0, 0.06, 0, 0.03);
+  const leaves = double ? [-1, 1] : [0];
+  for (const s of leaves) {
+    const lw = double ? w / 2 - 0.03 : w, lx = (s * w) / 4;
+    Bb(o, lw, h, 0.08, c, lx, 0.08, 0.03, 0.025);
+    for (const yy of [0.25, 0.8]) Bb(o, lw * 0.66, 0.36, 0.03, shade(c, -0.18), lx, yy, 0.08, 0.015);
+    ball(o, 0.045, GOLD, double ? s * 0.07 : w * 0.3, 0.08 + h * 0.48, 0.1, 8);
+  }
+  if (lamp) {
+    const lx = w / 2 + 0.32;
+    Bb(o, 0.06, 0.14, 0.14, "#2f3440", lx, h * 0.78, 0.06, 0.01);
+    put(o, rbox(0.16, 0.2, 0.16, 0.03), null, lx, h * 0.78 + 0.18, 0.15, 0, 0, 0, GLOW);
+    Bb(o, 0.21, 0.05, 0.21, "#2f3440", lx, h * 0.78 + 0.28, 0.15, 0.01);
+  }
+  return o;
+}
+function slidingDoors(g, x, z, w = 1.8, h = 1.4) {
+  Bb(g, w + 0.16, h + 0.1, 0.1, "#d7dbe0", x, 0, z, 0.03);
+  for (const s of [-1, 1]) Bb(g, w / 2 - 0.06, h - 0.08, 0.06, GLASS, x + (s * w) / 4, 0.04, z + 0.04 + s * 0.005, 0.02);
+  Bb(g, 0.05, h - 0.08, 0.07, "#d7dbe0", x, 0.04, z + 0.05, 0.01);
+  Bb(g, 0.5, 0.08, 0.06, "#3a3f4a", x, h + 0.02, z + 0.07, 0.02);
+}
+
+// ── Signs and emblems (text painted on a canvas) ──
+function textSign(g, text, { w, h, bg, fg, x, y, z, border = "#2f3448", font = '"Arial Black", "Segoe UI", sans-serif' }) {
+  const cv = document.createElement("canvas"); cv.width = 512; cv.height = Math.max(64, Math.round((512 * h) / w));
+  const c = cv.getContext("2d");
+  c.fillStyle = bg; c.fillRect(0, 0, cv.width, cv.height);
+  c.fillStyle = fg; c.textAlign = "center"; c.textBaseline = "middle";
+  let size = cv.height * 0.66; c.font = `900 ${size}px ${font}`;
+  const fit = (cv.width * 0.86) / c.measureText(text).width; if (fit < 1) { size *= fit; c.font = `900 ${size}px ${font}`; }
+  c.fillText(text, cv.width / 2, cv.height / 2 + size * 0.04);
+  const tex = new T.CanvasTexture(cv); tex.anisotropy = 4;
+  B(g, w + 0.1, h + 0.1, 0.1, border, x, y, z, 0.04);
+  const m = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshStandardMaterial({ map: tex, roughness: 0.6 }));
+  m.position.set(x, y, z + 0.056); g.add(m);
+}
+const POKE_TEX = (() => {
+  const cv = document.createElement("canvas"); cv.width = cv.height = 256; const c = cv.getContext("2d");
+  c.fillStyle = "#e3352f"; c.beginPath(); c.arc(128, 128, 126, Math.PI, 0); c.fill();
+  c.fillStyle = WHITE; c.beginPath(); c.arc(128, 128, 126, 0, Math.PI); c.fill();
+  c.fillStyle = "#2f2f35"; c.fillRect(0, 116, 256, 24); c.beginPath(); c.arc(128, 128, 42, 0, Math.PI * 2); c.fill();
+  c.fillStyle = WHITE; c.beginPath(); c.arc(128, 128, 27, 0, Math.PI * 2); c.fill();
+  return new T.CanvasTexture(cv);
+})();
+const POKE_MAT = new T.MeshStandardMaterial({ map: POKE_TEX, roughness: 0.45 });
+function emblem(g, x, y, z, r) {
+  put(g, new T.CylinderGeometry(r + 0.05, r + 0.05, 0.1, 36), "#2f2f35", x, y, z, Math.PI / 2);
+  const m = new T.Mesh(new T.CircleGeometry(r, 36), POKE_MAT); m.position.set(x, y, z + 0.052); g.add(m);
+}
+
+// ── Garden and street props ──
+function lot(g, w = 6, d = 5.4, c = GRASS) {
+  Bb(g, w, 0.25, d, c, 0, -0.25, 0, 0.1);
+  Bb(g, w - 0.12, 0.55, d - 0.12, "#a8784a", 0, -0.78, 0, 0.08);
+  if (c === GRASS) for (let i = 0; i < 26; i++) { const tx = (rnd() - 0.5) * (w - 0.4), tz = (rnd() - 0.5) * (d - 0.4); put(g, new T.ConeGeometry(0.035, 0.14, 5), "#4aa840", tx, 0.06, tz); }
+}
+const path = (g, x, z0, z1, w = 0.85, c = PATH) => Bb(g, w, 0.03, z1 - z0, c, x, 0, (z0 + z1) / 2, 0.012);
+function tree(g, x, z, s = 1) {
+  cyl(g, 0.12 * s, 0.19 * s, 0.95 * s, "#8a5a32", x, 0, z, 10);
+  ball(g, 0.78 * s, LEAF[0], x, 1.28 * s, z, 16);
+  ball(g, 0.56 * s, LEAF[1], x + 0.38 * s, 1.18 * s, z + 0.16 * s, 14);
+  ball(g, 0.52 * s, LEAF[1], x - 0.33 * s, 1.22 * s, z - 0.2 * s, 14);
+  ball(g, 0.5 * s, LEAF[2], x + 0.05 * s, 1.8 * s, z + 0.06 * s, 14);
+}
+function bush(g, x, z, s = 1, c = "#3f9a48") { ball(g, 0.34 * s, c, x, 0.27 * s, z); ball(g, 0.27 * s, shade(c, 0.12), x + 0.25 * s, 0.22 * s, z + 0.1 * s); ball(g, 0.25 * s, shade(c, -0.06), x - 0.24 * s, 0.2 * s, z - 0.05 * s); }
+function flowers(g, x, z, n = 6, spread = 0.55) {
+  for (let k = 0; k < n; k++) {
+    const fx = x + (rnd() - 0.5) * spread, fz = z + (rnd() - 0.5) * spread * 0.6;
+    cyl(g, 0.012, 0.012, 0.2, "#3a8a3a", fx, 0, fz, 5); ball(g, 0.06, FLOWER[k % 4], fx, 0.22, fz, 8);
+  }
+}
+function fence(g, x0, z0, x1, z1, c = WHITE) {
+  const len = Math.hypot(x1 - x0, z1 - z0), alongX = Math.abs(x1 - x0) >= Math.abs(z1 - z0), n = Math.max(1, Math.round(len / 0.3));
+  for (const yy of [0.17, 0.38]) B(g, alongX ? len : 0.05, 0.05, alongX ? 0.05 : len, c, (x0 + x1) / 2, yy, (z0 + z1) / 2, 0.015);
+  for (let i = 0; i <= n; i++) { const px = x0 + ((x1 - x0) * i) / n, pz = z0 + ((z1 - z0) * i) / n; Bb(g, 0.08, 0.48, 0.08, c, px, 0, pz, 0.02); put(g, new T.ConeGeometry(0.06, 0.08, 4), c, px, 0.52, pz, 0, Math.PI / 4); }
+}
+function hedge(g, x, z, w, d) { Bb(g, w, 0.55, d, "#2f8a3e", x, 0, z, 0.14); Bb(g, w - 0.06, 0.08, d - 0.06, "#45a552", x, 0.53, z, 0.04); }
+function lampPost(g, x, z) {
+  cyl(g, 0.05, 0.08, 1.7, "#2f3440", x, 0, z, 10); cyl(g, 0.12, 0.14, 0.1, "#2f3440", x, 0, z, 10);
+  put(g, rbox(0.2, 0.26, 0.2, 0.03), null, x, 1.85, z, 0, 0, 0, GLOW);
+  put(g, new T.ConeGeometry(0.2, 0.16, 4), "#2f3440", x, 2.05, z, 0, Math.PI / 4);
+}
+function bench(g, x, z, ry = 0) {
+  const o = grp(g, x, 0, z, ry);
+  for (const sx of [-0.45, 0.45]) Bb(o, 0.07, 0.32, 0.36, "#4a4f5a", sx, 0, 0, 0.02);
+  for (let k = 0; k < 3; k++) Bb(o, 1.1, 0.05, 0.1, "#b07a46", 0, 0.32, -0.12 + k * 0.12, 0.02);
+  for (let k = 0; k < 2; k++) Bb(o, 1.1, 0.08, 0.04, "#b07a46", 0, 0.48 + k * 0.13, -0.19, 0.015);
+}
+function barrel(g, x, z) { cyl(g, 0.22, 0.2, 0.52, "#9a6a3a", x, 0, z, 14); for (const yy of [0.1, 0.38]) cyl(g, 0.228, 0.228, 0.04, "#4a4a4a", x, yy, z, 14); }
+function crate(g, x, z, s = 0.42, y0 = 0) { Bb(g, s, s, s, "#c08a50", x, y0, z, 0.03); for (const yy of [0.1, 0.9]) Bb(g, s + 0.02, 0.05, s + 0.02, "#9a6a36", x, y0 + s * yy, z, 0.01); }
+function pot(g, x, z, s = 1) { cyl(g, 0.2 * s, 0.15 * s, 0.3 * s, "#c46a3c", x, 0, z, 14); ball(g, 0.24 * s, "#3f9a48", x, 0.42 * s, z, 12); }
+function car(g, x, z, color, ry = 0) {
+  const o = grp(g, x, 0, z, ry);
+  Bb(o, 1.9, 0.42, 0.98, color, 0, 0.16, 0, 0.16);
+  Bb(o, 1.05, 0.42, 0.9, color, -0.12, 0.52, 0, 0.14);
+  Bb(o, 1.07, 0.26, 0.92, GLASS, -0.12, 0.6, 0, 0.08);
+  for (const sx of [-0.62, 0.62]) for (const sz of [-0.48, 0.48]) put(o, new T.CylinderGeometry(0.2, 0.2, 0.16, 18), "#2a2a30", sx, 0.2, sz, Math.PI / 2);
+  for (const sz of [-0.3, 0.3]) put(o, rbox(0.06, 0.1, 0.18, 0.02), null, 0.95, 0.38, sz, 0, 0, 0, GLOW);
+}
+function chimney(g, x, y0, z, h = 1.3) { Bb(g, 0.44, h, 0.44, "#b5634b", x, y0, z, 0.04); for (let yy = 0.25; yy < h; yy += 0.25) Bb(g, 0.46, 0.025, 0.46, "#9a503c", x, y0 + yy, z, 0.005); Bb(g, 0.54, 0.12, 0.54, "#6b6b6b", x, y0 + h, z, 0.03); }
+function awning(g, x, y, z, w, colors, n = 8) {
+  const sw = w / n;
+  for (let i = 0; i < n; i++) {
+    const c = colors[i % colors.length], sx = x - w / 2 + sw * (i + 0.5);
+    put(g, rbox(sw, 0.05, 0.75, 0.015), c, sx, y, z + 0.33, 0.42);
+    Bb(g, sw, 0.18, 0.04, c, sx, y - 0.3, z + 0.68, 0.015);
+    ball(g, sw * 0.42, c, sx, y - 0.31, z + 0.68, 10);
+  }
+}
+
+// ── The buildings ──
+function hut() {
+  const g = new T.Group(); lot(g);
+  const z = -0.5, d = 2.0, w = 2.4, h = 1.5, zf = z + d / 2;
+  walls(g, { z, w, d, h, c: "#c99a62", corners: false });
+  for (let y = 0.45; y < h; y += 0.22) Bb(g, w + 0.04, 0.03, d + 0.04, "#a7784a", 0, y, z, 0.01);
+  roof(g, { y: h, z, w, d, h: 0.95, color: "#8c7a62", wall: "#c99a62", trim: "#6e5238" });
+  door(g, -0.45, zf + 0.02, { c: "#7a5232", w: 0.64, h: 1.12, lamp: false });
+  win(g, 0.6, 0.95, zf + 0.02, { w: 0.48, h: 0.48, shut: "#7a5232" });
+  win(g, w / 2 + 0.02, 0.95, z, { w: 0.44, h: 0.44, ry: Math.PI / 2 });
+  path(g, -0.45, zf + 0.4, 2.7, 0.7);
+  barrel(g, 1.55, 0.85); crate(g, 1.55, 1.45); crate(g, 1.95, 1.1, 0.34);
+  for (let i = 0; i < 4; i++) put(g, new T.CylinderGeometry(0.1, 0.1, 0.9, 10), "#a57446", -1.7, 0.1 + (i % 2) * 0.17 + (i > 1 ? 0.17 : 0), -0.2 + (i % 2) * 0.2 - (i > 1 ? 0.1 : 0), 0, 0, Math.PI / 2);
+  tree(g, -2.1, -1.6, 0.9); bush(g, 2.2, -1.5, 0.9); flowers(g, 1.0, 2.0, 5);
+  for (let i = 0; i < 6; i++) put(g, new T.ConeGeometry(0.07, 0.42, 5), "#3c9a46", 2.3 + (i % 3) * 0.16, 0.2, 1.8 + Math.floor(i / 3) * 0.18);
+  return g;
+}
+function cottage() {
+  const g = new T.Group(); lot(g);
+  const z = -0.6, w = 3.0, d = 2.3, h = 1.8, zf = z + d / 2, wall = "#f7ebcf", red = "#c8483a";
+  walls(g, { z, w, d, h, c: wall });
+  for (const yy of [0.98, h - 0.06]) Bb(g, w + 0.04, 0.1, 0.07, TIMBER, 0, yy, zf + 0.02, 0.02);
+  for (const xx of [-1.45, -0.62, 0.62, 1.45]) Bb(g, 0.1, h - 0.4, 0.07, TIMBER, xx, 0.36, zf + 0.02, 0.02);
+  beam(g, -1.45, 1.0, -0.62, 1.7, zf + 0.02); beam(g, 1.45, 1.0, 0.62, 1.7, zf + 0.02);
+  roof(g, { y: h, z, w, d, h: 1.35, color: red, wall, trim: TIMBER });
+  chimney(g, 0.95, 2.1, -1.0);
+  door(g, 0, zf + 0.02, { c: "#2f6e4a" });
+  for (const s of [-1, 1]) win(g, s * 1.04, 0.62, zf + 0.02, { w: 0.42, h: 0.5, shut: "#4f8a52", box: true });
+  for (const s of [-1, 1]) Bb(g, 0.08, 1.4, 0.08, WHITE, s * 0.62, 0, zf + 0.85, 0.02);
+  roof(g, { y: 1.42, z: zf + 0.42, w: 1.3, d: 0.86, h: 0.4, color: red, oh: 0.12 });
+  path(g, 0, zf + 0.45, 2.7, 0.8);
+  fence(g, -2.9, 2.55, -0.6, 2.55); fence(g, 0.6, 2.55, 2.9, 2.55);
+  for (const s of [-1, 1]) { Bb(g, 0.14, 0.62, 0.14, WHITE, s * 0.6, 0, 2.55, 0.03); ball(g, 0.1, WHITE, s * 0.6, 0.7, 2.55, 10); }
+  flowers(g, -1.8, 2.2, 7, 1.2); flowers(g, 1.8, 2.2, 7, 1.2);
+  tree(g, -2.2, -1.7, 0.95); bush(g, 2.25, -0.4, 1); bush(g, -2.3, 0.6, 0.8);
+  return g;
+}
+function playerHouse() {
+  const g = new T.Group(); lot(g);
+  const z = -0.6, w = 3.4, d = 2.6, h = 3.0, zf = z + d / 2, wall = "#f8f0dc", blue = "#4a6fb0";
+  walls(g, { z, w, d, h, c: wall });
+  Bb(g, w + 0.08, 0.12, d + 0.08, "#e2d6bc", 0, 1.5, z, 0.03);
+  roof(g, { y: h, z, w, d, h: 1.55, color: blue, wall });
+  chimney(g, -1.0, 3.3, -1.1, 1.2);
+  door(g, 0, zf + 0.02, { c: "#b2442e" });
+  roof(g, { y: 1.58, z: zf + 0.3, w: 1.2, d: 0.6, h: 0.32, color: blue, oh: 0.1 });
+  for (const s of [-1, 1]) win(g, s * 1.08, 0.95, zf + 0.02, { shut: blue });
+  for (const xx of [-1.08, 0, 1.08]) win(g, xx, 2.32, zf + 0.02, { w: 0.52, h: 0.6, shut: blue, box: xx !== 0 });
+  for (const s of [-1, 1]) for (const yy of [0.95, 2.32]) win(g, s * (w / 2 + 0.02), yy, z, { w: 0.5, h: 0.6, ry: (s * Math.PI) / 2 });
+  path(g, 0, zf + 0.45, 2.7, 0.85);
+  cyl(g, 0.04, 0.04, 0.85, "#6b6b6b", 1.7, 0, 2.2, 8); Bb(g, 0.3, 0.26, 0.44, "#d23c30", 1.7, 0.85, 2.2, 0.12); Bb(g, 0.03, 0.2, 0.06, GOLD, 1.86, 0.95, 2.1, 0.01);
+  for (const xx of [-2.4, -1.7, 1.15]) bush(g, xx, 1.0, 0.75, "#3f9a48");
+  flowers(g, -2.0, 1.8, 6, 1.0);
+  tree(g, -2.3, -1.9, 1.05); tree(g, 2.35, -1.8, 0.9);
+  return g;
+}
+function villa() {
+  const g = new T.Group(); lot(g, 6.4, 5.8);
+  const wall = "#f6ead6", terra = "#b85d3a", z = -0.7, w = 3.4, d = 2.8, h = 3.2, zf = z + d / 2;
+  walls(g, { x: -0.8, z, w, d, h, c: wall });
+  Bb(g, w + 0.08, 0.12, d + 0.08, "#e4d6bd", -0.8, 1.55, z, 0.03);
+  roof(g, { x: -0.8, y: h, z, w, d, h: 1.6, color: terra, wall });
+  chimney(g, -1.9, 3.6, -1.3, 1.1);
+  const gz = -0.5, gd = 2.4, gzf = gz + gd / 2;
+  walls(g, { x: 2.05, z: gz, w: 1.9, d: gd, h: 1.85, c: shade(wall, -0.05) });
+  roof(g, { x: 2.05, y: 1.85, z: gz, w: 1.9, d: gd, h: 0.85, color: terra, wall: shade(wall, -0.05) });
+  Bb(g, 1.45, 1.35, 0.06, "#d9dde2", 2.05, 0, gzf + 0.02, 0.03);
+  for (let yy = 0.2; yy < 1.3; yy += 0.18) Bb(g, 1.4, 0.03, 0.03, "#b8bec6", 2.05, yy, gzf + 0.06, 0.01);
+  door(g, -0.8, zf + 0.02, { c: "#5a3a26", double: true, w: 1.0 });
+  for (const xx of [-2.0, 0.4]) win(g, xx, 0.95, zf + 0.02, { w: 0.7, h: 0.8, shut: "#7a4e2c" });
+  for (const xx of [-2.0, 0.4]) win(g, xx, 2.45, zf + 0.02, { w: 0.6, h: 0.7, arch: true });
+  door(g, -0.8, zf + 0.02, { y0: 1.62, w: 0.7, h: 1.1, c: GLASS, lamp: false, step: false });
+  Bb(g, 1.7, 0.1, 0.7, "#e8dfcd", -0.8, 1.6, zf + 0.35, 0.03);
+  for (let xx = -1.6; xx <= 0.01; xx += 0.2) Bb(g, 0.04, 0.42, 0.04, WHITE, xx, 1.7, zf + 0.66, 0.01);
+  Bb(g, 1.72, 0.05, 0.06, WHITE, -0.8, 2.1, zf + 0.66, 0.015);
+  path(g, -0.8, zf + 0.45, 2.9, 1.0); path(g, 2.05, gzf + 0.1, 2.9, 1.5, "#ddd6c6");
+  car(g, 2.05, 1.9, "#3a7bd5", Math.PI / 2);
+  hedge(g, -3.0, 0.2, 0.4, 5.0); hedge(g, 3.0, -0.9, 0.4, 3.6);
+  lampPost(g, -1.55, 2.3); flowers(g, -2.3, 1.8, 6, 0.9); tree(g, -2.5, -2.3, 1.0);
+  return g;
+}
+function mansion() {
+  const g = new T.Group(); lot(g, 6.8, 6.2);
+  const wall = "#f8f2e4", slate = "#3f5a8a", z = -1.2, zf = z + 1.2;
+  walls(g, { z, w: 2.8, d: 2.4, h: 3.8, c: wall });
+  roof(g, { y: 3.8, z, w: 2.8, d: 2.4, h: 1.5, color: slate, wall });
+  for (const s of [-1, 1]) {
+    walls(g, { x: s * 2.2, z, w: 1.6, d: 2.2, h: 2.7, c: wall });
+    roof(g, { x: s * 2.2, y: 2.7, z, w: 1.6, d: 2.2, h: 1.0, color: slate, wall });
+    for (const yy of [0.95, 2.05]) win(g, s * 2.2, yy, z + 1.12, { w: 0.55, h: 0.7, shut: slate, box: yy < 1 });
+    Bb(g, 1.66, 0.1, 2.26, GOLD, s * 2.2, 2.6, z, 0.02);
+  }
+  for (const xx of [-0.75, 0.75]) win(g, xx, 3.15, zf + 0.02, { w: 0.5, h: 0.62, arch: true });
+  for (const xx of [-1.05, -0.35, 0.35, 1.05]) { cyl(g, 0.11, 0.12, 2.5, WHITE, xx, 0.12, zf + 0.9, 16); Bb(g, 0.32, 0.12, 0.32, "#e8e2d6", xx, 0, zf + 0.9, 0.03); Bb(g, 0.3, 0.1, 0.3, "#e8e2d6", xx, 2.62, zf + 0.9, 0.03); }
+  Bb(g, 2.9, 0.18, 1.3, WHITE, 0, 2.72, zf + 0.5, 0.04);
+  const ped = new T.Shape(); ped.moveTo(-1.45, 0); ped.lineTo(1.45, 0); ped.lineTo(0, 0.62); ped.closePath();
+  const pg = new T.ExtrudeGeometry(ped, { depth: 0.22, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 2 });
+  put(g, pg, WHITE, 0, 2.9, zf + 0.9); Bb(g, 2.95, 0.07, 0.06, GOLD, 0, 2.86, zf + 1.17, 0.02);
+  emblem(g, 0, 3.12, zf + 1.17, 0.18);
+  door(g, 0, zf + 0.02, { c: GOLD, double: true, w: 1.0, h: 1.5 });
+  for (let k = 0; k < 3; k++) Bb(g, 2.6 - k * 0.3, 0.1, 0.35, "#e2dccf", 0, k * 0.1, zf + 1.45 - k * 0.12, 0.03);
+  const fz = 2.05;
+  cyl(g, 0.95, 1.0, 0.38, "#e8e2d6", 0, 0, fz, 28); put(g, new T.CylinderGeometry(0.86, 0.86, 0.04, 28), null, 0, 0.36, fz, 0, 0, 0, WATER);
+  cyl(g, 0.12, 0.16, 0.85, "#e8e2d6", 0, 0.3, fz, 12); cyl(g, 0.42, 0.3, 0.12, "#e8e2d6", 0, 1.1, fz, 20);
+  put(g, new T.CylinderGeometry(0.36, 0.36, 0.03, 20), null, 0, 1.2, fz, 0, 0, 0, WATER); ball(g, 0.09, "#bfe6fb", 0, 1.32, fz, 10);
+  path(g, 0, zf + 1.5, 3.1, 1.2, "#e2dccf");
+  for (const s of [-1, 1]) { lampPost(g, s * 0.95, 2.95); put(g, new T.ConeGeometry(0.32, 0.9, 12), "#2f8a3e", s * 2.9, 0.45, 1.6); ball(g, 0.3, "#3a9a48", s * 2.9, 0.3, 2.5, 14); hedge(g, s * 2.1, 2.95, 1.6, 0.4); }
+  return g;
+}
+function pokemonCenter() {
+  const g = new T.Group(); lot(g, 6, 5.4, "#e8dcb8");
+  const z = -0.7, w = 4.4, d = 3.0, h = 2.3, zf = z + d / 2, red = "#d8402f";
+  walls(g, { z, w, d, h, c: "#fbfaf5" });
+  Bb(g, w + 0.06, 0.34, d + 0.06, red, 0, 1.48, z, 0.04);
+  roof(g, { y: h, z, w, d, h: 1.45, color: red, wall: "#fbfaf5" });
+  emblem(g, 0, h + 0.55, zf + 0.5, 0.42);
+  textSign(g, "POKéMON CENTER", { w: 2.6, h: 0.32, bg: WHITE, fg: red, x: 0, y: 2.02, z: zf + 0.04, border: red });
+  slidingDoors(g, 0, zf + 0.02, 1.9, 1.38);
+  Bb(g, 1.7, 0.02, 0.62, "#b8322a", 0, 0, zf + 0.42, 0.01);
+  for (const s of [-1, 1]) win(g, s * 1.6, 0.92, zf + 0.02, { w: 0.85, h: 0.7 });
+  for (const s of [-1, 1]) win(g, s * (w / 2 + 0.02), 1.0, z, { w: 0.7, h: 0.7, ry: (s * Math.PI) / 2 });
+  path(g, 0, zf + 0.75, 2.7, 1.6, "#d8cfb8");
+  for (const s of [-1, 1]) { bench(g, s * 2.1, 1.75, 0); pot(g, s * 1.15, zf + 0.5); flowers(g, s * 2.2, -2.2, 6, 1.0); }
+  lampPost(g, 2.7, 2.4); tree(g, -2.5, -2.3, 0.9);
+  return g;
+}
+function pokeMart() {
+  const g = new T.Group(); lot(g, 6, 5.4, "#e8dcb8");
+  const z = -0.6, w = 3.8, d = 2.8, h = 2.1, zf = z + d / 2, blue = "#3b6ccc";
+  walls(g, { z, w, d, h, c: "#fbfaf5" });
+  roof(g, { y: h, z, w, d, h: 1.3, color: blue, wall: "#fbfaf5" });
+  textSign(g, "MART", { w: 1.6, h: 0.42, bg: blue, fg: WHITE, x: 0, y: 1.82, z: zf + 0.04, border: "#1f3f8a" });
+  emblem(g, -1.35, 1.82, zf + 0.04, 0.2);
+  slidingDoors(g, -0.65, zf + 0.02, 1.2, 1.25);
+  Bb(g, 1.35, 0.95, 0.08, WHITE, 0.95, 0.3, zf + 0.02, 0.03); Bb(g, 1.2, 0.82, 0.06, GLASS, 0.95, 0.36, zf + 0.05, 0.02);
+  for (let k = 0; k < 4; k++) Bb(g, 0.2, 0.24, 0.05, FLOWER[k], 0.55 + k * 0.27, 0.42, zf + 0.09, 0.02);
+  Bb(g, 1.2, 0.04, 0.05, "#c9ccd1", 0.95, 0.68, zf + 0.09, 0.01);
+  awning(g, 0, 1.47, zf, 3.0, [blue, "#e0483c"], 10);
+  path(g, -0.65, zf + 0.75, 2.7, 1.3, "#d8cfb8");
+  crate(g, 1.9, 1.45); crate(g, 2.4, 1.6, 0.36); for (let k = 0; k < 6; k++) ball(g, 0.07, k % 2 ? "#e0483c" : "#f8d238", 1.78 + (k % 3) * 0.12, 0.47, 1.36 + Math.floor(k / 3) * 0.14, 8);
+  const sb = grp(g, -2.1, 0, 1.6, 0.3); put(sb, rbox(0.6, 0.75, 0.05, 0.02), "#2f3448", 0, 0.4, 0.1, -0.25); put(sb, rbox(0.6, 0.75, 0.05, 0.02), "#2f3448", 0, 0.4, -0.1, 0.25);
+  pot(g, -1.45, zf + 0.4); bush(g, 2.3, -1.6, 0.9); tree(g, -2.4, -2.1, 0.85);
+  return g;
+}
+function gym() {
+  const g = new T.Group(); lot(g, 6.6, 5.8, "#ddd6c6");
+  const z = -0.9, w = 5.0, d = 3.2, h = 2.7, zf = z + d / 2, stone = "#e4dccb", slate = "#5d6f94";
+  walls(g, { z, w, d, h, c: stone });
+  for (const yy of [0.95, 1.8]) Bb(g, w + 0.04, 0.05, d + 0.04, "#cfc5b0", 0, yy, z, 0.01);
+  roof(g, { y: h, z, w, d, h: 1.7, color: slate, wall: stone });
+  door(g, 0, zf + 0.02, { c: "#6b4a2e", double: true, w: 1.5, h: 1.75, lamp: false });
+  textSign(g, "GYM", { w: 1.2, h: 0.42, bg: WHITE, fg: "#3a3f55", x: 0, y: 2.25, z: zf + 0.04, border: "#3a3f55" });
+  emblem(g, 0, h + 0.6, zf + 0.52, 0.38);
+  for (const s of [-1, 1]) {
+    win(g, s * 1.75, 1.2, zf + 0.02, { w: 0.7, h: 0.9, arch: true });
+    Bb(g, 0.36, 1.1, 0.04, s < 0 ? "#d8402f" : "#3b6ccc", s * 1.1, 1.0, zf + 0.06, 0.02);
+    Bb(g, 0.6, 0.65, 0.6, "#cfc8ba", s * 1.3, 0, zf + 1.1, 0.04);
+    ball(g, 0.27, "#aab2be", s * 1.3, 0.92, zf + 1.1, 18);
+    put(g, new T.TorusGeometry(0.27, 0.03, 8, 24), "#7a8494", s * 1.3, 0.92, zf + 1.1, Math.PI / 2);
+    Bb(g, 0.34, 0.12, 0.04, GOLD, s * 1.3, 0.3, zf + 1.41, 0.01);
+  }
+  path(g, 0, zf + 0.45, 2.9, 1.8, "#cfc8ba");
+  cyl(g, 0.05, 0.05, 3.4, "#c9ccd1", -2.8, 0, 2.2, 8); Bb(g, 0.7, 0.44, 0.04, "#d8402f", -2.42, 2.75, 2.2, 0.01); ball(g, 0.08, GOLD, -2.8, 3.45, 2.2, 8);
+  for (const s of [-1, 1]) bush(g, s * 2.6, 0.95, 0.85);
+  return g;
+}
+function cafe() {
+  const g = new T.Group(); lot(g, 6, 5.4, "#e8dcb8");
+  const z = -0.8, w = 3.4, d = 2.5, h = 2.0, zf = z + d / 2, red = "#cf4a3c";
+  walls(g, { z, w, d, h, c: "#fff0d8" });
+  roof(g, { y: h, z, w, d, h: 1.2, color: red, wall: "#fff0d8" });
+  textSign(g, "CAFÉ", { w: 1.3, h: 0.4, bg: "#4a2c1a", fg: "#f8e6c0", x: 0, y: 1.72, z: zf + 0.04, border: "#2e1a0e" });
+  door(g, 0, zf + 0.02, { c: "#4a2c1a", lamp: false });
+  for (const s of [-1, 1]) win(g, s * 1.05, 0.85, zf + 0.02, { w: 0.85, h: 0.8 });
+  awning(g, 0, 1.4, zf, w, [red, WHITE], 10);
+  for (const xx of [-1.7, 0, 1.7]) {
+    const tz = 1.75;
+    cyl(g, 0.04, 0.06, 0.62, "#3a3f4a", xx, 0, tz, 8); cyl(g, 0.36, 0.36, 0.05, WHITE, xx, 0.62, tz, 20);
+    for (const s of [-1, 1]) { Bb(g, 0.26, 0.05, 0.26, "#b07a46", xx + s * 0.5, 0.36, tz, 0.02); Bb(g, 0.26, 0.3, 0.04, "#b07a46", xx + s * 0.5, 0.4, tz - 0.12, 0.015); for (const lx of [-0.1, 0.1]) Bb(g, 0.03, 0.36, 0.03, "#3a3f4a", xx + s * 0.5 + lx, 0, tz, 0.01); }
+    cyl(g, 0.025, 0.025, 1.0, "#e8e2d6", xx, 0.64, tz, 6);
+    for (let k = 0; k < 8; k++) put(g, new T.ConeGeometry(0.62, 0.32, 8, 1, true, (k * Math.PI) / 4, Math.PI / 4), k % 2 ? WHITE : red, xx, 1.78, tz);
+  }
+  const cb = grp(g, 2.45, 0, 0.75, -0.4); put(cb, rbox(0.55, 0.8, 0.05, 0.02), "#2b2f2a", 0, 0.42, 0.1, -0.22); put(cb, rbox(0.55, 0.8, 0.05, 0.02), "#2b2f2a", 0, 0.42, -0.1, 0.22);
+  for (const s of [-1, 1]) pot(g, s * 0.62, zf + 0.35, 0.9);
+  path(g, 0, zf + 0.45, 2.7, 1.2, "#d8cfb8"); tree(g, -2.4, -2.0, 0.9); bush(g, 2.3, -1.4, 0.8);
+  return g;
+}
+function devonTower() {
+  const g = new T.Group(); lot(g, 6, 5.4, "#d9d3c4");
+  const z = -0.8, w = 2.8, d = 2.4, h = 6.2, zf = z + d / 2, stone = "#ddd6c6", navy = "#2f4a7a";
+  walls(g, { z, w, d, h, c: stone, corners: true });
+  for (let yy = 1.55; yy < h - 0.3; yy += 0.85) Bb(g, w + 0.06, 0.07, d + 0.06, "#c3baa6", 0, yy, z, 0.015);
+  for (let yy = 2.0; yy < h - 0.5; yy += 0.85) for (const xx of [-0.85, 0, 0.85]) { win(g, xx, yy, zf + 0.02, { w: 0.5, h: 0.55 }); win(g, xx, yy, z - d / 2 - 0.02, { w: 0.5, h: 0.55, ry: Math.PI }); }
+  for (let yy = 2.0; yy < h - 0.5; yy += 0.85) for (const s of [-1, 1]) for (const zz of [-1.3, -0.3]) win(g, s * (w / 2 + 0.02), yy, zz, { w: 0.5, h: 0.55, ry: (s * Math.PI) / 2 });
+  slidingDoors(g, 0, zf + 0.02, 1.5, 1.25);
+  Bb(g, 2.2, 0.12, 0.9, navy, 0, 1.38, zf + 0.42, 0.04);
+  for (const s of [-1, 1]) cyl(g, 0.05, 0.05, 1.38, "#c9ccd1", s * 0.95, 0, zf + 0.8, 8);
+  Bb(g, w + 0.3, 0.28, d + 0.3, navy, 0, h, z, 0.05); Bb(g, w + 0.36, 0.06, d + 0.36, GOLD, 0, h + 0.28, z, 0.02);
+  textSign(g, "DEVON", { w: 1.7, h: 0.42, bg: navy, fg: WHITE, x: 0, y: h - 0.42, z: zf + 0.05, border: "#1d2f52" });
+  cyl(g, 0.04, 0.04, 1.2, "#8f8a80", 0.8, h + 0.34, z, 8); ball(g, 0.08, "#e3352f", 0.8, h + 1.58, z, 10);
+  path(g, 0, zf + 0.85, 2.7, 1.8, "#e8e2d6");
+  for (const s of [-1, 1]) { Bb(g, 0.8, 0.4, 0.8, "#bdb4a1", s * 2.0, 0, 1.5, 0.05); bush(g, s * 2.0, 1.5, 0.8); }
+  for (const s of [-1, 1]) { cyl(g, 0.035, 0.035, 2.6, "#c9ccd1", s * 2.6, 0, 0.3, 8); Bb(g, 0.5, 0.34, 0.03, "#3b6ccc", s * 2.6 + 0.27, 2.0, 0.3, 0.01); }
+  bench(g, -1.2, 2.2, 0); tree(g, 2.4, -2.1, 0.85);
+  return g;
+}
+
+const BUILDINGS = [
+  { name: "Pokémon Center", role: "Health spending", build: pokemonCenter },
+  { name: "Poké Mart", role: "Other spending", build: pokeMart },
+  { name: "Café", role: "Food spending", build: cafe },
+  { name: "Gym", role: "Net worth (the town hall)", build: gym },
+  { name: "Devon Corp. tower", role: "Salary", build: devonTower },
+  { name: "Hut", role: "Account under ₱10k", build: hut },
+  { name: "Cottage", role: "Account ₱10k to ₱50k", build: cottage },
+  { name: "Player's house", role: "Account ₱50k to ₱250k", build: playerHouse },
+  { name: "Rival's villa", role: "Account ₱250k to ₱1M", build: villa },
+  { name: "Champion's mansion", role: "Account ₱1M and up", build: mansion },
+];
+function build(i) { rnd = seeded(101 + i * 17); return BUILDINGS[i].build(); }
+
+// ── Lighting and framing ──
+function stageFor(group) {
+  const scene = new T.Scene(); scene.background = new T.Color(SKY);
+  scene.add(new T.HemisphereLight("#ffffff", "#7a9a68", 0.72));
+  const box = new T.Box3().setFromObject(group), c = box.getCenter(new T.Vector3()), r = box.getSize(new T.Vector3()).length() / 2;
+  const sun = new T.DirectionalLight("#fff3dc", 0.88); sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; sun.shadow.radius = 3;
+  sun.position.copy(c).add(new T.Vector3(0.55, 1.2, 0.85).normalize().multiplyScalar(r * 3)); sun.target.position.copy(c);
+  Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 0.1, far: r * 6 }); sun.shadow.camera.updateProjectionMatrix();
+  scene.add(sun, sun.target, group);
+  return { scene, center: c, radius: r };
+}
+function frame(cam, center, radius, dir = new T.Vector3(0.62, 0.55, 1)) {
+  const vfov = T.MathUtils.degToRad(cam.fov / 2), hfov = Math.atan(Math.tan(vfov) * cam.aspect);
+  const dist = (radius / Math.sin(Math.min(vfov, hfov))) * 0.86;
+  cam.position.copy(center).add(dir.normalize().multiplyScalar(dist)); cam.lookAt(center);
+  return dist;
+}
+
+// ── Big interactive viewer ──
+const canvas = document.getElementById("view"), viewer = document.getElementById("viewer");
+let renderer;
+try { renderer = new T.WebGLRenderer({ canvas, antialias: true }); }
+catch (e) { viewer.innerHTML = '<p class="err">This browser could not start 3D graphics, so the buildings cannot be shown here.</p>'; return; }
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
+const camera = new T.PerspectiveCamera(32, 16 / 10, 0.1, 300);
+const controls = new T.OrbitControls(camera, canvas);
+controls.enablePan = false; controls.enableDamping = true; controls.minPolarAngle = 0.25; controls.maxPolarAngle = 1.35;
+controls.autoRotate = !reduced; controls.autoRotateSpeed = 0.9;
+canvas.addEventListener("pointerdown", () => (controls.autoRotate = false));
+let current = null;
+function show(i) {
+  const s = stageFor(build(i)); current = s;
+  controls.target.copy(s.center);
+  const dist = frame(camera, s.center, s.radius);
+  controls.minDistance = dist * 0.45; controls.maxDistance = dist * 1.8; controls.autoRotate = !reduced; controls.update();
+  document.getElementById("vname").textContent = BUILDINGS[i].name;
+  document.getElementById("vrole").textContent = BUILDINGS[i].role;
+  document.querySelectorAll(".card").forEach((c, k) => c.setAttribute("aria-pressed", String(k === i)));
+}
+function resize() { const w = viewer.clientWidth, h = viewer.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+new ResizeObserver(resize).observe(viewer); resize();
+(function loop() { controls.update(); if (current) renderer.render(current.scene, camera); requestAnimationFrame(loop); })();
+
+// ── Picture cards, rendered one at a time off screen ──
+const grid = document.getElementById("grid");
+const imgs = BUILDINGS.map((b, i) => {
+  const card = document.createElement("button"); card.className = "card"; card.type = "button"; card.setAttribute("aria-pressed", "false");
+  card.innerHTML = `<div class="thumb">Drawing…</div><div class="meta"><b></b><span></span></div>`;
+  card.querySelector("b").textContent = b.name; card.querySelector("span").textContent = b.role;
+  card.addEventListener("click", () => { show(i); viewer.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" }); });
+  grid.appendChild(card); return card.querySelector(".thumb");
+});
+show(0);
+let thumbs;
+try { thumbs = new T.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); } catch (e) { thumbs = null; }
+if (thumbs) {
+  thumbs.setPixelRatio(1); thumbs.setSize(480, 360); thumbs.shadowMap.enabled = true; thumbs.shadowMap.type = T.PCFSoftShadowMap;
+  const cam = new T.PerspectiveCamera(32, 4 / 3, 0.1, 300);
+  let i = 0;
+  const next = () => {
+    if (i >= BUILDINGS.length) { thumbs.dispose(); thumbs.forceContextLoss(); return; }
+    const s = stageFor(build(i)); frame(cam, s.center, s.radius); thumbs.render(s.scene, cam);
+    const img = new Image(); img.alt = BUILDINGS[i].name; img.src = thumbs.domElement.toDataURL("image/png");
+    imgs[i].textContent = ""; imgs[i].appendChild(img);
+    i++; setTimeout(next, 30);
+  };
+  setTimeout(next, 200);
+} else imgs.forEach((t) => (t.textContent = "Tap to view"));
+})();
+</script>
