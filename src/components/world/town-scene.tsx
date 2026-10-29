@@ -7,7 +7,8 @@ import * as THREE from "three";
 import type { Block, Building, Route, SignPlacement, Waiter, World } from "@/lib/world";
 import { GLOW_COLORS, shade } from "@/lib/world";
 import { formatCurrency } from "@/lib/format";
-import { TownMaterial } from "./town-material";
+import { lotGeometry } from "./kit/buildings";
+import { BoxMaterial, asWritten, makeLotMaterial } from "./kit/material";
 
 interface TownSceneProps {
   world: World;
@@ -39,6 +40,19 @@ const TAP_SLOP = 6;
 const GROW_SECONDS = 0.7;
 const GROW_STAGGER = 0.035;
 
+/** How far building `index` has grown `t` seconds into the grow animation: 0 → 1, with a small overshoot. */
+function growth(t: number, index: number) {
+  const p = Math.min(1, Math.max(0, (t - index * GROW_STAGGER) / GROW_SECONDS));
+  // Ease out with a small overshoot, like a block popping into place.
+  const s = 1.4;
+  return p === 1 ? 1 : 1 + (s + 1) * Math.pow(p - 1, 3) + s * Math.pow(p - 1, 2);
+}
+
+/** Whether every building up to `last` has finished growing by `t`. */
+function grown(t: number, last: number) {
+  return t >= last * GROW_STAGGER + GROW_SECONDS;
+}
+
 const box = new THREE.BoxGeometry(1, 1, 1);
 const WHITE_HEX = "#ffffff";
 const scratch = new THREE.Object3D();
@@ -66,7 +80,7 @@ function StaticBlocks({ blocks, shadows = true, opacity = 1 }: { blocks: Block[]
     if (!mesh) return;
     blocks.forEach((b, i) => {
       writeMatrix(mesh, i, b);
-      mesh.setColorAt(i, scratchColor.set(b.color));
+      mesh.setColorAt(i, asWritten(scratchColor, b.color));
     });
     mesh.count = blocks.length;
     mesh.instanceMatrix.needsUpdate = true;
@@ -83,7 +97,7 @@ function StaticBlocks({ blocks, shadows = true, opacity = 1 }: { blocks: Block[]
       receiveShadow={shadows}
       raycast={() => null}
     >
-      <TownMaterial opacity={opacity} />
+      <BoxMaterial opacity={opacity} />
     </instancedMesh>
   );
 }
@@ -125,9 +139,9 @@ function Buildings({ world, selectedId, onSelect, animate, night }: Omit<TownSce
     const mesh = ref.current;
     if (!mesh) return;
     blocks.forEach((b, i) => {
-      scratchColor.set(b.color);
-      if (selected >= 0 && b.building !== selected) scratchColor.set(shade(b.color, 0.55));
-      else if (b.building === hovered) scratchColor.set(shade(b.color, 0.25));
+      asWritten(scratchColor, b.color);
+      if (selected >= 0 && b.building !== selected) asWritten(scratchColor, shade(b.color, 0.55));
+      else if (b.building === hovered) asWritten(scratchColor, shade(b.color, 0.25));
       // At night the glass lights up: a warm colour pushed past 1.0, and the
       // material turns the excess into light of its own (see addGlow).
       if (night && GLOW_COLORS.includes(b.color)) scratchColor.setRGB(1.85, 1.6, 1.15);
@@ -142,18 +156,9 @@ function Buildings({ world, selectedId, onSelect, animate, night }: Omit<TownSce
     if (!mesh || growStart.current === null) return;
     if (growStart.current < 0) growStart.current = clock.elapsedTime;
     const t = clock.elapsedTime - growStart.current;
-    let done = true;
-    blocks.forEach((b, i) => {
-      const local = (t - (b.building ?? 0) * GROW_STAGGER) / GROW_SECONDS;
-      const p = Math.min(1, Math.max(0, local));
-      if (p < 1) done = false;
-      // Ease out with a small overshoot, like a block popping into place.
-      const s = 1.4;
-      const grow = p === 1 ? 1 : 1 + (s + 1) * Math.pow(p - 1, 3) + s * Math.pow(p - 1, 2);
-      writeMatrix(mesh, i, b, grow);
-    });
+    blocks.forEach((b, i) => writeMatrix(mesh, i, b, growth(t, b.building ?? 0)));
     mesh.instanceMatrix.needsUpdate = true;
-    if (done) growStart.current = null;
+    if (grown(t, buildings.length)) growStart.current = null;
     else invalidate();
   });
 
@@ -185,9 +190,115 @@ function Buildings({ world, selectedId, onSelect, animate, night }: Omit<TownSce
         if (index !== null) onSelect(buildings[index].id);
       }}
     >
-      <TownMaterial />
+      <BoxMaterial />
     </instancedMesh>
   );
+}
+
+// ── Lots built by the kit: one merged mesh each ─────────────────────────────
+
+interface KitLotProps {
+  building: Building;
+  index: number;
+  geometry: THREE.BufferGeometry;
+  /** How far towards white: another lot is selected (0.55), or this one is hovered (0.25). */
+  dim: number;
+  night: boolean;
+  /** Changes on every rebuild of the town; with `animate`, the lot grows again. */
+  world: World;
+  animate: boolean;
+  onSelect: (id: string) => void;
+  onHover: (index: number | null) => void;
+}
+
+/**
+ * Everything on one lot — plate, building, garden, props — as ONE mesh, so
+ * a lot is a single draw call however many parts it has. Selection and
+ * night are uniforms on its own material, so a tap adds nothing to draw.
+ */
+function KitLot({ building, index, geometry, dim, night, world, animate, onSelect, onHover }: KitLotProps) {
+  const ref = useRef<THREE.Mesh>(null);
+  const invalidate = useThree((s) => s.invalidate);
+  const lot = useMemo(makeLotMaterial, []);
+  useEffect(() => () => lot.material.dispose(), [lot]);
+
+  useLayoutEffect(() => {
+    lot.dim.value = dim;
+    lot.night.value = night ? 1 : 0;
+    invalidate();
+  }, [lot, dim, night, invalidate]);
+
+  // Rise out of the ground with the rest of the town whenever the data changes.
+  const growStart = useRef<number | null>(null);
+  const reducedMotion = useMemo(prefersReducedMotion, []);
+  useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    growStart.current = reducedMotion || !animate ? null : -1;
+    mesh.scale.y = growStart.current === null ? 1 : 1e-3;
+    invalidate();
+    // As with the boxes, `animate` is read when the data changes, not reacted to.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [world, reducedMotion, invalidate]);
+
+  useFrame(({ clock }) => {
+    const mesh = ref.current;
+    if (!mesh || growStart.current === null) return;
+    if (growStart.current < 0) growStart.current = clock.elapsedTime;
+    const t = clock.elapsedTime - growStart.current;
+    mesh.scale.y = Math.max(1e-3, growth(t, index));
+    if (grown(t, index)) growStart.current = null;
+    else invalidate();
+  });
+
+  return (
+    <mesh
+      ref={ref}
+      position={[building.x, 0, building.z]}
+      geometry={geometry}
+      material={lot.material}
+      castShadow
+      receiveShadow
+      onPointerMove={(e) => {
+        if (e.pointerType !== "mouse") return;
+        e.stopPropagation();
+        onHover(index);
+        document.body.style.cursor = "pointer";
+      }}
+      onPointerOut={() => {
+        onHover(null);
+        document.body.style.cursor = "";
+      }}
+      onClick={(e) => {
+        if (e.delta > TAP_SLOP) return;
+        e.stopPropagation();
+        onSelect(building.id);
+      }}
+    />
+  );
+}
+
+function KitLots({ world, selectedId, onSelect, animate, night }: Omit<TownSceneProps, "traffic" | "hideAmounts">) {
+  const [hovered, setHovered] = useState<number | null>(null);
+  const lots = useMemo(
+    () => world.buildings.flatMap((b, index) => (b.model ? [{ building: b, index, geometry: lotGeometry(b.model) }] : [])),
+    [world.buildings],
+  );
+  const selected = selectedId === null ? -1 : world.buildings.findIndex((b) => b.id === selectedId);
+  return lots.map(({ building, index, geometry }) => (
+    <KitLot
+      key={building.id}
+      building={building}
+      index={index}
+      geometry={geometry}
+      dim={selected >= 0 && index !== selected ? 0.55 : hovered === index ? 0.25 : 0}
+      night={night}
+      world={world}
+      animate={animate}
+      onSelect={onSelect}
+      onHover={setHovered}
+    />
+  ));
 }
 
 // ── Traffic: townsfolk walking the money between lots ───────────────────────
@@ -420,11 +531,11 @@ function Traffic({ routes, waiters, selectedId, enabled, animate, night }: Traff
           scratch.scale.set(0, 0, 0);
           scratch.updateMatrix();
           mesh.setMatrixAt(slot, scratch.matrix);
-          mesh.setColorAt(slot, scratchColor.set(WHITE_HEX));
+          mesh.setColorAt(slot, asWritten(scratchColor, WHITE_HEX));
           continue;
         }
         // Off-route walkers fade towards white rather than vanishing.
-        mesh.setColorAt(slot, scratchColor.set(touches ? w.parts[p].color : shade(w.parts[p].color, 0.7)));
+        mesh.setColorAt(slot, asWritten(scratchColor, touches ? w.parts[p].color : shade(w.parts[p].color, 0.7)));
       }
     });
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -479,7 +590,7 @@ function Traffic({ routes, waiters, selectedId, enabled, animate, night }: Traff
       frustumCulled={false}
       raycast={() => null}
     >
-      <TownMaterial />
+      <BoxMaterial />
     </instancedMesh>
   );
 }
@@ -681,7 +792,8 @@ function buildSigns(buildings: Building[], hideAmounts: boolean, night: boolean,
   geometry.computeBoundingSphere();
 
   const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
+  // Painted colours show as painted: the canvas outputs linear, like the mockup did.
+  texture.colorSpace = THREE.NoColorSpace;
   // Signs are mostly seen at a slant; anisotropic filtering keeps the letters crisp.
   texture.anisotropy = anisotropy;
   return { geometry, texture };
@@ -713,7 +825,7 @@ function SignMesh({ buildings, hideAmounts, night }: { buildings: Building[]; hi
 function SelectedLabel({ world, selectedId }: Pick<TownSceneProps, "world" | "selectedId">) {
   const building = world.buildings.find((b) => b.id === selectedId);
   if (!building) return null;
-  const top = building.height + 0.9;
+  const top = (building.model ? lotGeometry(building.model).boundingBox!.max.y : building.height) + 0.9;
   return (
     <Html position={[building.x, top, building.z]} center zIndexRange={[20, 0]} style={{ pointerEvents: "none" }}>
       <div className="whitespace-nowrap rounded-full bg-[var(--text-primary)] px-2.5 py-1 text-xs font-semibold text-white shadow-lg">
@@ -722,6 +834,16 @@ function SelectedLabel({ world, selectedId }: Pick<TownSceneProps, "world" | "se
     </Html>
   );
 }
+
+const written = (hex: string) => asWritten(new THREE.Color(), hex);
+const LIGHTS = {
+  sky: written("#ffffff"),
+  ground: written("#7a9a68"),
+  sun: written("#fff3dc"),
+  nightSky: written("#7f95dd"),
+  nightGround: written("#1f2645"),
+  nightSun: written("#b9c6ff"),
+};
 
 /** Frames the town for the canvas's shape, and bounds the zoom around that. */
 function CameraRig({ halfW, halfD }: { halfW: number; halfD: number }) {
@@ -785,8 +907,10 @@ export default function TownScene({
     <div ref={wrapRef} className="h-full w-full">
     <Canvas
       shadows
-      // No tone mapping: the palette lands on screen as written, as saturated as a GBA's.
+      // No tone mapping, linear output, colours as written (`asWritten`): the
+      // palette lands on screen exactly as the approved mockup drew it.
       flat
+      linear
       dpr={[1, 1.5]}
       frameloop="demand"
       camera={{ fov: 35, near: 0.5, far: 400, position: [30, 26, 40] }}
@@ -800,21 +924,20 @@ export default function TownScene({
       }}
     >
       {/*
-        Day: bright, even daylight. Sky and sun are balanced so a sunlit top
-        shows its colour exactly as written, a shadow falls about half as
-        bright, and the toon bands keep tops, fronts and sides apart. The
-        sun sits front-right, so the facades facing the camera are lit.
+        Day: the mockup's soft daylight — a white sky over green-tinted
+        bounce light, and a warm sun front-right, so the facades facing the
+        camera are lit. (The mockup's intensities times π: r128's legacy lights.)
         Night: dim blue moonlight, so the lit windows and signs carry the scene.
       */}
       <hemisphereLight
-        color={night ? "#7f95dd" : "#ffffff"}
-        groundColor={night ? "#1f2645" : "#b8ae94"}
-        intensity={night ? 0.6 : 1.57}
+        color={night ? LIGHTS.nightSky : LIGHTS.sky}
+        groundColor={night ? LIGHTS.nightGround : LIGHTS.ground}
+        intensity={night ? 0.85 : 2.26}
       />
       <directionalLight
         position={[world.radius * 0.6, world.radius * 1.7, world.radius * 0.9]}
-        color={night ? "#b9c6ff" : "#fffaf0"}
-        intensity={night ? 0.5 : 1.57}
+        color={night ? LIGHTS.nightSun : LIGHTS.sun}
+        intensity={night ? 0.8 : 2.76}
         castShadow
         shadow-mapSize={[1024, 1024]}
         shadow-bias={-0.0004}
@@ -829,6 +952,7 @@ export default function TownScene({
       <StaticBlocks blocks={world.terrain} />
       <StaticBlocks blocks={world.clouds} shadows={false} opacity={0.92} />
       <Buildings world={world} selectedId={selectedId} onSelect={onSelect} animate={animate} night={night} />
+      <KitLots world={world} selectedId={selectedId} onSelect={onSelect} animate={animate} night={night} />
       <Traffic
         routes={world.routes}
         waiters={world.waiters}
@@ -839,8 +963,7 @@ export default function TownScene({
       />
       <SignMesh buildings={world.buildings} hideAmounts={hideAmounts} night={night} />
       <SelectedLabel world={world} selectedId={selectedId} />
-      <CameraRig halfW={world.halfW} halfD={world.halfD} />
-    </Canvas>
+      <CameraRig halfW={world.halfW} halfD={world.halfD} />    </Canvas>
     </div>
   );
 }

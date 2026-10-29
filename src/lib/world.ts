@@ -52,7 +52,19 @@ export interface Building {
   poster?: SignPlacement;
   /** Workplaces, stores, payroll: the band at the top of the front wall where the name letters are mounted. */
   led?: SignPlacement;
+  /**
+   * Drawn by the scene's building kit (rounded 3D) rather than as boxes. Lots
+   * with a model put no blocks in `World.blocks`; the kit builds and merges
+   * their geometry from this description.
+   */
+  model?: LotModel;
 }
+
+/** What the building kit draws on a lot. Plain data: the kit turns it into one merged mesh. */
+export type LotModel =
+  | { kind: "house"; tier: number; wall: string; roof: string; seed: number }
+  /** The Gym (town hall): `progress` is net worth over this month's goal, null with no goal. */
+  | { kind: "gym"; tier: number; progress: number | null };
 
 /**
  * A flat, +z-facing area on a lot where a sign's text goes: centre and the
@@ -204,12 +216,25 @@ export function nextHouse(balance: number): { label: string; min: number } | nul
   return next ? { label: next.label, min: next.min } : null;
 }
 
+/**
+ * The Gym's main hall for each tier, in lot coordinates (y from the lot
+ * surface): shared by the building kit, which draws it, and by `buildWorld`,
+ * which puts the "GYM" letters on its sign board.
+ */
+export function gymLayout(tier: number) {
+  if (tier === 0) return { w: 3.0, d: 2.4, h: 1.8, z: -0.7, sign: { y: 1.45, w: 0.9, h: 0.3 } };
+  const w = [0, 3.8, 4.3, 4.7, 5.0, 5.0][tier];
+  const h = [0, 2.2, 2.45, 2.7, 2.9, 3.1][tier];
+  return { w, d: 3.2, h, z: -0.9, sign: { y: h - 0.45, w: 1.2, h: 0.42 } };
+}
+
 // ── Layout constants ────────────────────────────────────────────────────────
 
-const LOT_W = 6.5;
-const LOT_D = 6;
+export const LOT_W = 6.5;
+export const LOT_D = 6;
 const LOT_GAP = 0.6;
-const SIDEWALK = 0.6;
+/** The verge between a row of lots and its street. */
+export const SIDEWALK = 0.6;
 const ROAD = 2.0;
 /** Back verge between a street and the backs of the next row's lots. */
 const VERGE = 0.3;
@@ -450,19 +475,6 @@ export function flowers(put: Put, dx: number, dz: number, seed = 0) {
 }
 
 /**
- * The Poké Ball emblem the Center, Mart and Gym wear over their doors:
- * red top, white bottom, a black band and a white button, facing +z.
- */
-function pokeBallEmblem(put: Put, dx: number, y: number, zFront: number, size = 0.7) {
-  const half = size / 2;
-  put(dx, y + half, zFront, size, half, 0.06, "#e3352f");
-  put(dx, y, zFront, size, half, 0.06, WHITE);
-  put(dx, y + half - 0.04, zFront + 0.01, size + 0.02, 0.08, 0.06, "#2f2f35");
-  put(dx, y + half - 0.1, zFront + 0.03, 0.2, 0.2, 0.06, "#2f2f35");
-  put(dx, y + half - 0.07, zFront + 0.05, 0.12, 0.14, 0.06, WHITE);
-}
-
-/**
  * A 5-row pixel font for the few words painted onto buildings — "MART",
  * "GYM", the Center's "P" — so they read like GBA sprite lettering. Each
  * glyph is its width and the runs that draw it: [x, y, w, h] on its grid,
@@ -541,15 +553,6 @@ export function signpost(put: Put, dx: number, dz: number) {
   put(dx, G + 0.64, dz + 0.04, 0.56, 0.16, 0.04, SIGN_FACE);
 }
 
-/** A car pointing along x. */
-function car(put: Put, dx: number, dz: number, color: string) {
-  for (const [wx, wz] of [[-0.45, -0.35], [0.45, -0.35], [-0.45, 0.35], [0.45, 0.35]]) {
-    put(dx + wx, G, dz + wz, 0.28, 0.28, 0.12, "#2f2f35");
-  }
-  put(dx, G + 0.12, dz, 1.5, 0.38, 0.78, color);
-  put(dx - 0.1, G + 0.5, dz, 0.8, 0.32, 0.7, GLASS);
-}
-
 /** A straight, axis-aligned run of white pickets on two rails, from (x0, z0) to (x1, z1). */
 export function pickets(put: Put, x0: number, z0: number, x1: number, z1: number, color = FENCE) {
   const len = Math.hypot(x1 - x0, z1 - z0);
@@ -559,22 +562,6 @@ export function pickets(put: Put, x0: number, z0: number, x1: number, z1: number
   }
   const n = Math.max(1, Math.round(len / 0.3));
   for (let i = 0; i <= n; i++) put(x0 + ((x1 - x0) * i) / n, G, z0 + ((z1 - z0) * i) / n, 0.08, 0.46, 0.08, color);
-}
-
-/** White picket fence round a lot, with a gate gap at the front for the path between two capped posts. */
-function picketFence(put: Put, color = FENCE) {
-  const hw = LOT_W / 2 - 0.1;
-  const hd = LOT_D / 2 - 0.1;
-  const gate = 0.6;
-  pickets(put, -hw, -hd, hw, -hd, color);
-  pickets(put, -hw, -hd, -hw, hd, color);
-  pickets(put, hw, -hd, hw, hd, color);
-  pickets(put, -hw, hd, -gate, hd, color);
-  pickets(put, gate, hd, hw, hd, color);
-  for (const x of [-gate, gate]) {
-    put(x, G, hd, 0.14, 0.58, 0.14, color);
-    put(x, G + 0.58, hd, 0.18, 0.05, 0.18, color);
-  }
 }
 
 /** A neatly trimmed hedge round a lot, open at the front: a lighter clipped top on each run. */
@@ -609,125 +596,18 @@ function apron(put: Put, w = 3.2) {
 
 // ── Homes ───────────────────────────────────────────────────────────────────
 
-/** `lotPut` draws at lot size (ground, fence, path); `put` draws the enlarged house. */
-function buildHome(lotPut: Put, put: Put, tier: number, wall: string, roof: string) {
-  const k = CONTENT_SCALE;
-  switch (tier) {
-    case 0: {
-      // Tent: a tarp over a pole, a campfire, no fence — the goal is ₱0.
-      lot(lotPut, DIRT_LOT);
-      const tarp = "#d0595a";
-      [1.9, 1.3, 0.7].forEach((w, k) => put(0, G + k * 0.35, -0.6, w, 0.35, 1.8, k === 2 ? shade(tarp, -0.15) : tarp));
-      put(0, G, 0.32, 0.5, 0.6, 0.04, "#3a2f2a");
-      put(1.6, G, 1.2, 0.6, 0.12, 0.6, ROCK);
-      put(1.6, G + 0.12, 1.2, 0.25, 0.3, 0.25, "#f2994a");
-      return;
-    }
-    case 1: {
-      // Hut: warm plank walls under a small roof in the street's colours, one window, tall grass.
-      lot(lotPut, shade(LAWN, -0.08));
-      const boards = "#d6b386";
-      walls(put, 0, G, -0.6, 2.1, 1.3, 1.8, boards);
-      gable(put, 0, G + 1.3, -0.6, 2.1, 1.8, roof, 2);
-      door(put, -0.4, 0.33, "#6d5236");
-      rubyWindow(put, 0.5, G + 0.75, 0.33, WINDOW);
-      rubyWindow(put, 0, G + 0.75, -1.53, WINDOW, true);
-      path(lotPut, -0.4 * k, 0.3 * k);
-      tallGrass(put, 1.9, 1.5, 3);
-      tallGrass(put, -1.9, -2.0, 4);
-      return;
-    }
-    case 2: {
-      // Cottage: chimney, flower boxes, an entry porch, a tree, a picket fence.
-      lot(lotPut, LAWN);
-      picketFence(lotPut);
-      walls(put, 0, G, -0.8, 2.8, 1.6, 2.2, wall);
-      gable(put, 0, G + 1.6, -0.8, 2.8, 2.2, roof);
-      put(0.9, G + 1.6, -1.3, 0.35, 1.1, 0.35, "#9a8f84");
-      door(put, 0, 0.33);
-      for (const x of [-0.85, 0.85]) {
-        rubyWindow(put, x, G + 0.8, 0.33, WINDOW);
-        put(x, G + 0.5, 0.42, 0.55, 0.14, 0.16, "#e8443a");
-      }
-      // Porch: a little roof over the door on two white posts.
-      put(0, G + 1.04, 0.62, 1.1, 0.1, 0.62, roof);
-      put(-0.46, G, 0.86, 0.08, 1.04, 0.08, WHITE);
-      put(0.46, G, 0.86, 0.08, 1.04, 0.08, WHITE);
-      windows(put, 0, -1.93, 2.8, G + 0.1, G + 1.5, WINDOW, false, true);
-      path(lotPut, 0, 0.3 * k);
-      tree(put, -2.2, 1.6, 0.9, 1);
-      flowers(put, 2.0, 1.5, 2);
-      return;
-    }
-    case 3: {
-      // Family house: two storeys, porch, two trees, mailbox.
-      lot(lotPut, LAWN);
-      picketFence(lotPut);
-      walls(put, 0, G, -0.9, 3.2, 2.8, 2.4, wall);
-      put(0, G + 1.4, -0.9, 3.3, 0.12, 2.5, shade(wall, -0.15));
-      gable(put, 0, G + 2.8, -0.9, 3.2, 2.4, roof, 4);
-      put(1.0, G + 2.8, -1.5, 0.38, 1.3, 0.38, "#9a8f84");
-      windows(put, 0, 0.32, 3.2, G + 0.1, G + 2.7, WINDOW, true);
-      windows(put, 0, -2.13, 3.2, G + 0.1, G + 2.7, WINDOW, false, true);
-      door(put, 0, 0.32);
-      // Porch roof on two posts.
-      put(0, G + 1.1, 0.75, 1.6, 0.12, 0.9, roof);
-      put(-0.7, G, 1.1, 0.1, 1.1, 0.1, WHITE);
-      put(0.7, G, 1.1, 0.1, 1.1, 0.1, WHITE);
-      path(lotPut, 0, 1.2 * k);
-      tree(put, -2.3, 1.6, 1, 2);
-      tree(put, 2.3, -2.1, 1.1, 3);
-      put(1.6, G, 2.3, 0.08, 0.7, 0.08, "#6b6b6b");
-      put(1.6, G + 0.7, 2.3, 0.3, 0.22, 0.4, "#3f6fb0");
-      return;
-    }
-    case 4: {
-      // Villa: wider two storeys, garage wing, car on the drive, hedges.
-      lot(lotPut, LAWN);
-      hedge(lotPut);
-      walls(put, -0.9, G, -0.9, 3.2, 3.0, 2.6, wall);
-      put(-0.9, G + 1.5, -0.9, 3.3, 0.14, 2.7, shade(wall, -0.15));
-      gable(put, -0.9, G + 3.0, -0.9, 3.2, 2.6, roof, 4);
-      windows(put, -0.9, 0.42, 3.2, G + 0.1, G + 2.9, WINDOW, true);
-      windows(put, -0.9, -2.23, 3.2, G + 0.1, G + 2.9, WINDOW, false, true);
-      door(put, -0.9, 0.42);
-      put(-0.9, G + 1.2, 0.85, 1.4, 0.12, 0.8, roof);
-      walls(put, 1.6, G, -0.7, 1.5, 1.6, 2.2, shade(wall, -0.06));
-      put(1.6, G + 1.6, -0.7, 1.65, 0.16, 2.35, roof);
-      put(1.6, G, 0.42, 1.2, 1.1, 0.06, "#c9ccd1");
-      put(1.6, G, 1.5, 1.3, 0.02, 2.0, PATH);
-      car(put, 1.6, 1.6, "#3a7bd5");
-      path(lotPut, -0.9 * k, 1.25 * k);
-      tree(put, -2.2, 1.8, 1, 4);
-      return;
-    }
-    default: {
-      // Mansion: centre block with columns and a gold pediment, two wings, a pool.
-      lot(lotPut, shade(LAWN, 0.05));
-      hedge(lotPut);
-      walls(put, 0, G, -1.0, 2.8, 3.6, 2.2, wall);
-      gable(put, 0, G + 3.6, -1.0, 2.8, 2.2, roof, 4);
-      put(0, G + 3.6, 0.02, 3.1, 0.14, 0.12, GOLD);
-      windows(put, 0, -2.13, 2.8, G + 0.1, G + 3.5, WINDOW, false, true);
-      for (const side of [-1, 1]) {
-        walls(put, side * 1.95, G, -1.0, 1.1, 2.5, 2.0, wall);
-        put(side * 1.95, G + 2.5, -1.0, 1.25, 0.2, 2.15, roof);
-        windows(put, side * 1.95, 0.02, 1.1, G + 0.1, G + 2.4);
-        windows(put, side * 1.95, -2.03, 1.1, G + 0.1, G + 2.4, WINDOW, false, true);
-      }
-      // Portico: columns under a roof slab.
-      put(0, G + 2.4, 0.45, 2.8, 0.2, 0.9, WHITE);
-      for (const x of [-1.2, -0.4, 0.4, 1.2]) put(x, G, 0.75, 0.2, 2.4, 0.2, WHITE);
-      windows(put, 0, 0.02, 2.8, G + 1.4, G + 3.5);
-      door(put, 0, 0.02, GOLD);
-      put(1.35, G, 1.85, 1.8, 0.1, 1.2, WHITE);
-      put(1.35, G + 0.05, 1.85, 1.5, 0.08, 0.9, "#5ec3ea");
-      path(lotPut, -0.3 * k, 0.9 * k);
-      put(-1.7, G, 1.9, 0.5, 0.35, 0.5, "#a9a39a");
-      put(-1.7, G + 0.35, 1.9, 0.18, 0.5, 0.18, "#8fd3f4");
-      return;
-    }
-  }
+/**
+ * Tent: a tarp over a pole, a campfire, no fence — the goal is ₱0. The one
+ * home still drawn in boxes; Hut and up come from the building kit.
+ * `lotPut` draws at lot size, `put` the enlarged tent.
+ */
+function buildTent(lotPut: Put, put: Put) {
+  lot(lotPut, DIRT_LOT);
+  const tarp = "#d0595a";
+  [1.9, 1.3, 0.7].forEach((w, k) => put(0, G + k * 0.35, -0.6, w, 0.35, 1.8, k === 2 ? shade(tarp, -0.15) : tarp));
+  put(0, G, 0.32, 0.5, 0.6, 0.04, "#3a2f2a");
+  put(1.6, G, 1.2, 0.6, 0.12, 0.6, ROCK);
+  put(1.6, G + 0.12, 1.2, 0.25, 0.3, 0.25, "#f2994a");
 }
 
 // ── Stores and workplaces ───────────────────────────────────────────────────
@@ -1055,69 +935,6 @@ function buildVacant(put: Put, band: string) {
 }
 
 /**
- * Town hall — drawn as the town's Gym, Poké Ball over the door — on a paved
- * plaza, sized by net-worth tier, with a flag that
- * climbs its pole as net worth closes on this month's goal.
- */
-function buildTownHall(lotPut: Put, put: Put, tier: number, progress: number | null) {
-  lot(lotPut, "#e6dcc0");
-  apron(lotPut);
-  for (const [x, z] of [[-1.6, 2.4], [1.6, 2.4]]) {
-    lotPut(x, G, z, 1.0, 0.2, 0.35, "#a07650");
-    lotPut(x, G + 0.2, z - 0.15, 1.0, 0.25, 0.06, "#a07650");
-  }
-  const z = -0.9;
-  const d = 2.4;
-  if (tier === 0) {
-    // A closed gym: a shuttered grey shed.
-    walls(put, 0, G, z, 2.0, 1.2, 1.6, "#b9ada0");
-    gable(put, 0, G + 1.2, z, 2.0, 1.6, "#8b939c", 2);
-    door(put, 0, z + 0.83, "#8b939c");
-  } else {
-    // An Emerald Gym: wide cream walls under a big striped slate roof, a
-    // white board lettered GYM over double doors, the Poké Ball above it.
-    // Each tier is wider and taller; the top two get gold trim, the League
-    // corner towers.
-    const w = [0, 3.0, 3.4, 3.8, 4.2, 4.4][tier];
-    const h = [0, 1.6, 2.0, 2.4, 2.8, 3.2][tier];
-    const front = z + d / 2 + 0.03;
-    const slate = "#66789c";
-    walls(put, 0, G, z, w, h, d, STUCCO);
-    gable(put, 0, G + h, z, w, d, slate, tier >= 3 ? 4 : 3);
-    if (tier >= 4) {
-      put(0, G + h, z, w + 0.6, 0.06, d + 0.6, GOLD);
-      // A gold cap along the ridge (four roof steps at these tiers).
-      put(0, G + h + 0.1 + 4 * 0.28, z, w + 0.5, 0.08, 0.2, GOLD);
-    }
-    put(0, G, front, 1.2, 1.0, 0.05, DOOR);
-    put(-0.29, G, front + 0.02, 0.52, 0.9, 0.05, DOOR_WOOD);
-    put(0.29, G, front + 0.02, 0.52, 0.9, 0.05, DOOR_WOOD);
-    put(0, G, front + 0.2, 1.4, 0.06, 0.34, "#d8d0c0");
-    put(0, G + 1.1, front + 0.02, Math.min(2.2, w * 0.6), 0.36, 0.06, WHITE);
-    pixelText(put, "GYM", 0, G + 1.13, front + 0.07, 0.06, "#3a3f55");
-    pokeBallEmblem(put, 0, G + 1.55, front + 0.02, 0.5);
-    windows(put, -w / 2 + 0.6, front, 0.9, G + 0.1, G + h - 0.1);
-    windows(put, w / 2 - 0.6, front, 0.9, G + 0.1, G + h - 0.1);
-    windows(put, 0, z - d / 2 - 0.03, w, G + 0.1, G + h - 0.1, WINDOW, false, true);
-    if (tier >= 5) {
-      for (const side of [-1, 1]) {
-        walls(put, side * (w / 2), G, z + 0.6, 0.8, h + 1.2, 0.8, STUCCO);
-        gable(put, side * (w / 2), G + h + 1.2, z + 0.6, 0.8, 0.8, slate, 2);
-        put(side * (w / 2), G + h + 1.8, z + 0.6, 0.3, 0.3, 0.3, GOLD);
-      }
-    }
-  }
-  // Flagpole: the flag sits as high as you are towards this month's goal.
-  // Green once reached; plain white when no goal exists for the month.
-  const pole = 3.4;
-  lotPut(-2.6, G, 1.9, 0.09, pole, 0.09, "#c9ccd1");
-  lotPut(-2.6, G + pole, 1.9, 0.16, 0.16, 0.16, GOLD);
-  const p = progress === null ? 1 : Math.max(0, Math.min(1, progress));
-  const flag = progress === null ? WHITE : p >= 1 ? "#2e9e5b" : "#2a78d6";
-  lotPut(-2.22, G + 0.3 + p * (pole - 0.8), 1.9, 0.66, 0.44, 0.04, flag);
-}
-
-/**
  * The land purchase builds up one stage per paid payment: a survey, six
  * fence sections, foundation, walls, roof, and a finished house on the 17th.
  */
@@ -1178,7 +995,7 @@ function buildLand(lotPut: Put, put: Put, paid: number) {
 // ── Signs ───────────────────────────────────────────────────────────────────
 
 /** A home's garden signboard, lot coordinates (unscaled): centre of the board. */
-const SIGNBOARD = { x: -1.9, z: 2.5 };
+export const SIGNBOARD = { x: -1.9, z: 2.5 };
 
 // ── PITC Payroll office ─────────────────────────────────────────────────────
 
@@ -1503,11 +1320,14 @@ export function buildWorld(
           z,
           height: 0,
           vacant,
+          // Hut and up are drawn by the kit, signboard included; the tent is still boxes.
+          model: !vacant && tier >= 1 ? { kind: "house", tier, wall: HOUSE_WALLS[i % HOUSE_WALLS.length], roof, seed: i } : undefined,
         });
         const put = putter(blocks, x, z, index);
         if (vacant) return buildVacant(put, roof);
-        // The lot, fence and hedge stay lot-sized; only the buildings are enlarged.
-        buildHome(put, enlarged(put), tier, HOUSE_WALLS[i % HOUSE_WALLS.length], roof);
+        if (tier >= 1) return;
+        // The lot stays lot-sized; only the tent is enlarged.
+        buildTent(put, enlarged(put));
         // A signboard in the front garden: two wooden posts and a dark frame.
         // The name and balance are painted onto its white face by the scene.
         for (const px of [-2.5, -1.3]) put(px, G, SIGNBOARD.z, 0.1, 1.0, 0.1, TRUNK);
@@ -1522,7 +1342,6 @@ export function buildWorld(
       {
         make: (x, z) => {
           const tier = townHallTier(civic.netWorth);
-          const index = buildings.length;
           buildings.push({
             id: "civic:townhall",
             kind: "townhall",
@@ -1537,9 +1356,8 @@ export function buildWorld(
             z,
             height: 0,
             goal: civic.goal,
+            model: { kind: "gym", tier, progress: civic.goal && civic.goal > 0 ? civic.netWorth / civic.goal : null },
           });
-          const put = putter(blocks, x, z, index);
-          buildTownHall(put, enlarged(put), tier, civic.goal && civic.goal > 0 ? civic.netWorth / civic.goal : null);
         },
       },
       {
@@ -1815,6 +1633,12 @@ export function buildWorld(
   }
   buildings.forEach((b, i) => {
     if (b.vacant) return;
+    if (b.kind === "townhall") {
+      // The letters go on the white board over the Gym's doors (see gymLayout).
+      const gym = gymLayout(townHallTier(b.amount));
+      b.led = { x: b.x, y: G + gym.sign.y, z: b.z + gym.z + gym.d / 2 + 0.13, w: gym.sign.w, h: gym.sign.h };
+      return;
+    }
     if (b.kind === "home") {
       // Just in front of the board's frame (G + 0.5 to G + 1.34, 0.08 thick).
       b.poster = { x: b.x + SIGNBOARD.x, y: G + 0.92, z: b.z + SIGNBOARD.z + 0.05, w: 1.46, h: 0.7 };
