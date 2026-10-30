@@ -51,7 +51,7 @@ import { PrivacyToggle, usePrivacyHidden } from "@/components/dashboard/privacy"
 import { useSyncedSetting } from "@/lib/settings";
 import { cn } from "@/lib/utils";
 import type { ViewControls } from "./free-camera";
-import { ViewButtons } from "./view-buttons";
+import { ResetViewButton } from "./reset-view-button";
 
 // three.js only ever loads on this page, and only in the browser.
 const TownScene = dynamic(() => import("./town-scene"), {
@@ -282,8 +282,8 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
           <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
             A Hoenn town of your money: each account is a home — the bigger the balance, the nicer the house. Townsfolk in
             blue carry income home from work, shoppers in red carry spending out to the shops, Poké Balls roll transfers
-            between accounts, and the Gym grows with your net worth. Drag to move around, scroll or pinch to zoom,
-            right-drag or two fingers to turn — and drag Snorlax to wherever you want him.
+            between accounts, and the Gym grows with your net worth. Drag on the town to move around, drag outside it
+            to turn, scroll or pinch to zoom — and drag Snorlax to wherever you want him.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -397,7 +397,7 @@ export function MoneyTown({ transactions, assets, months, initialMonth, landPaid
         </div>
 
         {/* Left-hand corner: the details panel takes the right on a desktop. */}
-        <ViewButtons view={cameraView} className="absolute bottom-3 left-3 z-10" />
+        <ResetViewButton view={cameraView} className="absolute bottom-3 left-3 z-10" />
 
         {!hasFlow && !replaying && (
           <p className="pointer-events-none absolute inset-x-0 bottom-4 mx-auto w-fit rounded-full bg-white/85 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] shadow-sm backdrop-blur">

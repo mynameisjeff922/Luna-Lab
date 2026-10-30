@@ -8,7 +8,7 @@ import { HINT_PENALTY, LEVELS, MISS_PENALTY, RANKS, START_HINTS, rankFor, type L
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import type { ViewControls } from "@/components/world/free-camera";
-import { ViewButtons } from "@/components/world/view-buttons";
+import { ResetViewButton } from "@/components/world/reset-view-button";
 import type { SeekTap } from "./seek-scene";
 
 // three.js only ever loads on this page, and only in the browser.
@@ -252,7 +252,7 @@ function Round({ level, next, onPick, onLeave }: RoundProps) {
             view={cameraView}
           />
 
-          {phase === "playing" && <ViewButtons view={cameraView} className="absolute right-3 top-3 z-10" />}
+          {phase === "playing" && <ResetViewButton view={cameraView} className="absolute right-3 top-3 z-10" />}
 
           {pops.map((p) => (
             <span
@@ -281,7 +281,7 @@ function Round({ level, next, onPick, onLeave }: RoundProps) {
               <h2 className="text-lg font-semibold text-[var(--text-primary)]">{level.title}</h2>
               <p className="mt-2 text-sm leading-5 text-[var(--text-secondary)]">{level.blurb}</p>
               <ul className="mt-3 list-disc space-y-1 pl-5 text-left text-sm leading-5 text-[var(--text-secondary)]">
-                <li>Drag to move around, scroll or pinch to zoom, right-drag or two fingers to turn.</li>
+                <li>Drag on the ground to move around, drag outside it to turn, scroll or pinch to zoom.</li>
                 <li>Tap a lost thing to pick it up. Tap boxes, bins, lids and doors to open them.</li>
                 <li>
                   A tap on nothing costs {MISS_PENALTY}s. A hint costs {HINT_PENALTY}s, and you only have {START_HINTS} —

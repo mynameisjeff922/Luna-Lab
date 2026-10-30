@@ -1,15 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef, type RefObject } from "react";
-import { useFrame, useThree } from "@react-three/fiber";
+import { useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 
-/** What the buttons over a scene can do to its camera. */
+/** What the button over a scene can do to its camera. */
 export interface ViewControls {
-  /** Turns the view round the point in the middle of the screen. */
-  turn: (radians: number) => void;
   /** Back to the view the scene opened on. */
   reset: () => void;
 }
@@ -19,37 +17,45 @@ interface FreeCameraProps {
   halfD: number;
   /** How close you can get to the ground. */
   minDistance: number;
-  /** Filled in with the view's controls, for the buttons over the scene. */
+  /** Filled in with the view's controls, for the button over the scene. */
   view?: RefObject<ViewControls | null>;
 }
 
-const up = new THREE.Vector3(0, 1, 0);
-const offset = new THREE.Vector3();
+/** The band round the ground's edge that counts as outside it: the trees, fences and borders. */
+const EDGE_BAND = 1.5;
+
+const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const ray = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+const hit = new THREE.Vector3();
 
 /**
- * The camera both 3D scenes use, moved like a map: drag or one finger to go
- * anywhere on the ground, scroll or pinch to zoom (a scroll zooms towards the
- * cursor), right-drag or two fingers to turn and tilt, a full 360°. The point
- * it looks at stays over the ground, so you can't lose the scene.
+ * The camera both 3D scenes use. It opens straight on, looking down the
+ * streets. A drag that starts on the ground moves over it like a map; one
+ * that starts on the outer edge, or off the ground altogether, turns and
+ * tilts the view, a full 360°. Scroll or pinch zooms (a scroll towards the
+ * cursor), and right-drag or two fingers always turn. The point it looks at
+ * stays over the ground, so you can't lose the scene.
  */
 export function FreeCamera({ halfW, halfD, minDistance, view }: FreeCameraProps) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const size = useThree((s) => s.size);
+  const gl = useThree((s) => s.gl);
   const invalidate = useThree((s) => s.invalidate);
   const controls = useRef<OrbitControlsImpl>(null);
   const aspect = size.width / Math.max(1, size.height);
   const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   // Far enough that the width fits a narrow phone, and the height (plus the
-  // tallest tower) a wide desktop. Seen at an angle, the depth adds a little
-  // to the width on screen, and the width a little to the height.
+  // tallest tower) a wide desktop. The front edge is nearer the camera, so it
+  // spreads a little wider on screen than the ground's true width.
   const fit = (w: number, d: number) =>
-    Math.max((w * 0.9 + d * 0.35) / (halfTan * aspect), (d * 0.72 + w * 0.1 + 3.5) / halfTan);
+    Math.max((w * 1.02 + d * 0.22) / (halfTan * aspect), (d * 0.72 + w * 0.1 + 3.5) / halfTan);
   const distance = fit(halfW, halfD);
   // The same framing from the side, once the camera has turned round 90°.
   const sideOn = fit(halfD, halfW);
 
   const frame = () => {
-    camera.position.copy(new THREE.Vector3(0.55, 0.8, 1).normalize().multiplyScalar(distance));
+    camera.position.copy(new THREE.Vector3(0, 0.8, 1).normalize().multiplyScalar(distance));
     controls.current?.target.set(0, 0, 0);
     camera.lookAt(0, 0, 0);
     controls.current?.update();
@@ -60,36 +66,32 @@ export function FreeCamera({ halfW, halfD, minDistance, view }: FreeCameraProps)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(frame, [halfW, halfD, camera]);
 
-  /** Radians still to turn: the buttons ease round rather than snapping. */
-  const turning = useRef(0);
   useEffect(() => {
     if (!view) return;
-    view.current = {
-      turn: (radians) => {
-        turning.current += radians;
-        invalidate();
-      },
-      reset: () => {
-        turning.current = 0;
-        frame();
-      },
-    };
+    view.current = { reset: frame };
     return () => {
       view.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, distance]);
 
-  useFrame((_, delta) => {
-    const c = controls.current;
-    if (!c || Math.abs(turning.current) < 1e-3) return;
-    const step = turning.current * Math.min(1, Math.min(delta, 0.1) * 9);
-    turning.current -= step;
-    offset.copy(camera.position).sub(c.target).applyAxisAngle(up, step);
-    camera.position.copy(c.target).add(offset);
-    c.update();
-    invalidate();
-  });
+  // Where a drag starts decides what it does. This runs in the capture phase,
+  // ahead of OrbitControls, which reads the mapping when the pointer goes down.
+  useEffect(() => {
+    const decide = (e: PointerEvent) => {
+      const c = controls.current;
+      if (!c || e.target !== gl.domElement) return;
+      const rect = gl.domElement.getBoundingClientRect();
+      ndc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      ray.setFromCamera(ndc, camera);
+      const at = ray.ray.intersectPlane(ground, hit);
+      const inside = at !== null && Math.abs(at.x) < halfW - EDGE_BAND && Math.abs(at.z) < halfD - EDGE_BAND;
+      c.mouseButtons.LEFT = inside ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+      c.touches.ONE = inside ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+    };
+    window.addEventListener("pointerdown", decide, { capture: true });
+    return () => window.removeEventListener("pointerdown", decide, { capture: true });
+  }, [gl, camera, halfW, halfD]);
 
   const lo = useMemo(() => new THREE.Vector3(-halfW, 0, -halfD), [halfW, halfD]);
   const hi = useMemo(() => new THREE.Vector3(halfW, 3, halfD), [halfW, halfD]);
