@@ -15,7 +15,12 @@ import {
   pctChange,
   withNetWorthGoal,
 } from "@/lib/finance";
+import { getBudgetSummary, monthKey } from "@/lib/budget";
+import { readBudgetPlan } from "@/lib/budget-server";
 import { formatCurrency, formatFullDate, formatMonthYearShort } from "@/lib/format";
+import { logError } from "@/lib/log";
+import { todayInAppZone } from "@/lib/tasks";
+import { BudgetPanel } from "@/components/dashboard/budget-panel";
 import { NetWorthCard } from "@/components/dashboard/net-worth-card";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { IncomeGoalCard } from "@/components/dashboard/income-goal-card";
@@ -108,6 +113,18 @@ export default async function DashboardPage({
   const monthlyFlow = getMonthlyIncomeExpense(transactions, Math.max(12, netWorthHistory.length), reference);
   const assetBalances = getAssetBalances(transactions);
 
+  // The Manila day, not the server's clock: the 1st of a month in Manila is
+  // still the last of the month before on Vercel until 08:00.
+  const appToday = todayInAppZone();
+  const currentBudgetMonth = monthKey(appToday);
+  const budgetMonth = validParam ?? currentBudgetMonth;
+  // A failed read shows a notice: measuring against the default amounts would
+  // quietly report the wrong balances.
+  const { data: budgetPlan, error: planReadError } = await readBudgetPlan();
+  const planError = planReadError?.message ?? null;
+  if (planReadError) logError("readBudgetPlan", planReadError);
+  const budget = getBudgetSummary(transactions, budgetMonth, appToday, budgetPlan ?? []);
+
   const monthOptions =
     availableMonths.length > 0
       ? availableMonths
@@ -182,7 +199,15 @@ export default async function DashboardPage({
               initialMonth={selectedValue}
             />
           </div>
-          <AssetsList assets={assetBalances} />
+          <Card className="h-full min-w-0">
+            <AssetsList assets={assetBalances} />
+            {planError && (
+              <p className="px-5 pb-4 text-sm text-[var(--text-secondary)]">Couldn&apos;t load your budgets: {planError}</p>
+            )}
+            {!loadError && !planError && (
+              <BudgetPanel summary={budget} month={budgetMonth} currentMonth={currentBudgetMonth} plan={budgetPlan ?? []} />
+            )}
+          </Card>
         </div>
       </div>
 
