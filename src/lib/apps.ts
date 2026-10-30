@@ -21,9 +21,9 @@ export const APPS: AppCard[] = [
   },
   {
     // Took Money Town's place on the hub; Money Town is still in the dashboard sidebar.
-    title: "Finders Keepers",
-    description: "A hidden-object game in Money Town's style — twelve lost things in a busy market square.",
-    href: "/games/finders-keepers",
+    title: "Lost & Found",
+    description: "A hidden-object game in Money Town's style — three levels of lost things to track down.",
+    href: "/games/lost-and-found",
     icon: Search,
     // Money Town's card colours, since this card took its place: sky into lawn into hedge green.
     gradient: "linear-gradient(135deg, #5fb0e8 0%, #3f9a6a 50%, #1d4d3a 100%)",

@@ -180,7 +180,7 @@ body {
   }
 }
 
-/* Finders Keepers: the "✓" / "+10s" that floats up from a tap. */
+/* Lost & Found: the "✓" / "+10s" that floats up from a tap. */
 @keyframes fk-pop {
   from {
     opacity: 1;

@@ -6,7 +6,6 @@ import * as THREE from "three";
 // Soft, matte standard shading, as in the approved mockup. The scene renders
 // with linear output and hex colours are used as written (`asWritten`), which
 // is how the mockup's three r128 drew them, so a lot looks the way it did there.
-// Finders Keepers keeps its own toon material (town-material.tsx).
 
 const ROUGHNESS = 0.82;
 /** Warm lamplight: lit windows and lanterns. */
