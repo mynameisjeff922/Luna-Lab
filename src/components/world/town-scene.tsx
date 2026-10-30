@@ -410,8 +410,11 @@ const PERSON_METRES = 1.7;
 const topOf = (parts: Part[]) => Math.max(...parts.map((p) => p.o[1] + p.s[1] / 2));
 const UNITS_PER_METRE = (topOf(EARNERS[0]) * WALKER_SCALE) / PERSON_METRES;
 
+/** True to size, then this much bigger: the user's choice, so they read a little better beside the houses. */
+const POKEMON_SCALE = 1.15;
+
 /** Each species at its real height beside the people: a model's top lands on metres × the town's scale. */
-const SPECIES = SPECIES_PARTS.map((parts, i) => ({ parts, scale: (SPECIES_METRES[i] * UNITS_PER_METRE) / topOf(parts) }));
+const SPECIES = SPECIES_PARTS.map((parts, i) => ({ parts, scale: (SPECIES_METRES[i] * UNITS_PER_METRE * POKEMON_SCALE) / topOf(parts) }));
 
 /** Pacing speed, radians of their back-and-forth per second. */
 const PACE = 0.5;
@@ -693,8 +696,10 @@ function SelectedLabel({ world, selectedId }: Pick<TownSceneProps, "world" | "se
 // ── Moving Snorlax ──────────────────────────────────────────────────────────
 
 /** Half his size on the ground: he's wide across, shallower front to back. */
-const SLEEPER_HX = 0.85;
-const SLEEPER_HZ = 0.62;
+const SLEEPER_HX = 0.98;
+const SLEEPER_HZ = 0.72;
+/** His height, for the box that picks him up. */
+const SLEEPER_TOP = 1.95;
 /** How high he's held while being carried. */
 const CARRY_LIFT = 0.35;
 
@@ -779,7 +784,7 @@ function SleeperHandle({
 
   return (
     <mesh
-      position={[spot.x, 0.85, spot.z]}
+      position={[spot.x, SLEEPER_TOP / 2, spot.z]}
       onPointerDown={pickUp}
       onClick={(e) => e.stopPropagation()}
       onPointerOver={(e) => {
@@ -789,7 +794,7 @@ function SleeperHandle({
         document.body.style.cursor = "";
       }}
     >
-      <boxGeometry args={[SLEEPER_HX * 2, 1.7, SLEEPER_HZ * 2]} />
+      <boxGeometry args={[SLEEPER_HX * 2, SLEEPER_TOP, SLEEPER_HZ * 2]} />
       <meshBasicMaterial transparent opacity={0} depthWrite={false} />
     </mesh>
   );
