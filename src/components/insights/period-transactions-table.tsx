@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { MultiSelect, multiMatches, type MultiValue } from "@/components/ui/multi-select";
 
 type FilterKey = "asset" | "category" | "subCategory" | "description";
+export type TableFilters = Record<FilterKey, MultiValue>;
 type SortKey = "date" | FilterKey | "amount";
 type SortDir = "asc" | "desc";
 
@@ -29,12 +30,17 @@ const COLUMNS: { key: SortKey; label: string; align?: "right" }[] = [
 ];
 
 /** Every filter at "everything" (`null`). */
-const EMPTY_FILTERS: Record<FilterKey, MultiValue> = {
+export const EMPTY_FILTERS: TableFilters = {
   asset: null,
   category: null,
   subCategory: null,
   description: null,
 };
+
+/** Whether a row passes the filters, leaving out `skip` if given. */
+export function matchesFilters(t: Transaction, filters: TableFilters, skip?: FilterKey) {
+  return FILTERS.every(({ key }) => key === skip || multiMatches(filters[key], t[key]));
+}
 
 function formatDate(date: Date | null, raw: string): string {
   if (!date) return raw || "—";
@@ -52,16 +58,15 @@ interface PeriodTransactionsTableProps {
   transactions: Transaction[];
   kind: "income" | "expense";
   periodLabel: string;
+  /** Held by the page, because the trend chart follows them too. */
+  filters: TableFilters;
+  onFiltersChange: (filters: TableFilters) => void;
 }
 
 /** Line-by-line income or expenses for the selected period, with dropdown filters. */
-export function PeriodTransactionsTable({ transactions, kind, periodLabel }: PeriodTransactionsTableProps) {
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
+export function PeriodTransactionsTable({ transactions, kind, periodLabel, filters, onFiltersChange }: PeriodTransactionsTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>("date");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
-
-  const matches = (t: Transaction, skip?: FilterKey) =>
-    FILTERS.every(({ key }) => key === skip || multiMatches(filters[key], t[key]));
 
   // Each dropdown offers what the *other* filters leave, so picking a category
   // narrows the sub categories and descriptions to ones that can still match.
@@ -69,25 +74,23 @@ export function PeriodTransactionsTable({ transactions, kind, periodLabel }: Per
   const options = useMemo(() => {
     const result = {} as Record<FilterKey, string[]>;
     for (const { key } of FILTERS) {
-      const values = new Set(transactions.filter((t) => matches(t, key)).map((t) => t[key]).filter(Boolean));
+      const values = new Set(transactions.filter((t) => matchesFilters(t, filters, key)).map((t) => t[key]).filter(Boolean));
       for (const v of filters[key] ?? []) values.add(v);
       result[key] = Array.from(values).sort((a, b) => a.localeCompare(b));
     }
     return result;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transactions, filters]);
 
   const rows = useMemo(() => {
     const dir = sortDir === "asc" ? 1 : -1;
     return transactions
-      .filter((t) => matches(t))
+      .filter((t) => matchesFilters(t, filters))
       .sort((a, b) => {
         const av = sortValue(a, sortKey);
         const bv = sortValue(b, sortKey);
         if (typeof av === "number" && typeof bv === "number") return (av - bv) * dir;
         return String(av).localeCompare(String(bv)) * dir;
       });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transactions, filters, sortKey, sortDir]);
 
   const total = rows.reduce((sum, t) => sum + Math.abs(t.amount), 0);
@@ -130,7 +133,7 @@ export function PeriodTransactionsTable({ transactions, kind, periodLabel }: Per
               className="min-w-0 md:w-[200px]"
               buttonClassName="h-9"
               value={filters[key]}
-              onChange={(value) => setFilters((f) => ({ ...f, [key]: value }))}
+              onChange={(value) => onFiltersChange({ ...filters, [key]: value })}
               allLabel={allLabel}
               noun={noun}
               options={options[key]}
@@ -138,7 +141,7 @@ export function PeriodTransactionsTable({ transactions, kind, periodLabel }: Per
           ))}
           {filtered && (
             <button
-              onClick={() => setFilters(EMPTY_FILTERS)}
+              onClick={() => onFiltersChange(EMPTY_FILTERS)}
               className="col-span-2 flex h-9 items-center justify-center gap-1 rounded-xl px-3 text-xs font-semibold text-[var(--series-1)] transition-colors hover:bg-[var(--gridline)]"
             >
               <X size={13} /> Clear filters
