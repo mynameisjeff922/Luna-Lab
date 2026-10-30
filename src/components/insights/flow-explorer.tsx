@@ -23,7 +23,7 @@ import { PeriodFilter, useFlowPeriod } from "@/components/dashboard/period-filte
 import { StatCard } from "@/components/dashboard/stat-card";
 import { AnalysisToggle, type AnalysisView } from "./analysis-toggle";
 import { FadeSection } from "./fade-section";
-import { PeriodTransactionsTable } from "./period-transactions-table";
+import { EMPTY_FILTERS, PeriodTransactionsTable, matchesFilters } from "./period-transactions-table";
 import { TrendChartCard } from "./trend-chart-card";
 
 interface FlowExplorerProps {
@@ -43,6 +43,8 @@ interface FlowExplorerProps {
  * The whole Insights page, on one period filter: the KPIs, the Sankey, the
  * trend chart and the line-by-line table all read the same rows, so the table
  * always lists what the diagram sums and the cards add up to what's on screen.
+ * The table's own filters narrow the table and the trend chart above it, the
+ * two views of one side's rows; the cards and diagram keep the whole period.
  */
 export function FlowExplorer({ transactions, view, months, initialMonth, initialPeriod, notice }: FlowExplorerProps) {
   const { period, setPeriod, lastMonth } = useFlowPeriod(initialMonth, initialPeriod);
@@ -67,6 +69,16 @@ export function FlowExplorer({ transactions, view, months, initialMonth, initial
     [inPeriod, view],
   );
 
+  // Income and Expense start with clean filters: their categories don't overlap.
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [filtersView, setFiltersView] = useState(view);
+  if (view !== filtersView) {
+    setFiltersView(view);
+    setFilters(EMPTY_FILTERS);
+  }
+  const filtered = useMemo(() => tableRows.filter((t) => matchesFilters(t, filters)), [tableRows, filters]);
+  const isFiltered = Object.values(filters).some((f) => f !== null);
+
   const current = useMemo(() => sumFlows(inPeriod), [inPeriod]);
   const previous = useMemo(() => previousPeriod(period, now), [period, now]);
   const before = useMemo(
@@ -82,11 +94,16 @@ export function FlowExplorer({ transactions, view, months, initialMonth, initial
   // Sparklines follow the period's months; a single month shows the 6 up to it.
   const series = useMemo(() => getPeriodSeries(transactions, period, now), [transactions, period, now]);
   const savings = useMemo(() => getSavingsSeries(series), [series]);
-  // The chart shows only what's in the period, so one month is plotted day by day.
+  // The chart shows only what's in the period and through the table's filters,
+  // so one month is plotted day by day.
   const trend = useMemo(
-    () => (period.kind === "month" ? getDailyIncomeExpense(inPeriod, period.month) : series),
-    [period, inPeriod, series],
+    () =>
+      period.kind === "month"
+        ? getDailyIncomeExpense(filtered, period.month)
+        : getPeriodSeries(filtered, period, now, transactions),
+    [period, filtered, now, transactions],
   );
+  const trendTitle = `${view === "income" ? "Income" : "Expense"} trend · ${label}${isFiltered ? " · filtered" : ""}`;
 
   const comparedTo = previous?.label ?? "";
 
@@ -156,12 +173,17 @@ export function FlowExplorer({ transactions, view, months, initialMonth, initial
         <FadeSection viewKey={view}>
           <div className="flex flex-col gap-4">
             {view === "income" ? (
-              <TrendChartCard title={`Income trend · ${label}`} metric="income" color="var(--series-1)" data={trend} />
+              <TrendChartCard title={trendTitle} metric="income" color="var(--series-1)" data={trend} />
             ) : (
-              <TrendChartCard title={`Expense trend · ${label}`} metric="expense" color="var(--series-6)" data={trend} />
+              <TrendChartCard title={trendTitle} metric="expense" color="var(--series-6)" data={trend} />
             )}
-            {/* Keyed on the view so switching Income ↔ Expense starts with clean filters. */}
-            <PeriodTransactionsTable key={view} transactions={tableRows} kind={view} periodLabel={label} />
+            <PeriodTransactionsTable
+              transactions={tableRows}
+              kind={view}
+              periodLabel={label}
+              filters={filters}
+              onFiltersChange={setFilters}
+            />
           </div>
         </FadeSection>
       </div>

@@ -494,8 +494,17 @@ export function previousPeriod(period: FlowPeriod, now = new Date()): { matches:
   }
 }
 
-/** The months a period spans; a single month reads as the 6 months up to it, for some context. */
-export function getPeriodSeries(transactions: Transaction[], period: FlowPeriod, now = new Date()): MonthlyFlowPoint[] {
+/**
+ * The months a period spans; a single month reads as the 6 months up to it,
+ * for some context. `span` sets how far back All time reaches, so a filtered
+ * series keeps the same axis as the whole one.
+ */
+export function getPeriodSeries(
+  transactions: Transaction[],
+  period: FlowPeriod,
+  now = new Date(),
+  span = transactions,
+): MonthlyFlowPoint[] {
   switch (period.kind) {
     case "month": {
       const [y, m] = period.month.split("-").map(Number);
@@ -506,7 +515,7 @@ export function getPeriodSeries(transactions: Transaction[], period: FlowPeriod,
     case "ly":
       return getMonthlyIncomeExpense(transactions, 12, new Date(now.getFullYear() - 1, 11, 15));
     case "all":
-      return getMonthlyIncomeExpense(transactions, getAvailableMonths(transactions, now).length || 1, now);
+      return getMonthlyIncomeExpense(transactions, getAvailableMonths(span, now).length || 1, now);
   }
 }
 
