@@ -1,6 +1,6 @@
 import { Bitcoin, Landmark, Wallet } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCurrency } from "@/lib/format";
 import type { AssetBalance } from "@/lib/finance";
 
@@ -22,11 +22,12 @@ function iconFor(asset: string): LucideIcon {
   return Landmark;
 }
 
+/** Sits inside a Card, which it shares with the budgets. */
 export function AssetsList({ assets }: { assets: AssetBalance[] }) {
   const positiveTotal = assets.reduce((sum, a) => sum + Math.max(a.balance, 0), 0);
 
   return (
-    <Card>
+    <>
       <CardHeader>
         <CardTitle>Assets breakdown</CardTitle>
       </CardHeader>
@@ -58,6 +59,6 @@ export function AssetsList({ assets }: { assets: AssetBalance[] }) {
           </ul>
         )}
       </CardContent>
-    </Card>
+    </>
   );
 }
