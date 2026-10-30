@@ -252,9 +252,9 @@ export function TransactionsTable({
   };
 
   return (
-    <div className="flex h-[calc(100vh-88px)] flex-col gap-4">
-      {/* Stat cards — reflect the currently filtered rows */}
-      <div className="grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-5">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 lg:gap-4">
+      {/* Stat cards — reflect the currently filtered rows. One swipeable row under lg, so they never push the table off the screen. */}
+      <div className="-mx-4 flex shrink-0 snap-x scroll-px-4 gap-2 overflow-x-auto px-4 [scrollbar-width:none] sm:-mx-7 sm:scroll-px-7 sm:px-7 lg:mx-0 lg:grid lg:grid-cols-5 lg:gap-3 lg:overflow-visible lg:px-0">
         <StatTile label="Total Income" value={totals.income} tone="income" count={filtered.filter((t) => t.type === "Income").length} />
         <StatTile label="Total Expense" value={totals.expense} tone="expense" count={filtered.filter((t) => t.type === "Expense").length} />
         <StatTile label="Total Transfer In" value={totals.transferIn} tone="in" count={filtered.filter((t) => t.type === "Transfer In").length} />
@@ -264,7 +264,7 @@ export function TransactionsTable({
 
       {/* Controls */}
       <div className="flex shrink-0 flex-wrap items-center gap-2">
-        <div className="relative min-w-[200px] flex-1">
+        <div className="relative w-full lg:w-auto lg:min-w-[200px] lg:flex-1">
           <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
             aria-label="Search transactions"
@@ -274,9 +274,9 @@ export function TransactionsTable({
             className="h-10 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] pl-9 pr-3 text-sm outline-none transition-colors placeholder:text-[var(--text-muted)] focus:border-[var(--series-1)]"
           />
         </div>
-        <MultiSelect className="w-44" value={typeFilter} onChange={setTypeFilter} allLabel="All Transactions" noun="types" options={TYPES} />
-        <MultiSelect className="w-48" value={categoryFilter} onChange={setCategoryFilter} allLabel="All Categories" noun="categories" options={categories} />
-        <MultiSelect className="w-40" value={assetFilter} onChange={setAssetFilter} allLabel="All Assets" noun="assets" options={assets} />
+        <MultiSelect className="min-w-0 flex-1 lg:w-44 lg:flex-none" value={typeFilter} onChange={setTypeFilter} allLabel="All Types" noun="types" options={TYPES} />
+        <MultiSelect className="min-w-0 flex-1 lg:w-48 lg:flex-none" value={categoryFilter} onChange={setCategoryFilter} allLabel="All Categories" noun="categories" options={categories} />
+        <MultiSelect className="min-w-0 flex-1 lg:w-40 lg:flex-none" value={assetFilter} onChange={setAssetFilter} allLabel="All Assets" noun="assets" options={assets} />
         {vocab && selected.size > 0 && (
           <div className="flex items-center gap-1">
             <button
@@ -457,9 +457,9 @@ function StatTile({
   };
   const display = signed && value < 0 ? `−${formatCurrencyPrecise(Math.abs(value))}` : formatCurrencyPrecise(Math.abs(value));
   return (
-    <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-[var(--shadow-card)]">
+    <div className="w-40 shrink-0 snap-start rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-3 shadow-[var(--shadow-card)] lg:w-auto lg:p-4">
       <p className="text-xs font-medium text-[var(--text-muted)]">{label}</p>
-      <p className={cn("amount mt-1.5 text-lg font-bold tabular-nums", toneCls[tone])}>{display}</p>
+      <p className={cn("amount mt-1 text-base font-bold tabular-nums lg:mt-1.5 lg:text-lg", toneCls[tone])}>{display}</p>
       <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">{count} transaction{count === 1 ? "" : "s"}</p>
     </div>
   );

@@ -1,19 +1,19 @@
 "use client";
 
-import { useId, useState } from "react";
-import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useId } from "react";
+import { Area, AreaChart, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCompactCurrency, formatCurrency } from "@/lib/format";
 import type { MonthlyFlowPoint } from "@/lib/finance";
-import { RangeToggle, type Range } from "./range-toggle";
+import { dataLabel, peakLabels, useChartWidth } from "@/components/dashboard/chart-data-labels";
 
 interface TrendChartCardProps {
   title: string;
   /** Which field of MonthlyFlowPoint this card plots. */
   metric: "income" | "expense";
   color: string;
-  /** Pre-computed series for each selectable range — no fetching happens in here. */
-  series: Record<Range, MonthlyFlowPoint[]>;
+  /** The points to plot, already cut to the page's period. */
+  data: MonthlyFlowPoint[];
 }
 
 function TrendTooltip({
@@ -37,27 +37,26 @@ function TrendTooltip({
   );
 }
 
-export function TrendChartCard({ title, metric, color, series }: TrendChartCardProps) {
-  const [range, setRange] = useState<Range>("6M");
+export function TrendChartCard({ title, metric, color, data }: TrendChartCardProps) {
   const gradientId = useId();
-  const data = series[range];
+  const [chartRef, chartWidth] = useChartWidth<HTMLDivElement>();
+  const label = dataLabel({ color, count: data.length, only: peakLabels(data.map((d) => d[metric]), chartWidth), placement: () => "above" });
   const hasData = data.some((d) => d[metric] > 0);
 
   return (
-    <Card className="h-full">
+    <Card>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
-        <RangeToggle value={range} onChange={setRange} />
       </CardHeader>
       <CardContent className="pt-2">
         {!hasData ? (
-          <div className="flex h-[220px] items-center justify-center text-sm text-[var(--text-muted)]">
+          <div className="flex h-[260px] items-center justify-center text-sm text-[var(--text-muted)]">
             Nothing recorded for this period.
           </div>
         ) : (
-          <div className="h-[220px]">
+          <div ref={chartRef} className="h-[260px]">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+              <AreaChart data={data} margin={{ top: 22, right: 8, bottom: 0, left: 0 }}>
                 <defs>
                   <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor={color} stopOpacity={0.22} />
@@ -93,7 +92,9 @@ export function TrendChartCard({ title, metric, color, series }: TrendChartCardP
                   dot={false}
                   isAnimationActive={false}
                   activeDot={{ r: 5, stroke: "var(--surface-card)", strokeWidth: 2, fill: color }}
-                />
+                >
+                  <LabelList dataKey={metric} content={label} />
+                </Area>
               </AreaChart>
             </ResponsiveContainer>
           </div>
