@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
-import type { Building, Route, TextSign, Waiter, World } from "@/lib/world";
+import type { Building, Route, TextSign, Waiter, WildPokemon, World } from "@/lib/world";
 import { shade } from "@/lib/world";
 import { formatCurrency } from "@/lib/format";
 import { cloudGeometry, lotGeometry, terrainGeometry } from "./kit/buildings";
@@ -226,8 +226,9 @@ const RAMP = 0.8;
 const WALKER_SCALE = 1.5;
 const ROAD_Y = 0.03;
 
-/** Someone in the walker mesh: carrying money along a route, or waiting at the payroll office. */
+/** Someone in the walker mesh: carrying money along a route, waiting at the payroll office, or a wild Pokémon. */
 type Walker =
+  | { kind: "wild"; wild: WildPokemon; parts: Part[] }
   | { kind: "mover"; route: Route; phase: number; parts: Part[]; from: string; to: string }
   | { kind: "waiter"; waiter: Waiter; parts: Part[] };
 
@@ -308,6 +309,75 @@ const POKE_BALL: Part[] = [
   { o: [0.155, 0.185, 0], s: [0.02, 0.08, 0.08], color: "#ffffff" },
 ];
 
+const HIGHLIGHT_RED = "#e3352f";
+
+/** Wild Pokémon, in the same rounded blocks. Order matches `species` from world.ts. */
+const SPECIES: Part[][] = [
+  // Pikachu: yellow, black-tipped ears, red cheeks, a zigzag tail.
+  [
+    { o: [0, 0.2, 0], s: [0.24, 0.3, 0.26], color: "#f8d238" },
+    { o: [0.03, 0.46, 0], s: [0.32, 0.28, 0.36], color: "#f8d238" },
+    { o: [0, 0.66, -0.12], s: [0.06, 0.2, 0.07], color: "#f8d238" },
+    { o: [0, 0.66, 0.12], s: [0.06, 0.2, 0.07], color: "#f8d238" },
+    { o: [0, 0.78, -0.12], s: [0.065, 0.07, 0.075], color: INK },
+    { o: [0, 0.78, 0.12], s: [0.065, 0.07, 0.075], color: INK },
+    { o: [0.19, 0.5, -0.09], s: [0.02, 0.06, 0.05], color: INK },
+    { o: [0.19, 0.5, 0.09], s: [0.02, 0.06, 0.05], color: INK },
+    { o: [0.18, 0.42, -0.15], s: [0.02, 0.06, 0.06], color: HIGHLIGHT_RED },
+    { o: [0.18, 0.42, 0.15], s: [0.02, 0.06, 0.06], color: HIGHLIGHT_RED },
+    { o: [0.04, 0.04, -0.09], s: [0.14, 0.08, 0.1], color: "#f8d238", swing: 1 },
+    { o: [0.04, 0.04, 0.09], s: [0.14, 0.08, 0.1], color: "#f8d238", swing: -1 },
+    { o: [-0.2, 0.3, 0], s: [0.2, 0.06, 0.04], color: "#a8703a" },
+    { o: [-0.3, 0.42, 0], s: [0.08, 0.2, 0.04], color: "#f8d238" },
+  ],
+  // Bulbasaur: teal on four legs, a green bulb on its back.
+  [
+    { o: [0, 0.18, 0], s: [0.4, 0.26, 0.3], color: "#7fcfb0" },
+    { o: [0.24, 0.3, 0], s: [0.28, 0.24, 0.3], color: "#7fcfb0" },
+    { o: [-0.06, 0.4, 0], s: [0.28, 0.28, 0.28], color: "#3f9a48" },
+    { o: [-0.06, 0.56, 0], s: [0.1, 0.1, 0.1], color: "#55b860" },
+    { o: [0.385, 0.33, -0.09], s: [0.02, 0.06, 0.05], color: "#c23b3b" },
+    { o: [0.385, 0.33, 0.09], s: [0.02, 0.06, 0.05], color: "#c23b3b" },
+    { o: [0.13, 0.05, -0.1], s: [0.1, 0.12, 0.1], color: "#5fb896", swing: 1 },
+    { o: [0.13, 0.05, 0.1], s: [0.1, 0.12, 0.1], color: "#5fb896", swing: -1 },
+    { o: [-0.13, 0.05, -0.1], s: [0.1, 0.12, 0.1], color: "#5fb896", swing: -1 },
+    { o: [-0.13, 0.05, 0.1], s: [0.1, 0.12, 0.1], color: "#5fb896", swing: 1 },
+  ],
+  // Charmander: orange, a cream belly, a flame on its tail.
+  [
+    { o: [0, 0.22, 0], s: [0.22, 0.3, 0.24], color: "#f08a3c" },
+    { o: [0.1, 0.2, 0], s: [0.06, 0.22, 0.18], color: "#f8e0a8" },
+    { o: [0.04, 0.46, 0], s: [0.28, 0.26, 0.28], color: "#f08a3c" },
+    { o: [0.18, 0.49, -0.08], s: [0.02, 0.07, 0.05], color: INK },
+    { o: [0.18, 0.49, 0.08], s: [0.02, 0.07, 0.05], color: INK },
+    { o: [0.02, 0.26, -0.15], s: [0.07, 0.15, 0.07], color: "#f08a3c", swing: -1 },
+    { o: [0.02, 0.26, 0.15], s: [0.07, 0.15, 0.07], color: "#f08a3c", swing: 1 },
+    { o: [0.03, 0.04, -0.08], s: [0.13, 0.08, 0.1], color: "#f08a3c", swing: 1 },
+    { o: [0.03, 0.04, 0.08], s: [0.13, 0.08, 0.1], color: "#f08a3c", swing: -1 },
+    { o: [-0.2, 0.16, 0], s: [0.24, 0.08, 0.08], color: "#f08a3c" },
+    { o: [-0.33, 0.26, 0], s: [0.09, 0.17, 0.09], color: "#f8a23c" },
+    { o: [-0.33, 0.3, 0], s: [0.05, 0.13, 0.05], color: "#f8d238" },
+  ],
+  // Squirtle: pale blue, a brown shell, a curled tail.
+  [
+    { o: [-0.06, 0.22, 0], s: [0.22, 0.3, 0.3], color: "#a8703a" },
+    { o: [0.04, 0.22, 0], s: [0.2, 0.28, 0.26], color: "#7ec8e8" },
+    { o: [0.13, 0.2, 0], s: [0.05, 0.22, 0.18], color: "#f4e6b8" },
+    { o: [0.06, 0.46, 0], s: [0.28, 0.26, 0.3], color: "#7ec8e8" },
+    { o: [0.2, 0.49, -0.08], s: [0.02, 0.07, 0.05], color: INK },
+    { o: [0.2, 0.49, 0.08], s: [0.02, 0.07, 0.05], color: INK },
+    { o: [0.04, 0.26, -0.17], s: [0.07, 0.15, 0.07], color: "#7ec8e8", swing: -1 },
+    { o: [0.04, 0.26, 0.17], s: [0.07, 0.15, 0.07], color: "#7ec8e8", swing: 1 },
+    { o: [0.04, 0.04, -0.09], s: [0.13, 0.08, 0.1], color: "#7ec8e8", swing: 1 },
+    { o: [0.04, 0.04, 0.09], s: [0.13, 0.08, 0.1], color: "#7ec8e8", swing: -1 },
+    { o: [-0.22, 0.14, 0], s: [0.12, 0.1, 0.08], color: "#7ec8e8" },
+  ],
+];
+/** Pokémon are drawn a little over life size too, so they read at the default zoom. */
+const WILD_SCALE = 2.2;
+/** Pacing speed, radians of their back-and-forth per second. */
+const PACE = 0.5;
+
 /** The trainer-spotted "!": red, in a white bubble, over someone whose invoice is past due. */
 const EXCLAIM: Part[] = [
   { o: [0.04, 1.2, 0], s: [0.05, 0.36, 0.28], color: "#ffffff" },
@@ -319,7 +389,7 @@ const WAITING_PAST_DUE: Part[][] = EARNERS.map((parts) => [...parts, ...EXCLAIM]
 
 /** Instance slots per walker: the most parts anyone has; smaller ones leave slots at zero scale. */
 const PARTS_PER_VEHICLE = Math.max(
-  ...[...EARNERS, ...SHOPPERS, ...WAITING_PAST_DUE, POKE_BALL].map((parts) => parts.length),
+  ...[...EARNERS, ...SHOPPERS, ...WAITING_PAST_DUE, ...SPECIES, POKE_BALL].map((parts) => parts.length),
 );
 
 /** How long everyone takes to go inside at night, or come back out in the morning. */
@@ -353,6 +423,7 @@ function along(route: Route, d: number): [number, number, number] {
 interface TrafficProps {
   routes: Route[];
   waiters: Waiter[];
+  wild: WildPokemon[];
   selectedId: string | null;
   /** The Townsfolk on/off toggle. */
   enabled: boolean;
@@ -380,6 +451,23 @@ function writeWalker(mesh: THREE.InstancedMesh, i: number, w: Walker, t: number,
       stride = Math.sin(step) * 0.07;
       bob = Math.abs(Math.cos(step)) * 0.04;
     }
+  } else if (w.kind === "wild") {
+    const { range, phase } = w.wild;
+    const pace = t * PACE + phase;
+    x = w.wild.x + Math.sin(pace) * range;
+    z = w.wild.z;
+    k = WILD_SCALE * presence;
+    if (range > 0) {
+      // Pacing to and fro, little steps; rotation.y = π faces -x.
+      heading = Math.cos(pace) >= 0 ? 0 : Math.PI;
+      const step = t * 9 + i * 1.7;
+      stride = Math.sin(step) * 0.03;
+      bob = Math.abs(Math.cos(step)) * 0.03;
+    } else {
+      // Standing, facing the street, with the odd little hop.
+      heading = -Math.PI / 2;
+      bob = Math.max(0, Math.sin(t * 1.6 + phase) - 0.9) * 0.8;
+    }
   } else {
     ({ x, z, heading } = w.waiter);
     k = WALKER_SCALE * presence;
@@ -401,10 +489,11 @@ function writeWalker(mesh: THREE.InstancedMesh, i: number, w: Walker, t: number,
   scratch.rotation.set(0, 0, 0);
 }
 
-function Traffic({ routes, waiters, selectedId, enabled, animate, night }: TrafficProps) {
+function Traffic({ routes, waiters, wild, selectedId, enabled, animate, night }: TrafficProps) {
   const ref = useRef<THREE.InstancedMesh>(null);
   const invalidate = useThree((s) => s.invalidate);
-  // Waiters first, so "waiters only" is simply a shorter count.
+  // Those who stay put first, so "only them" is simply a shorter count.
+  const standing = waiters.length + wild.length;
   const walkers = useMemo<Walker[]>(
     () => [
       ...waiters.map(
@@ -414,6 +503,7 @@ function Traffic({ routes, waiters, selectedId, enabled, animate, night }: Traff
           parts: (waiter.pastDue ? WAITING_PAST_DUE : EARNERS)[i % 2],
         }),
       ),
+      ...wild.map((pokemon): Walker => ({ kind: "wild", wild: pokemon, parts: SPECIES[pokemon.species] })),
       ...routes.flatMap((route) =>
         Array.from({ length: route.vehicles }, (_, j): Walker => ({
           kind: "mover",
@@ -425,7 +515,7 @@ function Traffic({ routes, waiters, selectedId, enabled, animate, night }: Traff
         })),
       ),
     ],
-    [routes, waiters],
+    [routes, waiters, wild],
   );
   const capacity = capacityFor(walkers.length * PARTS_PER_VEHICLE);
   /** 1 = everyone out, 0 = everyone inside for the night. Eased between in useFrame. */
@@ -437,7 +527,8 @@ function Traffic({ routes, waiters, selectedId, enabled, animate, night }: Traff
     walkers.forEach((w, i) => {
       const touches =
         selectedId === null ||
-        (w.kind === "mover" ? w.from === selectedId || w.to === selectedId : selectedId === "civic:payroll");
+        (w.kind === "mover" && (w.from === selectedId || w.to === selectedId)) ||
+        (w.kind === "waiter" && selectedId === "civic:payroll");
       for (let p = 0; p < PARTS_PER_VEHICLE; p++) {
         const slot = i * PARTS_PER_VEHICLE + p;
         if (p >= w.parts.length) {
@@ -466,14 +557,14 @@ function Traffic({ routes, waiters, selectedId, enabled, animate, night }: Traff
     if (!mesh) return;
     if (!animate) {
       presence.current = night ? 0 : 1;
-      walkers.forEach((w, i) => w.kind === "waiter" && writeWalker(mesh, i, w, 0, presence.current));
+      walkers.forEach((w, i) => w.kind !== "mover" && writeWalker(mesh, i, w, 0, presence.current));
       mesh.instanceMatrix.needsUpdate = true;
-      mesh.count = enabled && presence.current > 0 ? waiters.length * PARTS_PER_VEHICLE : 0;
+      mesh.count = enabled && presence.current > 0 ? standing * PARTS_PER_VEHICLE : 0;
     } else {
       mesh.count = walkers.length * PARTS_PER_VEHICLE;
     }
     invalidate();
-  }, [walkers, waiters.length, enabled, animate, night, invalidate]);
+  }, [walkers, standing, enabled, animate, night, invalidate]);
 
   useFrame(({ clock }, delta) => {
     const mesh = ref.current;
@@ -838,6 +929,7 @@ export default function TownScene({
       <Traffic
         routes={world.routes}
         waiters={world.waiters}
+        wild={world.wild}
         selectedId={selectedId}
         enabled={traffic}
         animate={traffic && onScreen && !reducedMotion}
