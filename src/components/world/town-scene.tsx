@@ -1,15 +1,19 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Html, OrbitControls } from "@react-three/drei";
+import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { Html } from "@react-three/drei";
 import * as THREE from "three";
-import type { Building, Route, TextSign, Waiter, WildPokemon, World } from "@/lib/world";
+import type { Building, GroundSpot, Route, Waiter, WildPokemon, World } from "@/lib/world";
 import { shade } from "@/lib/world";
 import { formatCurrency } from "@/lib/format";
+import { FreeCamera, type ViewControls } from "./free-camera";
 import { cloudGeometry, lotGeometry, terrainGeometry } from "./kit/buildings";
 import { rbox } from "./kit/core";
+import { TownLights } from "./kit/lights";
 import { WalkerMaterial, asWritten, makeLotMaterial } from "./kit/material";
+import { buildOccupancy, type Occupancy } from "./kit/occupancy";
+import { SignMesh, type SignEntry } from "./kit/signs";
 
 interface TownSceneProps {
   world: World;
@@ -29,6 +33,13 @@ interface TownSceneProps {
    * out of reach of the `.amount` CSS mask, so they paint "****" instead.
    */
   hideAmounts: boolean;
+  /** Where the user has put Snorlax, or null for his usual spot. */
+  sleeperSpot: GroundSpot | null;
+  /** Whether he can be dragged right now: not during the time-lapse. */
+  canMoveSleeper: boolean;
+  onMoveSleeper: (spot: GroundSpot) => void;
+  /** Filled in with the camera's controls, for the buttons over the scene. */
+  view: RefObject<ViewControls | null>;
 }
 
 function prefersReducedMotion() {
@@ -193,7 +204,7 @@ function KitLot({ building, index, geometry, dim, night, world, animate, onSelec
   );
 }
 
-function KitLots({ world, selectedId, onSelect, animate, night }: Omit<TownSceneProps, "traffic" | "hideAmounts">) {
+function KitLots({ world, selectedId, onSelect, animate, night }: Pick<TownSceneProps, "world" | "selectedId" | "onSelect" | "animate" | "night">) {
   const [hovered, setHovered] = useState<number | null>(null);
   const lots = useMemo(
     () => world.buildings.map((building, index) => ({ building, index, geometry: lotGeometry(building.model) })),
@@ -467,6 +478,7 @@ function writeWalker(mesh: THREE.InstancedMesh, i: number, w: Walker, t: number,
   let k: number;
   let bob = 0;
   let stride = 0;
+  let lift = 0;
   if (w.kind === "mover") {
     const length = w.route.lengths[w.route.lengths.length - 1];
     const d = (t * SPEED + w.phase * length) % length;
@@ -484,6 +496,7 @@ function writeWalker(mesh: THREE.InstancedMesh, i: number, w: Walker, t: number,
     x = w.wild.x + Math.sin(pace) * range;
     z = w.wild.z;
     k = w.scale * presence;
+    lift = w.wild.lift ?? 0;
     if (range > 0) {
       // Pacing to and fro, little steps; rotation.y = π faces -x.
       heading = Math.cos(pace) >= 0 ? 0 : Math.PI;
@@ -507,7 +520,7 @@ function writeWalker(mesh: THREE.InstancedMesh, i: number, w: Walker, t: number,
     const [, oy, oz] = part.o;
     const ox = part.o[0] + (part.swing ?? 0) * stride;
     // Rotate the part's offset by the heading, about y.
-    scratch.position.set(x + (ox * cos + oz * sin) * k, ROAD_Y + (oy + bob) * k, z + (-ox * sin + oz * cos) * k);
+    scratch.position.set(x + (ox * cos + oz * sin) * k, ROAD_Y + lift + (oy + bob) * k, z + (-ox * sin + oz * cos) * k);
     scratch.rotation.set(0, heading, 0);
     scratch.scale.set(part.s[0] * k + 1e-3, part.s[1] * k + 1e-3, part.s[2] * k + 1e-3);
     scratch.updateMatrix();
@@ -651,176 +664,17 @@ function useOnScreen(ref: RefObject<HTMLElement | null>) {
   return inView && tabVisible;
 }
 
-// ── Signs: name boards and garden signboards ────────────────────────────────
+// ── Signs ───────────────────────────────────────────────────────────────────
 
-/**
- * Every sign's face is a flat quad in the scene, textured from one shared
- * atlas: each lot's name board (where `lotSign` puts it; the kit draws the
- * frame round it) and each home's garden signboard (name and balance).
- * Being real geometry, they sit in perspective, hide behind whatever stands
- * in front of them, turn with the town, and vanish from behind (front faces
- * only). All of them together are ONE mesh — one draw call — rebuilt only
- * when the town or privacy mode changes. Unlit, so at night they glow like
- * lit signs.
- */
-const SLOT_W = 512;
-const SLOT_H = 128;
-const ATLAS_COLS = 2;
-/** A garden signboard's painted face, in atlas pixels — matched to the board's 1.46 × 0.7 face. */
-const POSTER_W = 268;
-/** Plain, heavy system lettering — always installed, so the atlas never waits on a font download. */
-const LETTER_FONT = '"Arial Black", "Segoe UI", system-ui, sans-serif';
-
-/**
- * Splits a long name onto two lines at the space nearest its middle, so
- * "GIFTS & DONATIONS" stacks rather than shrinking to a sliver of letters.
- */
-function letterLines(text: string): string[] {
-  if (text.length <= 11 || !text.includes(" ")) return [text];
-  const middle = text.length / 2;
-  let best = -1;
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === " " && (best < 0 || Math.abs(i - middle) < Math.abs(best - middle))) best = i;
-  }
-  return [text.slice(0, best), text.slice(best + 1)];
-}
-
-/** The part of a slot a board of this shape uses, centred in the slot. */
-function boardArea(sign: TextSign) {
-  const aspect = sign.w / sign.h;
-  return aspect >= SLOT_W / SLOT_H ? { usedW: SLOT_W, usedH: SLOT_W / aspect } : { usedW: SLOT_H * aspect, usedH: SLOT_H };
-}
-
-/** Paints a name board: its face colour, and the words as big as fit, on one line or two. */
-function drawBoard(ctx: CanvasRenderingContext2D, x: number, y: number, sign: TextSign) {
-  const { usedW, usedH } = boardArea(sign);
-  const left = x + (SLOT_W - usedW) / 2;
-  const top = y + (SLOT_H - usedH) / 2;
-  ctx.fillStyle = sign.face;
-  ctx.fillRect(left, top, usedW, usedH);
-  const lines = letterLines(sign.text);
-  let size = usedH * (lines.length === 1 ? 0.64 : 0.4);
-  ctx.font = `900 ${size}px ${LETTER_FONT}`;
-  const fit = (usedW * 0.88) / Math.max(...lines.map((l) => ctx.measureText(l).width));
-  if (fit < 1) {
-    size *= fit;
-    ctx.font = `900 ${size}px ${LETTER_FONT}`;
-  }
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = sign.ink;
-  const lineH = size * 1.1;
-  lines.forEach((line, i) => ctx.fillText(line, left + usedW / 2, top + usedH / 2 + (i - (lines.length - 1) / 2) * lineH + size * 0.04));
-  return { usedW, usedH };
-}
-
-function drawBoardFace(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  name: string,
-  balance: string,
-  negative: boolean,
-  border: string,
-) {
-  // A white face (the board's dark frame shows round it), a thin rule in the home's roof colour.
-  const left = x + (SLOT_W - POSTER_W) / 2;
-  ctx.fillStyle = "#fbfaf4";
-  ctx.fillRect(left, y, POSTER_W, SLOT_H);
-  ctx.strokeStyle = border;
-  ctx.lineWidth = 5;
-  ctx.strokeRect(left + 7, y + 7, POSTER_W - 14, SLOT_H - 14);
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  const cx = left + POSTER_W / 2;
-  let size = 42;
-  ctx.font = `700 ${size}px ${LETTER_FONT}`;
-  const fit = (POSTER_W - 32) / ctx.measureText(name).width;
-  if (fit < 1) {
-    size = Math.floor(size * fit);
-    ctx.font = `700 ${size}px ${LETTER_FONT}`;
-  }
-  ctx.fillStyle = "#2f3448";
-  ctx.fillText(name, cx, y + SLOT_H * 0.36);
-  ctx.font = `600 36px ${LETTER_FONT}`;
-  ctx.fillStyle = negative ? "#c23b3b" : "#2f7a3a";
-  ctx.fillText(balance, cx, y + SLOT_H * 0.72);
-}
-
-/** Builds the atlas texture and one geometry holding every sign's quad. */
-function buildSigns(buildings: Building[], hideAmounts: boolean, anisotropy: number) {
-  const signs = buildings.filter((b) => b.poster || b.sign);
-  const rows = Math.max(1, Math.ceil(signs.length / ATLAS_COLS));
-  const canvas = document.createElement("canvas");
-  canvas.width = SLOT_W * ATLAS_COLS;
-  canvas.height = SLOT_H * rows;
-  const ctx = canvas.getContext("2d")!;
-
-  const draws = signs.map((b, i) => {
-    const x = (i % ATLAS_COLS) * SLOT_W;
-    const y = Math.floor(i / ATLAS_COLS) * SLOT_H;
+/** What each lot's boards say. Privacy mode reaches in here: a balance is painted as **** instead. */
+function townSigns(buildings: Building[], hideAmounts: boolean): SignEntry[] {
+  return buildings.flatMap((b): SignEntry[] => {
     if (b.poster) {
-      // Privacy mode reaches in here: the balance is painted as **** instead.
       const balance = hideAmounts ? "₱ ****" : formatCurrency(b.amount);
-      drawBoardFace(ctx, x, y, b.name, balance, !hideAmounts && b.amount < 0, b.color);
-      return { place: b.poster, usedW: POSTER_W, usedH: SLOT_H };
+      return [{ kind: "poster", place: b.poster, name: b.name, balance, negative: !hideAmounts && b.amount < 0, border: b.color }];
     }
-    return { place: b.sign!, ...drawBoard(ctx, x, y, b.sign!) };
+    return b.sign ? [{ kind: "board", sign: b.sign }] : [];
   });
-
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-  draws.forEach(({ place, usedW, usedH }, i) => {
-    const { x, y, z, w, h } = place;
-    positions.push(x - w / 2, y - h / 2, z, x + w / 2, y - h / 2, z, x + w / 2, y + h / 2, z, x - w / 2, y + h / 2, z);
-    const sx = (i % ATLAS_COLS) * SLOT_W + (SLOT_W - usedW) / 2;
-    const sy = Math.floor(i / ATLAS_COLS) * SLOT_H + (SLOT_H - usedH) / 2;
-    const u0 = sx / canvas.width;
-    const u1 = (sx + usedW) / canvas.width;
-    // Canvas y runs down; the texture's v runs up (flipY).
-    const v0 = 1 - (sy + usedH) / canvas.height;
-    const v1 = 1 - sy / canvas.height;
-    uvs.push(u0, v0, u1, v0, u1, v1, u0, v1);
-    const base = i * 4;
-    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  });
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setIndex(indices);
-  geometry.computeBoundingSphere();
-
-  const texture = new THREE.CanvasTexture(canvas);
-  // Painted colours show as painted: the canvas outputs linear, like the mockup did.
-  texture.colorSpace = THREE.NoColorSpace;
-  // Signs are mostly seen at a slant; anisotropic filtering keeps the letters crisp.
-  texture.anisotropy = anisotropy;
-  return { geometry, texture };
-}
-
-function SignMesh({ buildings, hideAmounts }: { buildings: Building[]; hideAmounts: boolean }) {
-  const gl = useThree((s) => s.gl);
-  const invalidate = useThree((s) => s.invalidate);
-  const { geometry, texture } = useMemo(
-    () => buildSigns(buildings, hideAmounts, gl.capabilities.getMaxAnisotropy()),
-    [buildings, hideAmounts, gl],
-  );
-  useEffect(() => {
-    invalidate();
-    return () => {
-      geometry.dispose();
-      texture.dispose();
-    };
-  }, [geometry, texture, invalidate]);
-
-  return (
-    <mesh geometry={geometry} raycast={() => null}>
-      {/* Unlit, so the signs stay bright at night — they read as lit signs then. */}
-      <meshBasicMaterial map={texture} toneMapped={false} polygonOffset polygonOffsetFactor={-2} />
-    </mesh>
-  );
 }
 
 function SelectedLabel({ world, selectedId }: Pick<TownSceneProps, "world" | "selectedId">) {
@@ -836,57 +690,118 @@ function SelectedLabel({ world, selectedId }: Pick<TownSceneProps, "world" | "se
   );
 }
 
-const written = (hex: string) => asWritten(new THREE.Color(), hex);
-const LIGHTS = {
-  sky: written("#ffffff"),
-  ground: written("#7a9a68"),
-  sun: written("#fff3dc"),
-  nightSky: written("#7f95dd"),
-  nightGround: written("#1f2645"),
-  nightSun: written("#b9c6ff"),
-};
+// ── Moving Snorlax ──────────────────────────────────────────────────────────
 
-/** Frames the town for the canvas's shape, and bounds the zoom around that. */
-function CameraRig({ halfW, halfD }: { halfW: number; halfD: number }) {
-  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
-  const size = useThree((s) => s.size);
-  const aspect = size.width / Math.max(1, size.height);
-  const halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  // Far enough that the town's width fits a narrow phone, and its height
-  // (plus the tallest tower) fits a wide desktop.
-  // Seen at an angle, the depth adds a little to the width on screen, and
-  // the width a little to the height.
-  const fit = (w: number, d: number) =>
-    Math.max((w * 0.9 + d * 0.35) / (halfTan * aspect), (d * 0.72 + w * 0.1 + 3.5) / halfTan);
-  const distance = fit(halfW, halfD);
-  // The same framing from the side, once the camera has orbited round 90°.
-  const sideOn = fit(halfD, halfW);
+/** Half his size on the ground: he's wide across, shallower front to back. */
+const SLEEPER_HX = 0.85;
+const SLEEPER_HZ = 0.62;
+/** How high he's held while being carried. */
+const CARRY_LIFT = 0.35;
 
-  useEffect(() => {
-    const dir = new THREE.Vector3(0.55, 0.8, 1).normalize();
-    camera.position.copy(dir.multiplyScalar(distance));
-    camera.lookAt(0, 0, 0);
-    // Only re-frame when the town itself changes size, not on every resize.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [halfW, halfD, camera]);
+interface Drag extends GroundSpot {
+  /** Whether he fits here. */
+  ok: boolean;
+}
+
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const dragRay = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+const hit = new THREE.Vector3();
+
+/**
+ * An invisible box round Snorlax that picks him up. He lives in the walker
+ * mesh, which has picking off so taps land on the lots beneath; this is the
+ * one thing that catches a press there. While he's carried the camera stands
+ * still, and on release he stays only if he fits — otherwise he goes back.
+ */
+function SleeperHandle({
+  spot,
+  occupancy,
+  onDrag,
+  onDrop,
+}: {
+  spot: GroundSpot;
+  occupancy: Occupancy;
+  onDrag: (drag: Drag | null) => void;
+  onDrop: (spot: GroundSpot) => void;
+}) {
+  const gl = useThree((s) => s.gl);
+  const camera = useThree((s) => s.camera);
+  const controls = useThree((s) => s.controls) as unknown as { enabled: boolean } | null;
+  const invalidate = useThree((s) => s.invalidate);
+
+  const groundAt = (clientX: number, clientY: number) => {
+    const rect = gl.domElement.getBoundingClientRect();
+    ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    dragRay.setFromCamera(ndc, camera);
+    return dragRay.ray.intersectPlane(groundPlane, hit);
+  };
+
+  const pickUp = (e: ThreeEvent<PointerEvent>) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const start = groundAt(e.clientX, e.clientY);
+    if (!start) return;
+    // Hold him by where he was grabbed, so he doesn't jump to the pointer.
+    const grabX = spot.x - start.x;
+    const grabZ = spot.z - start.z;
+    let last: Drag = { x: spot.x, z: spot.z, ok: true };
+    let moved = false;
+    if (controls) controls.enabled = false;
+    document.body.style.cursor = "grabbing";
+
+    const move = (ev: PointerEvent) => {
+      const at = groundAt(ev.clientX, ev.clientY);
+      if (!at) return;
+      const x = at.x + grabX;
+      const z = at.z + grabZ;
+      moved = moved || Math.hypot(x - spot.x, z - spot.z) > 0.05;
+      last = { x, z, ok: occupancy.free(x, z, SLEEPER_HX, SLEEPER_HZ) };
+      onDrag(last);
+      invalidate();
+    };
+    const finish = (commit: boolean) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      if (controls) controls.enabled = true;
+      document.body.style.cursor = "";
+      onDrag(null);
+      if (commit && moved && last.ok) onDrop({ x: last.x, z: last.z });
+      invalidate();
+    };
+    const up = () => finish(true);
+    const cancel = () => finish(false);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+  };
 
   return (
-    <OrbitControls
-      makeDefault
-      target={[0, 0, 0]}
-      enablePan={false}
-      enableDamping
-      dampingFactor={0.12}
-      // Close enough to see a lot's detail: tiles, shutters, flower boxes.
-      minDistance={distance * 0.25}
-      // Room to zoom out far enough that the town fits side-on too.
-      maxDistance={Math.max(distance, sideOn) * 1.35}
-      // Never under the ground, never straight down onto the roofs — but all
-      // the way round: no azimuth limits, so the town can be viewed 360°.
-      minPolarAngle={0.35}
-      maxPolarAngle={1.2}
-      rotateSpeed={0.7}
-    />
+    <mesh
+      position={[spot.x, 0.85, spot.z]}
+      onPointerDown={pickUp}
+      onClick={(e) => e.stopPropagation()}
+      onPointerOver={(e) => {
+        if (e.pointerType === "mouse") document.body.style.cursor = "grab";
+      }}
+      onPointerOut={() => {
+        document.body.style.cursor = "";
+      }}
+    >
+      <boxGeometry args={[SLEEPER_HX * 2, 1.7, SLEEPER_HZ * 2]} />
+      <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+    </mesh>
+  );
+}
+
+/** Where he'd land while he's carried: green if he fits, red if not. */
+function DropRing({ x, z, ok }: { x: number; z: number; ok: boolean }) {
+  return (
+    <mesh position={[x, 0.08, z]} rotation={[-Math.PI / 2, 0, 0]} scale={[SLEEPER_HX * 1.25, SLEEPER_HZ * 1.25, 1]} raycast={() => null}>
+      <ringGeometry args={[0.82, 1, 40]} />
+      <meshBasicMaterial color={ok ? "#35c26a" : "#e23b3b"} transparent opacity={0.9} depthWrite={false} toneMapped={false} />
+    </mesh>
   );
 }
 
@@ -898,12 +813,45 @@ export default function TownScene({
   animate,
   night,
   hideAmounts,
+  sleeperSpot,
+  canMoveSleeper,
+  onMoveSleeper,
+  view,
 }: TownSceneProps) {
   const down = useRef<{ x: number; y: number } | null>(null);
-  const shadowReach = world.radius + 4;
   const wrapRef = useRef<HTMLDivElement>(null);
   const onScreen = useOnScreen(wrapRef);
   const reducedMotion = useMemo(prefersReducedMotion, []);
+  const signs = useMemo(() => townSigns(world.buildings, hideAmounts), [world.buildings, hideAmounts]);
+
+  // Everyone but Snorlax stays where they are; he goes where he was put, as
+  // long as that's still free in the town being shown.
+  const occupancy = useMemo(
+    () =>
+      buildOccupancy({
+        halfW: world.halfW,
+        halfD: world.halfD,
+        lots: world.buildings.map((b) => ({ x: b.x, z: b.z, geometry: lotGeometry(b.model) })),
+        props: world.props,
+        others: [
+          ...world.waiters.map((w): [number, number, number, number] => [w.x, w.z, 0.35, 0.35]),
+          ...world.wild.filter((w) => w.species !== SLEEPER).map((w): [number, number, number, number] => [w.x, w.z, w.range + 0.35, 0.35]),
+        ],
+      }),
+    [world],
+  );
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const usual = world.wild.find((w) => w.species === SLEEPER) ?? null;
+  const sleeper =
+    usual && sleeperSpot && occupancy.free(sleeperSpot.x, sleeperSpot.z, SLEEPER_HX, SLEEPER_HZ) ? sleeperSpot : usual;
+  const wild = useMemo(
+    () =>
+      world.wild.map((w) => {
+        if (w.species !== SLEEPER || !sleeper) return w;
+        return drag ? { ...w, x: drag.x, z: drag.z, lift: CARRY_LIFT } : { ...w, x: sleeper.x, z: sleeper.z };
+      }),
+    [world.wild, sleeper?.x, sleeper?.z, drag], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   return (
     <div ref={wrapRef} className="h-full w-full">
@@ -915,7 +863,7 @@ export default function TownScene({
       linear
       dpr={[1, 1.5]}
       frameloop="demand"
-      camera={{ fov: 35, near: 0.5, far: 400, position: [30, 26, 40] }}
+      camera={{ fov: 35, near: 0.2, far: 400, position: [30, 26, 40] }}
       gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
       onPointerDown={(e) => (down.current = { x: e.clientX, y: e.clientY })}
       // A tap on sky or grass closes the panel; a drag that ends there doesn't.
@@ -925,46 +873,25 @@ export default function TownScene({
         onSelect(null);
       }}
     >
-      {/*
-        Day: the mockup's soft daylight — a white sky over green-tinted
-        bounce light, and a warm sun front-right, so the facades facing the
-        camera are lit. (The mockup's intensities times π: r128's legacy lights.)
-        Night: dim blue moonlight, so the lit windows and signs carry the scene.
-      */}
-      <hemisphereLight
-        color={night ? LIGHTS.nightSky : LIGHTS.sky}
-        groundColor={night ? LIGHTS.nightGround : LIGHTS.ground}
-        intensity={night ? 0.85 : 2.26}
-      />
-      <directionalLight
-        position={[world.radius * 0.6, world.radius * 1.7, world.radius * 0.9]}
-        color={night ? LIGHTS.nightSun : LIGHTS.sun}
-        intensity={night ? 0.8 : 2.76}
-        castShadow
-        shadow-mapSize={[1024, 1024]}
-        shadow-bias={-0.0004}
-        shadow-normalBias={0.03}
-        shadow-camera-left={-shadowReach}
-        shadow-camera-right={shadowReach}
-        shadow-camera-top={shadowReach}
-        shadow-camera-bottom={-shadowReach}
-        shadow-camera-near={1}
-        shadow-camera-far={world.radius * 5}
-      />
+      <TownLights radius={world.radius} night={night} />
       <Terrain world={world} night={night} />
       <KitLots world={world} selectedId={selectedId} onSelect={onSelect} animate={animate} night={night} />
       <Traffic
         routes={world.routes}
         waiters={world.waiters}
-        wild={world.wild}
+        wild={wild}
         selectedId={selectedId}
         enabled={traffic}
         animate={traffic && onScreen && !reducedMotion}
         night={night}
       />
-      <SignMesh buildings={world.buildings} hideAmounts={hideAmounts} />
+      <SignMesh signs={signs} />
       <SelectedLabel world={world} selectedId={selectedId} />
-      <CameraRig halfW={world.halfW} halfD={world.halfD} />
+      {canMoveSleeper && sleeper && (
+        <SleeperHandle spot={sleeper} occupancy={occupancy} onDrag={setDrag} onDrop={onMoveSleeper} />
+      )}
+      {drag && <DropRing x={drag.x} z={drag.z} ok={drag.ok} />}
+      <FreeCamera halfW={world.halfW} halfD={world.halfD} minDistance={2.5} view={view} />
     </Canvas>
     </div>
   );

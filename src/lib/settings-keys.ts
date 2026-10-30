@@ -15,6 +15,7 @@ export const SETTING_KEYS = [
   "wheel-used-topics",
   "hide-amounts",
   "sidebar-collapsed",
+  "snorlax-spot",
 ] as const;
 
 export type SettingKey = (typeof SETTING_KEYS)[number];
