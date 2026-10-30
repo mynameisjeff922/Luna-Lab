@@ -459,6 +459,71 @@ export function isInPeriod(t: Transaction, period: FlowPeriod, now = new Date())
   }
 }
 
+/** Income and expense totals over any set of rows. */
+export function sumFlows(rows: Transaction[]): { income: number; expense: number } {
+  let income = 0;
+  let expense = 0;
+  for (const t of rows) {
+    if (t.type === "Income") income += Math.abs(t.amount);
+    else if (t.type === "Expense") expense += Math.abs(t.amount);
+  }
+  return { income, expense };
+}
+
+/**
+ * What a period is compared with: the month before; last year up to this
+ * same day; the year before last. All time has nothing before it.
+ */
+export function previousPeriod(period: FlowPeriod, now = new Date()): { matches: (t: Transaction) => boolean; label: string } | null {
+  const year = now.getFullYear();
+  switch (period.kind) {
+    case "month": {
+      const [y, m] = period.month.split("-").map(Number);
+      const d = new Date(y, m - 2, 1);
+      const before: FlowPeriod = { kind: "month", month: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}` };
+      return { matches: (t) => isInPeriod(t, before, now), label: periodLabel(before, now) };
+    }
+    case "ytd": {
+      const cutoff = new Date(year - 1, now.getMonth(), now.getDate(), 23, 59, 59);
+      return { matches: (t) => !!t.date && t.date.getFullYear() === year - 1 && t.date <= cutoff, label: `${year - 1} YTD` };
+    }
+    case "ly":
+      return { matches: (t) => t.date?.getFullYear() === year - 2, label: String(year - 2) };
+    case "all":
+      return null;
+  }
+}
+
+/** The months a period spans; a single month reads as the 6 months up to it, for some context. */
+export function getPeriodSeries(transactions: Transaction[], period: FlowPeriod, now = new Date()): MonthlyFlowPoint[] {
+  switch (period.kind) {
+    case "month": {
+      const [y, m] = period.month.split("-").map(Number);
+      return getMonthlyIncomeExpense(transactions, 6, new Date(y, m - 1, 15));
+    }
+    case "ytd":
+      return getMonthlyIncomeExpense(transactions.filter((t) => isInPeriod(t, period, now)), now.getMonth() + 1, now);
+    case "ly":
+      return getMonthlyIncomeExpense(transactions, 12, new Date(now.getFullYear() - 1, 11, 15));
+    case "all":
+      return getMonthlyIncomeExpense(transactions, getAvailableMonths(transactions, now).length || 1, now);
+  }
+}
+
+/** Income and expense per day of one month ("YYYY-MM"). */
+export function getDailyIncomeExpense(transactions: Transaction[], month: string): MonthlyFlowPoint[] {
+  const [y, m] = month.split("-").map(Number);
+  const short = new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "short" });
+  const points = Array.from({ length: new Date(y, m, 0).getDate() }, (_, i) => ({ label: `${short} ${i + 1}`, income: 0, expense: 0 }));
+  for (const t of transactions) {
+    if (!t.date || t.date.getFullYear() !== y || t.date.getMonth() !== m - 1) continue;
+    const point = points[t.date.getDate() - 1];
+    if (t.type === "Income") point.income += Math.abs(t.amount);
+    else if (t.type === "Expense") point.expense += Math.abs(t.amount);
+  }
+  return points;
+}
+
 export function periodLabel(period: FlowPeriod, now = new Date()): string {
   switch (period.kind) {
     case "month": {

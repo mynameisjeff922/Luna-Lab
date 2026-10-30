@@ -734,20 +734,26 @@ export function lotSign(model: LotModel, name: string): TextSign | null {
 
 // ── Money flows and routes ──────────────────────────────────────────────────
 
-/** Wild Pokémon in town at once: a few, not a crowd. */
+/** Wild Pokémon roaming at once, Snorlax aside: a few, not a crowd. */
 const MAX_WILD = 8;
-/** Kinds the scene can draw (`SPECIES` in town-scene.tsx). */
+/** Kinds that roam, the first entries of `SPECIES` in town-scene.tsx. */
 const WILD_SPECIES = 4;
+/** Snorlax, the entry after them: only ever one, asleep on the largest plot. */
+const SNORLAX = 4;
 
 /**
  * Scatters a few Pokémon over the empty plots. Deterministic, so they don't
  * jump about when the town rebuilds. Every third one stands; the rest pace.
  */
 function placeWild(plots: { x: number; z: number; w: number }[]): WildPokemon[] {
-  const wild: WildPokemon[] = [];
-  if (plots.length === 0) return wild;
-  for (let n = 0; n < MAX_WILD; n++) {
-    const plot = plots[n % plots.length];
+  if (plots.length === 0) return [];
+  // Snorlax takes one end of the largest plot; the others get what's left of it.
+  // On a tie, the last wins: the street nearest the camera, on the right.
+  const largest = plots.reduce((a, b) => (b.w >= a.w - 0.01 ? b : a));
+  const wild: WildPokemon[] = [{ x: largest.x - largest.w / 2 + 1.3, z: largest.z, species: SNORLAX, range: 0, phase: 0 }];
+  const open = plots.map((p) => (p === largest ? { ...p, x: p.x + 1.2, w: p.w - 2.4 } : p)).filter((p) => p.w >= 2);
+  for (let n = 0; n < MAX_WILD && open.length > 0; n++) {
+    const plot = open[n % open.length];
     const dx = (hash(n, plot.x, 11) - 0.5) * (plot.w - 1.6);
     const room = plot.w / 2 - 0.8 - Math.abs(dx);
     wild.push({
@@ -1255,8 +1261,8 @@ export function buildWorld(
     const half = (row.length * pitchX - LOT_GAP) / 2 + 0.4;
     const right = halfW - 2.6;
     const left = crossX + ROAD / 2 + 0.6;
-    if (right - half > 2.5) plots.push({ x: (half + right) / 2, z, w: right - half });
     if (-half - left > 2.5) plots.push({ x: (left - half) / 2, z, w: -half - left });
+    if (right - half > 2.5) plots.push({ x: (half + right) / 2, z, w: right - half });
   });
   for (const b of buildings) if (b.vacant) plots.push({ x: b.x, z: b.z, w: LOT_W - 1 });
   const wild = placeWild(plots);

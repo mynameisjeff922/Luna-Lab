@@ -228,7 +228,7 @@ const ROAD_Y = 0.03;
 
 /** Someone in the walker mesh: carrying money along a route, waiting at the payroll office, or a wild Pokémon. */
 type Walker =
-  | { kind: "wild"; wild: WildPokemon; parts: Part[] }
+  | { kind: "wild"; wild: WildPokemon; parts: Part[]; scale: number }
   | { kind: "mover"; route: Route; phase: number; parts: Part[]; from: string; to: string }
   | { kind: "waiter"; waiter: Waiter; parts: Part[] };
 
@@ -311,8 +311,8 @@ const POKE_BALL: Part[] = [
 
 const HIGHLIGHT_RED = "#e3352f";
 
-/** Wild Pokémon, in the same rounded blocks. Order matches `species` from world.ts. */
-const SPECIES: Part[][] = [
+/** The rounded-block models. Order matches `species` from world.ts. */
+const SPECIES_PARTS: Part[][] = [
   // Pikachu: yellow, black-tipped ears, red cheeks, a zigzag tail.
   [
     { o: [0, 0.2, 0], s: [0.24, 0.3, 0.26], color: "#f8d238" },
@@ -372,9 +372,36 @@ const SPECIES: Part[][] = [
     { o: [0.04, 0.04, 0.09], s: [0.13, 0.08, 0.1], color: "#7ec8e8", swing: -1 },
     { o: [-0.22, 0.14, 0], s: [0.12, 0.1, 0.08], color: "#7ec8e8" },
   ],
+  // Snorlax: asleep sitting up, a great cream belly, eyes shut.
+  [
+    { o: [0, 0.42, 0], s: [0.7, 0.8, 0.9], color: "#3a6b7e" },
+    { o: [0.3, 0.38, 0], s: [0.2, 0.62, 0.68], color: "#f2e3c2" },
+    { o: [0.06, 0.86, 0], s: [0.5, 0.34, 0.56], color: "#3a6b7e" },
+    { o: [0.28, 0.84, 0], s: [0.06, 0.24, 0.4], color: "#f2e3c2" },
+    { o: [0.32, 0.9, -0.1], s: [0.02, 0.025, 0.1], color: INK },
+    { o: [0.32, 0.9, 0.1], s: [0.02, 0.025, 0.1], color: INK },
+    { o: [0.32, 0.79, 0], s: [0.02, 0.025, 0.16], color: INK },
+    { o: [0.04, 1.06, -0.2], s: [0.1, 0.14, 0.1], color: "#3a6b7e" },
+    { o: [0.04, 1.06, 0.2], s: [0.1, 0.14, 0.1], color: "#3a6b7e" },
+    { o: [0.1, 0.5, -0.5], s: [0.22, 0.3, 0.18], color: "#3a6b7e" },
+    { o: [0.1, 0.5, 0.5], s: [0.22, 0.3, 0.18], color: "#3a6b7e" },
+    { o: [0.36, 0.1, -0.3], s: [0.3, 0.22, 0.24], color: "#f2e3c2" },
+    { o: [0.36, 0.1, 0.3], s: [0.3, 0.22, 0.24], color: "#f2e3c2" },
+  ],
 ];
-/** Pokémon are drawn a little over life size too, so they read at the default zoom. */
-const WILD_SCALE = 2.2;
+/** Official heights in metres (PokéAPI / the Pokédex), same order: Pikachu, Bulbasaur, Charmander, Squirtle, Snorlax. */
+const SPECIES_METRES = [0.4, 0.7, 0.6, 0.5, 2.1];
+/** Index of the one who never moves. */
+const SLEEPER = 4;
+/** Townsfolk are taken as this tall, which sets the scale for everything alive in town. */
+const PERSON_METRES = 1.7;
+
+const topOf = (parts: Part[]) => Math.max(...parts.map((p) => p.o[1] + p.s[1] / 2));
+const UNITS_PER_METRE = (topOf(EARNERS[0]) * WALKER_SCALE) / PERSON_METRES;
+
+/** Each species at its real height beside the people: a model's top lands on metres × the town's scale. */
+const SPECIES = SPECIES_PARTS.map((parts, i) => ({ parts, scale: (SPECIES_METRES[i] * UNITS_PER_METRE) / topOf(parts) }));
+
 /** Pacing speed, radians of their back-and-forth per second. */
 const PACE = 0.5;
 
@@ -389,7 +416,7 @@ const WAITING_PAST_DUE: Part[][] = EARNERS.map((parts) => [...parts, ...EXCLAIM]
 
 /** Instance slots per walker: the most parts anyone has; smaller ones leave slots at zero scale. */
 const PARTS_PER_VEHICLE = Math.max(
-  ...[...EARNERS, ...SHOPPERS, ...WAITING_PAST_DUE, ...SPECIES, POKE_BALL].map((parts) => parts.length),
+  ...[...EARNERS, ...SHOPPERS, ...WAITING_PAST_DUE, ...SPECIES_PARTS, POKE_BALL].map((parts) => parts.length),
 );
 
 /** How long everyone takes to go inside at night, or come back out in the morning. */
@@ -456,7 +483,7 @@ function writeWalker(mesh: THREE.InstancedMesh, i: number, w: Walker, t: number,
     const pace = t * PACE + phase;
     x = w.wild.x + Math.sin(pace) * range;
     z = w.wild.z;
-    k = WILD_SCALE * presence;
+    k = w.scale * presence;
     if (range > 0) {
       // Pacing to and fro, little steps; rotation.y = π faces -x.
       heading = Math.cos(pace) >= 0 ? 0 : Math.PI;
@@ -464,9 +491,9 @@ function writeWalker(mesh: THREE.InstancedMesh, i: number, w: Walker, t: number,
       stride = Math.sin(step) * 0.03;
       bob = Math.abs(Math.cos(step)) * 0.03;
     } else {
-      // Standing, facing the street, with the odd little hop.
+      // Standing, facing the street, with the odd little hop. Snorlax just sleeps.
       heading = -Math.PI / 2;
-      bob = Math.max(0, Math.sin(t * 1.6 + phase) - 0.9) * 0.8;
+      if (w.wild.species !== SLEEPER) bob = Math.max(0, Math.sin(t * 1.6 + phase) - 0.9) * 0.8;
     }
   } else {
     ({ x, z, heading } = w.waiter);
@@ -503,7 +530,7 @@ function Traffic({ routes, waiters, wild, selectedId, enabled, animate, night }:
           parts: (waiter.pastDue ? WAITING_PAST_DUE : EARNERS)[i % 2],
         }),
       ),
-      ...wild.map((pokemon): Walker => ({ kind: "wild", wild: pokemon, parts: SPECIES[pokemon.species] })),
+      ...wild.map((pokemon): Walker => ({ kind: "wild", wild: pokemon, ...SPECIES[pokemon.species] })),
       ...routes.flatMap((route) =>
         Array.from({ length: route.vehicles }, (_, j): Walker => ({
           kind: "mover",
