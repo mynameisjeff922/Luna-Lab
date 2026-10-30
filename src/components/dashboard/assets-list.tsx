@@ -26,7 +26,7 @@ export function AssetsList({ assets }: { assets: AssetBalance[] }) {
   const positiveTotal = assets.reduce((sum, a) => sum + Math.max(a.balance, 0), 0);
 
   return (
-    <Card className="h-full">
+    <Card>
       <CardHeader>
         <CardTitle>Assets breakdown</CardTitle>
       </CardHeader>

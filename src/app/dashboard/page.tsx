@@ -15,7 +15,10 @@ import {
   pctChange,
   withNetWorthGoal,
 } from "@/lib/finance";
+import { getBudgetSummary } from "@/lib/budget";
 import { formatCurrency, formatFullDate, formatMonthYearShort } from "@/lib/format";
+import { todayInAppZone } from "@/lib/tasks";
+import { BudgetCard } from "@/components/dashboard/budget-card";
 import { NetWorthCard } from "@/components/dashboard/net-worth-card";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { IncomeGoalCard } from "@/components/dashboard/income-goal-card";
@@ -108,6 +111,12 @@ export default async function DashboardPage({
   const monthlyFlow = getMonthlyIncomeExpense(transactions, Math.max(12, netWorthHistory.length), reference);
   const assetBalances = getAssetBalances(transactions);
 
+  // The Manila day, not the server's clock: the 1st of a month in Manila is
+  // still the last of the month before on Vercel until 08:00.
+  const appToday = todayInAppZone();
+  const budgetMonth = validParam ?? `${appToday.getFullYear()}-${String(appToday.getMonth() + 1).padStart(2, "0")}`;
+  const budget = getBudgetSummary(transactions, budgetMonth, appToday);
+
   const monthOptions =
     availableMonths.length > 0
       ? availableMonths
@@ -182,7 +191,10 @@ export default async function DashboardPage({
               initialMonth={selectedValue}
             />
           </div>
-          <AssetsList assets={assetBalances} />
+          <div className="flex min-w-0 flex-col gap-4">
+            <AssetsList assets={assetBalances} />
+            {!loadError && <BudgetCard summary={budget} month={budgetMonth} />}
+          </div>
         </div>
       </div>
 
