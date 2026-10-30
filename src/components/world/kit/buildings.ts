@@ -29,8 +29,8 @@ function seedFor(text: string) {
   seed(n);
 }
 
-function build(model: LotModel) {
-  const r = root();
+/** Draws a whole lot into `r`, with its origin at the lot's centre. */
+export function drawLot(r: Group, model: LotModel) {
   // Everything on the lot stands on its surface; the plate and the verge path are placed from the grass.
   const c = grp(r, 0, G, 0);
   seedFor(JSON.stringify(model));
@@ -72,6 +72,11 @@ function build(model: LotModel) {
   }
   const sign = lotSign(model, "");
   if (sign) signFrame(c, sign, model.kind === "land" || model.kind === "vacant");
+}
+
+function build(model: LotModel) {
+  const r = root();
+  drawLot(r, model);
   return merge(r.parts);
 }
 
