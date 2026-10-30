@@ -20,7 +20,7 @@ import {
 // Every part is built facing +z (the street) at the lot's origin, y = 0 on
 // the lot surface, the way the mockup drew them.
 
-export const LAWN = "#78c85a";
+export const LAWN = "#55903f";
 export const PATH = "#ecd6a4";
 export const GLASS = "#86c3ee";
 export const WHITE = "#ffffff";
@@ -48,7 +48,7 @@ export function vergePath(g: Group, x: number, w: number, color = PATH) {
 
 // ── Roofs: shingle tiles laid in staggered rows down both slopes ──
 
-const TILE = plainBox(0.34, 0.05, 0.3);
+const TILE_W = 0.31;
 
 interface RoofOptions {
   x?: number;
@@ -94,8 +94,11 @@ export function roof(g: Group, { x = 0, y, z = 0, w, d, h, color, oh = 0.32, wal
   core.rotateY(Math.PI / 2);
   put(g, forMerge(core), shade(color, -0.35), x, y0 - 0.02, z);
 
+  // A solid deck under the tiles on each slope, so nothing shows through
+  // under the overhang, where the core stops at the walls.
+  for (const side of [1, -1]) put(g, plainBox(W, 0.03, L), shade(color, -0.35), x, y0 + h / 2, z + (side * D) / 2, side * a);
+
   const rows = Math.max(3, Math.round(L / 0.19));
-  const cols = Math.ceil(W / 0.31) + 1;
   for (const side of [1, -1]) {
     for (let i = 0; i < rows; i++) {
       const t = (i + 0.5) / rows;
@@ -103,11 +106,14 @@ export function roof(g: Group, { x = 0, y, z = 0, w, d, h, color, oh = 0.32, wal
       const yy = y0 + h * t;
       const nz = (side * h) / L;
       const ny = D / L;
-      for (let j = 0; j < cols; j++) {
-        const xx = -W / 2 + 0.155 + j * 0.31 + (i % 2 ? 0.155 : 0);
-        if (xx > W / 2 - 0.08) continue;
+      // Every row runs edge to edge: a staggered row starts on a half tile and
+      // the last tile is cut to fit, so the ends of the rows leave no notches.
+      let x0 = -W / 2;
+      for (let j = 0; x0 < W / 2 - 0.01; j++) {
+        const width = Math.min(j === 0 && i % 2 ? TILE_W / 2 : TILE_W, W / 2 - x0);
         const tint = shade(color, (rnd() - 0.6) * 0.16 - (rows - i) * 0.006);
-        put(g, TILE, tint, x + xx, yy + ny * 0.045, z + zz + nz * 0.045, side * a);
+        put(g, plainBox(width + 0.03, 0.05, 0.3), tint, x + x0 + width / 2, yy + ny * 0.045, z + zz + nz * 0.045, side * a);
+        x0 += width;
       }
     }
   }
@@ -276,7 +282,7 @@ export function tufts(g: Group, w: number, d: number, n = 26, avoid?: (x: number
     const tx = (rnd() - 0.5) * (w - 0.4);
     const tz = (rnd() - 0.5) * (d - 0.4);
     if (avoid?.(tx, tz)) continue;
-    put(g, coneGeo(0.035, 0.14, 5), "#4aa840", tx, 0.06, tz);
+    put(g, coneGeo(0.035, 0.14, 5), "#3f8a38", tx, 0.06, tz);
   }
 }
 
