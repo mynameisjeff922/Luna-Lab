@@ -40,6 +40,9 @@
   --status-critical: #d03b3b;
 
   --hero-card-gradient: linear-gradient(135deg, #1e56c8 0%, #123a8f 45%, #0b1a4a 100%);
+  /* The net worth card: an orange glow across a navy bank card. */
+  --bank-card-gradient: radial-gradient(90% 130% at 32% 72%, #e08a3e 0%, #cf7a3f 30%, rgb(207 122 63 / 0) 72%),
+    linear-gradient(112deg, #38558f 0%, #4a5f97 38%, #2a3a7c 68%, #1b2760 100%);
 
   --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 12px 24px -14px rgba(16, 24, 40, 0.1);
   --shadow-card-hover: 0 2px 4px rgba(16, 24, 40, 0.05), 0 18px 32px -14px rgba(16, 24, 40, 0.16);

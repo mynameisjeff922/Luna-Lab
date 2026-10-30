@@ -100,6 +100,16 @@ export interface Waiter {
   pastDue: boolean;
 }
 
+/** A wild Pokémon on an empty plot. With `range` it paces that far either side of x; with 0 it stands. */
+export interface WildPokemon {
+  x: number;
+  z: number;
+  species: number;
+  range: number;
+  /** Where in its pacing it starts, so they don't all turn at once. */
+  phase: number;
+}
+
 /** One box. Position is the box's centre. (Finders Keepers' scene is still built from these.) */
 export interface Block {
   x: number;
@@ -180,6 +190,8 @@ export interface World {
   routes: Route[];
   /** The queue outside the payroll office. */
   waiters: Waiter[];
+  /** Wild Pokémon on the empty plots. */
+  wild: WildPokemon[];
 }
 
 // ── House tiers ─────────────────────────────────────────────────────────────
@@ -320,7 +332,7 @@ export const STONE_DARK = "#bcb3a0";
 export const METAL = "#d7dbe0";
 
 // The remade town's ground and streets, from the approved mockup.
-const GROUND = "#68b84d";
+const GROUND = "#4b8139";
 const SOIL = "#a8784a";
 const STREET = "#ecd6a4";
 const STREET_EDGE = "#d4b97f";
@@ -722,10 +734,43 @@ export function lotSign(model: LotModel, name: string): TextSign | null {
 
 // ── Money flows and routes ──────────────────────────────────────────────────
 
+/** Wild Pokémon roaming at once, Snorlax aside: a few, not a crowd. */
+const MAX_WILD = 8;
+/** Kinds that roam, the first entries of `SPECIES` in town-scene.tsx. */
+const WILD_SPECIES = 4;
+/** Snorlax, the entry after them: only ever one, asleep on the largest plot. */
+const SNORLAX = 4;
+
+/**
+ * Scatters a few Pokémon over the empty plots. Deterministic, so they don't
+ * jump about when the town rebuilds. Every third one stands; the rest pace.
+ */
+function placeWild(plots: { x: number; z: number; w: number }[]): WildPokemon[] {
+  if (plots.length === 0) return [];
+  // Snorlax takes one end of the largest plot; the others get what's left of it.
+  // On a tie, the last wins: the street nearest the camera, on the right.
+  const largest = plots.reduce((a, b) => (b.w >= a.w - 0.01 ? b : a));
+  const wild: WildPokemon[] = [{ x: largest.x - largest.w / 2 + 1.3, z: largest.z, species: SNORLAX, range: 0, phase: 0 }];
+  const open = plots.map((p) => (p === largest ? { ...p, x: p.x + 1.2, w: p.w - 2.4 } : p)).filter((p) => p.w >= 2);
+  for (let n = 0; n < MAX_WILD && open.length > 0; n++) {
+    const plot = open[n % open.length];
+    const dx = (hash(n, plot.x, 11) - 0.5) * (plot.w - 1.6);
+    const room = plot.w / 2 - 0.8 - Math.abs(dx);
+    wild.push({
+      x: plot.x + dx,
+      z: plot.z + (hash(n, plot.z, 12) - 0.5) * 3.6,
+      species: n % WILD_SPECIES,
+      range: n % 3 === 0 ? 0 : Math.min(1.3, Math.max(0, room)),
+      phase: hash(n, 3, 13) * Math.PI * 2,
+    });
+  }
+  return wild;
+}
+
 /** Vehicles on screen at once, across every route — the phone's frame budget. */
-export const MAX_VEHICLES = 40;
+export const MAX_VEHICLES = 16;
 /** No single route hogs the street. */
-const MAX_PER_ROUTE = 6;
+const MAX_PER_ROUTE = 2;
 const TRANSFER_COLOR = "#9aa1ab";
 
 function transferKey(t: Transaction) {
@@ -1209,6 +1254,19 @@ export function buildWorld(
     else props.push({ kind: "bush", x, z: maxZ - 0.7, s: 0.6 });
   }
 
+  // The empty plots: what's left of each row past its lots, and vacant lots.
+  const plots: { x: number; z: number; w: number }[] = [];
+  rows.forEach((row, r) => {
+    const z = z0 + r * ROW_PITCH;
+    const half = (row.length * pitchX - LOT_GAP) / 2 + 0.4;
+    const right = halfW - 2.6;
+    const left = crossX + ROAD / 2 + 0.6;
+    if (-half - left > 2.5) plots.push({ x: (left - half) / 2, z, w: -half - left });
+    if (right - half > 2.5) plots.push({ x: (half + right) / 2, z, w: right - half });
+  });
+  for (const b of buildings) if (b.vacant) plots.push({ x: b.x, z: b.z, w: LOT_W - 1 });
+  const wild = placeWild(plots);
+
   // Clouds drifting high over the back corners.
   const radius = Math.max(halfW, halfD);
   const clouds: Cloud[] = [
@@ -1224,6 +1282,7 @@ export function buildWorld(
     if (p.kind === "fence") p.z1 -= midZ;
   }
   for (const c of clouds) c.z -= midZ;
+  for (const p of wild) p.z -= midZ;
   for (const b of buildings) b.z -= midZ;
 
   // ── Roads and traffic ──
@@ -1298,5 +1357,5 @@ export function buildWorld(
     pastDue: inv.pastDue,
   }));
 
-  return { buildings, terrain, props, clouds, halfW, halfD, radius, roads, flows: resolved, routes, waiters };
+  return { buildings, terrain, props, clouds, halfW, halfD, radius, roads, flows: resolved, routes, waiters, wild };
 }

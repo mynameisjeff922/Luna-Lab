@@ -39,6 +39,23 @@ export function labelStep(points: number, width: number): number {
   return Math.max(1, Math.ceil(points / fit));
 }
 
+/**
+ * Which points to label when a series is spiky (a month day by day, mostly
+ * zeros): the highest first, skipping any that would crowd a label already
+ * placed, so the peaks always get theirs. Zeros are never labelled.
+ */
+export function peakLabels(values: number[], width: number): Set<number> {
+  const picked = new Set<number>();
+  if (width <= 0 || values.length === 0) return picked;
+  const pointGap = (width - 54) / Math.max(1, values.length - 1);
+  const minGap = Math.max(1, Math.ceil(LABEL_SPACING_PX / Math.max(1, pointGap)));
+  const byHeight = values.map((v, i) => [v, i] as const).filter(([v]) => v > 0).sort((a, b) => b[0] - a[0]);
+  for (const [, i] of byHeight) {
+    if ([...picked].every((p) => Math.abs(p - i) >= minGap)) picked.add(i);
+  }
+  return picked;
+}
+
 interface LabelProps {
   x?: number | string;
   y?: number | string;
@@ -53,29 +70,33 @@ interface LabelProps {
  *
  * Labels thin out by `step`, counting back from the latest point so the most
  * recent month is always labelled. The `chart-data-label` class is what
- * privacy mode hides, the same way it hides the value axis.
+ * privacy mode hides, the same way it hides the value axis. Pass `only`
+ * instead (from `peakLabels`) to label exactly those points.
  */
 export function dataLabel({
   color,
-  step,
-  count,
+  step = 1,
+  count = 0,
+  only,
   placement,
 }: {
   color: string;
-  step: number;
-  count: number;
+  step?: number;
+  count?: number;
+  only?: Set<number>;
   /** Where the label sits for the point at `index`. */
   placement: (index: number) => "above" | "below";
 }) {
   function DataLabel({ x, y, value, index }: LabelProps) {
     if (index === undefined || typeof value !== "number" || x === undefined || y === undefined) return null;
-    if ((count - 1 - index) % step !== 0) return null;
+    if (only ? !only.has(index) : (count - 1 - index) % step !== 0) return null;
     const below = placement(index) === "below";
     return (
       <text
         x={Number(x)}
         y={Number(y) + (below ? 14 : -8)}
-        textAnchor="middle"
+        // With `only`, the first and last points can be labelled: keep those clear of the axis and the edge.
+        textAnchor={only && index === 0 ? "start" : only && index === count - 1 ? "end" : "middle"}
         className="chart-data-label"
         fill={color}
         stroke="var(--surface-card)"

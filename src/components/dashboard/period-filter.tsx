@@ -26,9 +26,10 @@ interface PeriodFilterProps {
  * Period state for a PeriodFilter. Opens on `initialMonth` (the page's month
  * picker) and remembers the last month chosen, so flipping to YTD and back
  * returns to it. Key the owner on `initialMonth` to follow the page picker.
+ * `initial` starts it on another period instead (Insights, from its URL).
  */
-export function useFlowPeriod(initialMonth: string) {
-  const [period, setPeriodState] = useState<FlowPeriod>({ kind: "month", month: initialMonth });
+export function useFlowPeriod(initialMonth: string, initial?: FlowPeriod) {
+  const [period, setPeriodState] = useState<FlowPeriod>(initial ?? { kind: "month", month: initialMonth });
   const [lastMonth, setLastMonth] = useState(initialMonth);
   const setPeriod = (next: FlowPeriod) => {
     if (next.kind === "month") setLastMonth(next.month);

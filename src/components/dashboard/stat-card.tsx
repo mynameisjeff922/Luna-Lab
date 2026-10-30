@@ -61,15 +61,16 @@ export function StatCard({
         <div className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", TONE_BADGE[tone])}>
           <Icon size={18} strokeWidth={2.25} />
         </div>
-        <p className="text-sm font-medium text-[var(--text-secondary)]">{label}</p>
+        <p className="min-w-0 text-sm font-medium text-[var(--text-secondary)]">{label}</p>
+        {sparkline && (
+          <div className="ml-auto shrink-0">
+            <StatSparkline values={sparkline} color={TONE_LINE[tone]} />
+          </div>
+        )}
       </div>
 
-      <div className="mt-3 flex items-end justify-between gap-3">
-        <p className="amount truncate text-[26px] font-semibold leading-tight tracking-tight text-[var(--text-primary)]">
-          {value}
-        </p>
-        {sparkline && <StatSparkline values={sparkline} color={TONE_LINE[tone]} />}
-      </div>
+      {/* The amount gets the card's full width: a YTD or all-time total must never be cut off. */}
+      <p className="amount mt-3 text-[26px] font-semibold leading-tight tracking-tight text-[var(--text-primary)]">{value}</p>
 
       <div className="mt-2 flex items-center gap-1.5 text-xs">
         {changePct != null ? (
@@ -87,7 +88,7 @@ export function StatCard({
             <span className="text-[var(--text-muted)]">vs {prevMonthLabel}</span>
           </>
         ) : (
-          <span className="text-[var(--text-muted)]">No prior month to compare</span>
+          <span className="text-[var(--text-muted)]">Nothing earlier to compare</span>
         )}
       </div>
     </Card>

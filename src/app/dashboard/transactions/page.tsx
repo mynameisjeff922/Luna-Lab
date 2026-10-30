@@ -33,11 +33,14 @@ export default async function TransactionsPage({
   const vocab = buildVocabulary(transactions);
 
   return (
-    <div className="mx-auto flex h-screen max-w-[1440px] flex-col px-5 py-4 sm:px-7">
-      <header className="mb-4 flex shrink-0 flex-wrap items-start justify-between gap-3">
+    // One screen tall, so only the table scrolls: under lg that screen is what's
+    // left below the top bar, and on a screen too short for it (a phone on its
+    // side) the page is allowed to run on and scroll.
+    <div className="mx-auto flex h-[calc(100dvh-57px)] min-h-[36rem] max-w-[1440px] flex-col px-4 py-3 sm:px-7 lg:h-screen lg:py-4">
+      <header className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 lg:mb-4 lg:items-start lg:gap-3">
         <div>
           <h1 className="text-[22px] font-semibold tracking-tight text-[var(--text-primary)]">Transactions</h1>
-          <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
+          <p className="mt-0.5 hidden text-sm text-[var(--text-secondary)] sm:block">
             View all your income, expenses, and transfers — kept in your Google Sheet, synced here.
           </p>
         </div>
