@@ -510,7 +510,7 @@ export function TaskBoard({ initial = null }: { initial?: TaskBoardData | null }
         </select>
         <button
           onClick={addTask}
-          className="flex h-11 items-center gap-1.5 rounded-xl bg-[var(--series-1)] px-4 text-sm font-semibold text-white shadow-md transition-transform hover:scale-105 active:scale-95"
+          className="flex h-11 items-center gap-1.5 rounded-xl bg-[var(--series-1)] px-4 text-sm font-semibold text-white shadow-md transition-[background-color,box-shadow,filter,scale] hover:brightness-110 hover:shadow-md"
         >
           <Plus size={16} />
           Add
@@ -639,7 +639,7 @@ export function TaskBoard({ initial = null }: { initial?: TaskBoardData | null }
                 <p className="mt-2 text-xs text-[var(--text-muted)]">
                   No longer part of the routine, but their history still counts toward past stats.
                 </p>
-                <ul className="mt-2.5 flex flex-col gap-1.5">
+                <ul className="mt-2.5 flex animate-reveal flex-col gap-1.5">
                   {archived.map((task) => (
                     <li
                       key={task.id}

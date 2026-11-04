@@ -37,7 +37,7 @@ export function ErrorPanel({
     });
 
   return (
-    <div className="flex min-h-[60vh] items-center justify-center px-4 py-10">
+    <div className="flex min-h-[60vh] animate-page-in items-center justify-center px-4 py-10">
       <Card className="w-full max-w-md p-6 hover:shadow-[var(--shadow-card)]">
         <div className="flex items-start gap-3">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--status-critical)]" />
