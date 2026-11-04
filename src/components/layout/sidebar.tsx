@@ -65,7 +65,7 @@ export function Sidebar({ collapsed, onToggle, isNarrow = false, mobileOpen = fa
         <button
           aria-label="Close menu"
           onClick={onCloseMobile}
-          className="fixed inset-0 z-30 bg-black/40 backdrop-blur-[2px]"
+          className="no-press fixed inset-0 z-30 animate-fade-in bg-black/40 backdrop-blur-[2px]"
         />
       )}
     <aside

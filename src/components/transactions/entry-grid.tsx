@@ -396,7 +396,7 @@ function RemovedGroup({
         </div>
       </div>
       {open && (
-        <ul className="max-h-44 overflow-auto border-t border-[var(--border-hairline)]">
+        <ul className="max-h-44 animate-reveal overflow-auto border-t border-[var(--border-hairline)]">
           {rows.map((row) => {
             const amount = parseAmountText(row.amount);
             return (

@@ -22,7 +22,7 @@ export default function HomePage() {
           What would you like to do today?
         </h1>
 
-        <div className="mt-12 grid w-full grid-cols-1 gap-5 sm:grid-cols-2">
+        <div className="mt-12 grid w-full grid-cols-1 gap-5 motion-stagger sm:grid-cols-2">
           {APPS.map((app) => {
             const Icon = app.icon;
             return (
@@ -30,16 +30,16 @@ export default function HomePage() {
                 key={app.href}
                 href={app.href}
                 style={{ background: app.gradient }}
-                className="group relative flex min-h-[196px] flex-col justify-between overflow-hidden rounded-2xl p-6 text-white shadow-[0_16px_32px_-12px_rgba(11,26,74,0.45)] transition-all duration-300 hover:-translate-y-1.5 hover:shadow-[0_26px_46px_-14px_rgba(11,26,74,0.55)]"
+                className="group relative flex min-h-[196px] flex-col justify-between overflow-hidden rounded-2xl p-6 text-white shadow-[0_16px_32px_-12px_rgba(11,26,74,0.45)] motion-lift hover:shadow-[0_26px_46px_-14px_rgba(11,26,74,0.55)]"
               >
                 <div aria-hidden className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-white/10" />
                 <div aria-hidden className="pointer-events-none absolute -right-28 top-8 h-56 w-56 rounded-full bg-white/[0.06]" />
 
                 <div className="relative flex items-start justify-between">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white/15 text-white backdrop-blur-sm transition-transform duration-300 group-hover:scale-110">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white/15 text-white backdrop-blur-sm transition-[scale] duration-200 ease-out motion-safe:group-hover:scale-105">
                     <Icon size={22} strokeWidth={2} />
                   </div>
-                  <ArrowRight size={20} className="text-white/70 transition-transform duration-300 group-hover:translate-x-1" />
+                  <ArrowRight size={20} className="text-white/70 transition-[translate] duration-200 ease-out motion-safe:group-hover:translate-x-1" />
                 </div>
 
                 <div className="relative mt-4">

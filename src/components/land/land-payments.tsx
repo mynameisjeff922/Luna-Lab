@@ -259,7 +259,7 @@ export function LandPayments({ initial = null }: { initial?: LandBoardData | nul
           <button
             onClick={importLegacy}
             disabled={importing}
-            className="rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white transition-transform hover:scale-105 active:scale-95 disabled:opacity-60"
+            className="rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white transition-[background-color,box-shadow,filter,scale] hover:brightness-110 hover:shadow-md disabled:opacity-60"
           >
             {importing ? "Importing…" : "Import"}
           </button>
@@ -437,7 +437,7 @@ export function LandPayments({ initial = null }: { initial?: LandBoardData | nul
               <button
                 onClick={addExpense}
                 aria-label="Add expense"
-                className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white transition-transform hover:scale-105 active:scale-95"
+                className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white transition-[background-color,box-shadow,filter,scale] hover:brightness-110 hover:shadow-md"
               >
                 <Plus size={16} />
               </button>

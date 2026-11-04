@@ -56,6 +56,151 @@
   --font-mono: var(--font-geist-mono);
 }
 
+/* ── Motion system ────────────────────────────────────────────────────────
+   One motion language for the whole app. Tailwind's own easing and default
+   transition tokens are redefined here, so every existing `transition-*`,
+   `ease-*` and `duration-*` class already speaks it; the animate-* utilities
+   below are the entrances (page, menu, dialog, overlay, reveal).
+
+   Durations: fast 150ms (hover, press), base 200ms (state changes, menus),
+   slow 260ms (cards, dialogs, pages). Ease-out to enter, ease-in to leave,
+   the standard curve between states. Only opacity, translate and scale ever
+   animate, never layout.
+
+   Entrances use fill-mode `backwards`, never `both`: a translate left on an
+   element after its animation makes it the containing block for every
+   `position: fixed` descendant (dialogs, the combo list), pinning them to it.
+
+   Reduced motion: the movement variables collapse to zero, so entrances
+   become plain fades and nothing lifts, rises or shrinks. */
+@theme {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --default-transition-duration: 180ms;
+  --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+
+  --animate-page-in: page-in 260ms var(--ease-out) backwards;
+  --animate-fade-in: fade-in 200ms var(--ease-out) backwards;
+  --animate-pop-in: pop-in 180ms var(--ease-out) backwards;
+  --animate-dialog-in: dialog-in 240ms var(--ease-out) backwards;
+  --animate-reveal: reveal 200ms var(--ease-out) backwards;
+
+  @keyframes page-in {
+    from {
+      opacity: 0;
+      translate: 0 var(--motion-rise);
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      translate: 0 calc(var(--motion-rise) * -0.5);
+      scale: var(--motion-pop-scale);
+    }
+  }
+  @keyframes dialog-in {
+    from {
+      opacity: 0;
+      translate: 0 var(--motion-rise);
+      scale: var(--motion-dialog-scale);
+    }
+  }
+  @keyframes reveal {
+    from {
+      opacity: 0;
+      translate: 0 calc(var(--motion-rise) * -0.5);
+    }
+  }
+}
+
+:root {
+  --motion-fast: 150ms;
+  --motion-base: 200ms;
+  --motion-slow: 260ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  --motion-rise: 6px;
+  --motion-lift: -3px;
+  --motion-pop-scale: 0.97;
+  --motion-dialog-scale: 0.98;
+  --motion-press-scale: 0.98;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-rise: 0px;
+    --motion-lift: 0px;
+    --motion-pop-scale: 1;
+    --motion-dialog-scale: 1;
+    --motion-press-scale: 1;
+  }
+}
+
+@layer base {
+  /* Every control eases between states, including the many that carry no
+     transition class. Zero-specificity :where() and the base layer mean any
+     component's own transition-* utility still wins. */
+  :where(button, a, summary, [role="button"], input, select, textarea) {
+    transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke,
+      box-shadow, opacity, scale, translate, rotate;
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--ease-standard);
+  }
+
+  /* Pressed feedback: a 2% give, released on the standard curve. `.no-press`
+     opts out (the full-screen backdrop that closes the phone menu). */
+  :where(button, [role="button"], .press):not(:disabled, [aria-disabled="true"], .no-press):active {
+    scale: var(--motion-press-scale);
+    transition-duration: 100ms;
+  }
+
+  /* Keyboard focus, one look everywhere. Fields that draw their own focus
+     border with outline-none keep it, and get a soft ring beside it. */
+  :where(button, a, summary, [role="button"], [tabindex]):focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--series-1) 65%, transparent);
+    outline-offset: 2px;
+  }
+
+  :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea):focus-visible {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--series-1) 14%, transparent);
+  }
+
+  :where(input, select, textarea)[aria-invalid="true"] {
+    border-color: var(--status-critical);
+  }
+}
+
+/* A clickable tile: lifts a few pixels with a deeper shadow. Pair it with a
+   hover shadow of the tile's own; the lift is 0 under reduced motion. */
+@utility motion-lift {
+  transition-property: translate, box-shadow, background-color, border-color;
+  transition-duration: 220ms;
+  transition-timing-function: var(--ease-out);
+  &:hover {
+    translate: 0 var(--motion-lift);
+  }
+}
+
+/* Children enter one after another (first eight; the rest with the eighth). */
+@utility motion-stagger {
+  & > * {
+    animation: var(--animate-page-in);
+  }
+  & > :nth-child(2) { animation-delay: 40ms; }
+  & > :nth-child(3) { animation-delay: 80ms; }
+  & > :nth-child(4) { animation-delay: 120ms; }
+  & > :nth-child(5) { animation-delay: 160ms; }
+  & > :nth-child(6) { animation-delay: 200ms; }
+  & > :nth-child(7) { animation-delay: 240ms; }
+  & > :nth-child(n + 8) { animation-delay: 280ms; }
+}
+
 * {
   border-color: var(--border-hairline);
 }
