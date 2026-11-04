@@ -102,12 +102,12 @@ export function EditTransactions({ initialRows, vocab, onClose }: EditTransactio
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex bg-slate-900/40 sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+    <div className="fixed inset-0 z-50 flex animate-fade-in bg-slate-900/40 sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="edit-transactions-title"
-        className="flex min-h-0 w-full flex-col gap-3 bg-white p-4 shadow-2xl sm:rounded-2xl sm:p-5"
+        className="flex min-h-0 w-full animate-dialog-in flex-col gap-3 bg-white p-4 shadow-2xl sm:rounded-2xl sm:p-5"
       >
         <header className="flex shrink-0 items-start justify-between gap-3">
           <div>

@@ -336,7 +336,7 @@ export function TaskGrid({
                     {isOpen &&
                       subGroups.map(([key, members], groupIndex) => (
                         <FragmentRows key={`${task.id}-${key}`}>
-                          <tr>
+                          <tr className="animate-fade-in">
                             <td
                               colSpan={totalCols}
                               className="sticky left-0 bg-[var(--surface-page)] px-4 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]"
