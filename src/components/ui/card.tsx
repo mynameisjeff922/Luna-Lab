@@ -6,7 +6,7 @@ export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
     <div
       className={cn(
         "rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)]",
-        "shadow-[var(--shadow-card)] transition-shadow duration-300",
+        "shadow-[var(--shadow-card)] transition-shadow duration-200 ease-out",
         "hover:shadow-[var(--shadow-card-hover)]",
         className,
       )}

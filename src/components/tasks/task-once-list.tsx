@@ -213,7 +213,7 @@ export function TaskOnceList({
           </button>
 
           {showDone && (
-            <ul className="mt-2 flex flex-col gap-1">
+            <ul className="mt-2 flex animate-reveal flex-col gap-1">
               {done.map((task) => (
                 <li key={task.id} className="flex items-center gap-2 rounded-lg px-1 py-1.5">
                   <button

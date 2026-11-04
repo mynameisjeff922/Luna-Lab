@@ -64,7 +64,7 @@ export function LoginForm() {
         <button
           onClick={submit}
           disabled={submitting || !password}
-          className="h-11 w-full rounded-xl bg-[var(--series-1)] text-sm font-semibold text-white shadow-md transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+          className="h-11 w-full rounded-xl bg-[var(--series-1)] text-sm font-semibold text-white shadow-md transition-[background-color,box-shadow,filter,scale] hover:brightness-110 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-50"
         >
           {submitting ? "Signing in…" : "Sign in"}
         </button>

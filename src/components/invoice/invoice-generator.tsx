@@ -388,7 +388,7 @@ export function InvoiceGenerator() {
         </div>
         <button
           onClick={download}
-          className="inline-flex items-center gap-2 rounded-xl bg-[var(--sidebar-bg)] px-4 py-2.5 text-sm font-semibold text-white shadow-[var(--shadow-card)] transition-all hover:-translate-y-0.5 hover:shadow-[var(--shadow-card-hover)]"
+          className="inline-flex items-center gap-2 rounded-xl bg-[var(--sidebar-bg)] px-4 py-2.5 text-sm font-semibold text-white shadow-[var(--shadow-card)] motion-lift hover:shadow-[var(--shadow-card-hover)]"
         >
           <Download size={16} />
           Download PDF
@@ -578,8 +578,8 @@ export function InvoiceGenerator() {
 
       {/* Post-download prompt: track this invoice on the PITC Payroll page */}
       {payrollPrompt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(11,26,74,0.35)] px-5 backdrop-blur-sm">
-          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-[var(--shadow-card-hover)]">
+        <div className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-[rgba(11,26,74,0.35)] px-5 backdrop-blur-sm">
+          <div className="w-full max-w-sm animate-dialog-in rounded-2xl bg-white p-6 shadow-[var(--shadow-card-hover)]">
             {payrollPrompt === "ask" ? (
               <>
                 <h2 className="text-lg font-semibold text-[var(--text-primary)]">Add to PITC Payroll?</h2>

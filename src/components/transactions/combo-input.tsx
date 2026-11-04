@@ -142,7 +142,7 @@ export function ComboInput({ value, onValueChange, options, onKeyDown, onFocus, 
             width: rect.width,
             transform: rect.flipUp ? "translateY(-100%)" : undefined,
           }}
-          className="fixed z-[60] max-h-60 overflow-auto rounded-lg border border-[var(--border-hairline-strong)] bg-white py-1 text-sm shadow-[var(--shadow-card-hover)]"
+          className="fixed z-[60] max-h-60 animate-pop-in overflow-auto rounded-lg border border-[var(--border-hairline-strong)] bg-white py-1 text-sm shadow-[var(--shadow-card-hover)]"
         >
           {shown.map((option, i) => (
             <li

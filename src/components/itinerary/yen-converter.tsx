@@ -113,7 +113,7 @@ export function YenConverter({ onClose }: { onClose: () => void }) {
   });
 
   return (
-    <section className="mt-3 rounded-2xl border border-[var(--border-hairline)] bg-white/85 p-4 backdrop-blur">
+    <section className="mt-3 animate-reveal rounded-2xl border border-[var(--border-hairline)] bg-white/85 p-4 backdrop-blur">
       <div className="flex items-center gap-2">
         <h2 className="flex-1 text-sm font-semibold text-[var(--text-primary)]">Yen ⇄ Peso</h2>
         <button

@@ -114,8 +114,8 @@ export function MultiSelect({ allLabel, noun, options, value, onChange, classNam
       {open && (
         <div
           className={cn(
-            "absolute z-30 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--border-hairline-strong)] bg-white p-1.5 shadow-[var(--shadow-card-hover)]",
-            alignRight ? "right-0" : "left-0",
+            "absolute z-30 mt-1 w-64 max-w-[calc(100vw-2rem)] animate-pop-in rounded-xl border border-[var(--border-hairline-strong)] bg-white p-1.5 shadow-[var(--shadow-card-hover)]",
+            alignRight ? "right-0 origin-top-right" : "left-0 origin-top-left",
           )}
         >
           <div className="flex items-center justify-between gap-2 px-1.5 pb-1.5 pt-0.5 text-xs">
