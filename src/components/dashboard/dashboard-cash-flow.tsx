@@ -18,7 +18,7 @@ interface DashboardCashFlowProps {
 export function DashboardCashFlow({ transactions, months, initialMonth }: DashboardCashFlowProps) {
   const { period: chosen, setPeriod, lastMonth } = useFlowPeriod(initialMonth);
   // The filter shows the new period at once; the diagram redraws from a
-  // deferred copy, with the shell's progress bar running until it has.
+  // deferred copy, with a spinner by the filter until it has.
   const period = useDeferredValue(chosen);
   useBusySignal(period !== chosen);
 
@@ -36,7 +36,7 @@ export function DashboardCashFlow({ transactions, months, initialMonth }: Dashbo
       income={income}
       expenses={expenses}
       periodLabel={periodLabel(period)}
-      controls={<PeriodFilter value={chosen} onChange={setPeriod} months={months} lastMonth={lastMonth} />}
+      controls={<PeriodFilter value={chosen} onChange={setPeriod} months={months} lastMonth={lastMonth} pending={period !== chosen} />}
       detailsHrefs={{
         income: `/dashboard/insights?view=income${monthQuery}`,
         expense: `/dashboard/insights?view=expense${monthQuery}`,

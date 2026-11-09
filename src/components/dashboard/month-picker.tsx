@@ -63,8 +63,8 @@ export function MonthStepButton({
  *
  * The page re-renders on the server for a new month, which takes a moment, so
  * the chip moves to the month you picked straight away and its calendar icon
- * turns into a spinner until the page arrives (the shell's progress bar runs
- * too). Stepping again while it loads steps from the month already requested.
+ * turns into a spinner until the page arrives; then its cards fade in one by
+ * one (BusyFrame). Stepping again while it loads steps from the month already requested.
  */
 export function MonthPicker({ months, selected: loaded, currentMonth }: MonthPickerProps) {
   const pathname = usePathname();
