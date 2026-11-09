@@ -1,6 +1,5 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { TrendingDown, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -11,18 +10,18 @@ export type AnalysisView = "income" | "expense";
  * elsewhere in the app (the Sankey's blue/red category palettes, the
  * Income/Expense trend line colors) so Income and Expense mode feel like
  * variations of one page rather than a third color language.
+ *
+ * Switching is client state held by FlowExplorer, which already has every row
+ * for the period. It used to push ?view= and wait on a full server render for
+ * data the page was already holding.
  */
-export function AnalysisToggle({ view }: { view: AnalysisView }) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-
-  const setView = (next: AnalysisView) => {
-    const params = new URLSearchParams(searchParams.toString());
-    params.set("view", next);
-    router.push(`${pathname}?${params.toString()}`);
-  };
-
+export function AnalysisToggle({
+  view,
+  onChange: setView,
+}: {
+  view: AnalysisView;
+  onChange: (view: AnalysisView) => void;
+}) {
   return (
     <div
       role="tablist"
