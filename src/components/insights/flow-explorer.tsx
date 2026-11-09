@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react";
 import { HandCoins, Percent, PiggyBank, ShoppingBag } from "lucide-react";
 import type { Transaction } from "@/lib/types";
 import {
@@ -18,11 +18,11 @@ import {
   type FlowPeriod,
 } from "@/lib/finance";
 import { formatCurrency } from "@/lib/format";
+import { useBusySignal } from "@/components/layout/pending";
 import { CashFlowSankey } from "@/components/dashboard/cash-flow-sankey";
 import { PeriodFilter, useFlowPeriod } from "@/components/dashboard/period-filter";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { AnalysisToggle, type AnalysisView } from "./analysis-toggle";
-import { FadeSection } from "./fade-section";
 import { EMPTY_FILTERS, PeriodTransactionsTable, matchesFilters } from "./period-transactions-table";
 import { TrendChartCard } from "./trend-chart-card";
 
@@ -46,20 +46,39 @@ interface FlowExplorerProps {
  * The table's own filters narrow the table and the trend chart above it, the
  * two views of one side's rows; the cards and diagram keep the whole period.
  */
-export function FlowExplorer({ transactions, view, months, initialMonth, initialPeriod, notice }: FlowExplorerProps) {
-  const { period, setPeriod, lastMonth } = useFlowPeriod(initialMonth, initialPeriod);
-  const label = periodLabel(period);
+export function FlowExplorer({ transactions, view: initialView, months, initialMonth, initialPeriod, notice }: FlowExplorerProps) {
+  const { period: chosenPeriod, setPeriod, lastMonth } = useFlowPeriod(initialMonth, initialPeriod);
+  const [chosenView, setChosenView] = useState(initialView);
   const [now] = useState(() => new Date());
 
-  // Keep the period in the URL, so a refresh or the Income/Expense switch lands on the same view.
+  // The buttons take the new period or view at once; every figure below
+  // follows a deferred copy, rendered in the background. Until it catches up
+  // the old figures stay up with a spinner by the filter, then the cards that
+  // changed fade in one by one (BusyFrame), so a click visibly lands.
+  const period = useDeferredValue(chosenPeriod);
+  const view = useDeferredValue(chosenView);
+  const stale = period !== chosenPeriod || view !== chosenView;
+  useBusySignal(stale);
+  const label = periodLabel(period);
+
+  // Keep the period and view in the URL, so a refresh lands on the same page.
   useEffect(() => {
     const url = new URL(window.location.href);
     url.searchParams.delete("month");
     url.searchParams.delete("period");
-    if (period.kind === "month") url.searchParams.set("month", period.month);
-    else url.searchParams.set("period", period.kind);
+    if (chosenPeriod.kind === "month") url.searchParams.set("month", chosenPeriod.month);
+    else url.searchParams.set("period", chosenPeriod.kind);
+    url.searchParams.set("view", chosenView);
     if (url.href !== window.location.href) window.history.replaceState(null, "", url);
-  }, [period]);
+  }, [chosenPeriod, chosenView]);
+
+  // Income and Expense start with clean filters: their categories don't overlap.
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const switchView = (next: AnalysisView) => {
+    if (next === chosenView) return;
+    setChosenView(next);
+    setFilters(EMPTY_FILTERS);
+  };
 
   const inPeriod = useMemo(() => transactions.filter((t) => isInPeriod(t, period, now)), [transactions, period, now]);
   const income = useMemo(() => getCategoryTotals(inPeriod, "Income"), [inPeriod]);
@@ -69,13 +88,6 @@ export function FlowExplorer({ transactions, view, months, initialMonth, initial
     [inPeriod, view],
   );
 
-  // Income and Expense start with clean filters: their categories don't overlap.
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
-  const [filtersView, setFiltersView] = useState(view);
-  if (view !== filtersView) {
-    setFiltersView(view);
-    setFilters(EMPTY_FILTERS);
-  }
   const filtered = useMemo(() => tableRows.filter((t) => matchesFilters(t, filters)), [tableRows, filters]);
   const isFiltered = Object.values(filters).some((f) => f !== null);
 
@@ -86,14 +98,8 @@ export function FlowExplorer({ transactions, view, months, initialMonth, initial
     [transactions, previous],
   );
 
-  const netSavings = getNetSavings(current.income, current.expense);
-  const savingsRate = getSavingsRate(current.income, current.expense);
-  const beforeRate = before ? getSavingsRate(before.income, before.expense) : null;
-  const rateChange = savingsRate !== null && beforeRate !== null ? savingsRate - beforeRate : null;
-
   // Sparklines follow the period's months; a single month shows the 6 up to it.
   const series = useMemo(() => getPeriodSeries(transactions, period, now), [transactions, period, now]);
-  const savings = useMemo(() => getSavingsSeries(series), [series]);
   // The chart shows only what's in the period and through the table's filters,
   // so one month is plotted day by day.
   const trend = useMemo(
@@ -105,8 +111,6 @@ export function FlowExplorer({ transactions, view, months, initialMonth, initial
   );
   const trendTitle = `${view === "income" ? "Income" : "Expense"} trend · ${label}${isFiltered ? " · filtered" : ""}`;
 
-  const comparedTo = previous?.label ?? "";
-
   return (
     <>
       <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -116,77 +120,137 @@ export function FlowExplorer({ transactions, view, months, initialMonth, initial
             Understand your income and expense patterns to make better financial decisions.
           </p>
         </div>
-        <PeriodFilter value={period} onChange={setPeriod} months={months} lastMonth={lastMonth} />
+        <PeriodFilter value={chosenPeriod} onChange={setPeriod} months={months} lastMonth={lastMonth} pending={stale} />
       </header>
 
       {notice && <div className="mb-5">{notice}</div>}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Total income"
-          value={formatCurrency(current.income)}
-          icon={HandCoins}
-          tone="good"
-          changePct={before ? pctChange(current.income, before.income) : null}
-          prevMonthLabel={comparedTo}
-          upIsGood
-          sparkline={series.map((p) => p.income)}
-        />
-        <StatCard
-          label="Total expenses"
-          value={formatCurrency(current.expense)}
-          icon={ShoppingBag}
-          tone="critical"
-          changePct={before ? pctChange(current.expense, before.expense) : null}
-          prevMonthLabel={comparedTo}
-          upIsGood={false}
-          sparkline={series.map((p) => p.expense)}
-        />
-        <StatCard
-          label="Net savings"
-          value={formatCurrency(netSavings)}
-          icon={PiggyBank}
-          tone="accent"
-          changePct={before ? pctChange(netSavings, getNetSavings(before.income, before.expense)) : null}
-          prevMonthLabel={comparedTo}
-          upIsGood
-          sparkline={savings.map((p) => p.netSavings)}
-        />
-        <StatCard
-          label="Savings rate"
-          value={savingsRate !== null ? `${savingsRate.toFixed(1)}%` : "—"}
-          icon={Percent}
-          tone="info"
-          changePct={rateChange}
-          prevMonthLabel={comparedTo}
-          upIsGood
-          deltaSuffix="pts"
-          // Null months (no income) render as 0 on the sparkline only — a visual
-          // gap-fill, never used for the displayed rate above.
-          sparkline={savings.map((p) => p.savingsRate ?? 0)}
-        />
-      </div>
+      {/* The memoised parts skip the urgent re-render a click causes: their
+          props only change once the deferred values have caught up. */}
+      <Overview current={current} before={before} comparedTo={previous?.label ?? ""} series={series} />
 
       <div className="mt-4 flex flex-col gap-4">
-        <CashFlowSankey income={income} expenses={expenses} periodLabel={label} />
-        <AnalysisToggle view={view} />
-        <FadeSection viewKey={view}>
-          <div className="flex flex-col gap-4">
-            {view === "income" ? (
-              <TrendChartCard title={trendTitle} metric="income" color="var(--series-1)" data={trend} />
-            ) : (
-              <TrendChartCard title={trendTitle} metric="expense" color="var(--series-6)" data={trend} />
-            )}
-            <PeriodTransactionsTable
-              transactions={tableRows}
-              kind={view}
-              periodLabel={label}
-              filters={filters}
-              onFiltersChange={setFilters}
-            />
-          </div>
-        </FadeSection>
+        <SankeyCard income={income} expenses={expenses} label={label} />
+        <AnalysisToggle view={chosenView} onChange={switchView} />
+        <Detail
+          view={view}
+          trendTitle={trendTitle}
+          trend={trend}
+          tableRows={tableRows}
+          label={label}
+          filters={filters}
+          onFiltersChange={setFilters}
+        />
       </div>
     </>
   );
 }
+
+type Totals = ReturnType<typeof getCategoryTotals>;
+type Flows = ReturnType<typeof sumFlows>;
+
+const SankeyCard = memo(function SankeyCard({ income, expenses, label }: { income: Totals; expenses: Totals; label: string }) {
+  return <CashFlowSankey income={income} expenses={expenses} periodLabel={label} />;
+});
+
+const Overview = memo(function Overview({
+  current,
+  before,
+  comparedTo,
+  series,
+}: {
+  current: Flows;
+  before: Flows | null;
+  comparedTo: string;
+  series: ReturnType<typeof getPeriodSeries>;
+}) {
+  const savings = useMemo(() => getSavingsSeries(series), [series]);
+  const netSavings = getNetSavings(current.income, current.expense);
+  const savingsRate = getSavingsRate(current.income, current.expense);
+  const beforeRate = before ? getSavingsRate(before.income, before.expense) : null;
+  const rateChange = savingsRate !== null && beforeRate !== null ? savingsRate - beforeRate : null;
+
+  return (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <StatCard
+        label="Total income"
+        value={formatCurrency(current.income)}
+        icon={HandCoins}
+        tone="good"
+        changePct={before ? pctChange(current.income, before.income) : null}
+        prevMonthLabel={comparedTo}
+        upIsGood
+        sparkline={series.map((p) => p.income)}
+      />
+      <StatCard
+        label="Total expenses"
+        value={formatCurrency(current.expense)}
+        icon={ShoppingBag}
+        tone="critical"
+        changePct={before ? pctChange(current.expense, before.expense) : null}
+        prevMonthLabel={comparedTo}
+        upIsGood={false}
+        sparkline={series.map((p) => p.expense)}
+      />
+      <StatCard
+        label="Net savings"
+        value={formatCurrency(netSavings)}
+        icon={PiggyBank}
+        tone="accent"
+        changePct={before ? pctChange(netSavings, getNetSavings(before.income, before.expense)) : null}
+        prevMonthLabel={comparedTo}
+        upIsGood
+        sparkline={savings.map((p) => p.netSavings)}
+      />
+      <StatCard
+        label="Savings rate"
+        value={savingsRate !== null ? `${savingsRate.toFixed(1)}%` : "—"}
+        icon={Percent}
+        tone="info"
+        changePct={rateChange}
+        prevMonthLabel={comparedTo}
+        upIsGood
+        deltaSuffix="pts"
+        // Null months (no income) render as 0 on the sparkline only — a visual
+        // gap-fill, never used for the displayed rate above.
+        sparkline={savings.map((p) => p.savingsRate ?? 0)}
+      />
+    </div>
+  );
+});
+
+const Detail = memo(function Detail({
+  view,
+  trendTitle,
+  trend,
+  tableRows,
+  label,
+  filters,
+  onFiltersChange,
+}: {
+  view: AnalysisView;
+  trendTitle: string;
+  trend: ReturnType<typeof getDailyIncomeExpense>;
+  tableRows: Transaction[];
+  label: string;
+  filters: typeof EMPTY_FILTERS;
+  onFiltersChange: (filters: typeof EMPTY_FILTERS) => void;
+}) {
+  // BusyFrame fades the changed cards in, one by one, when the view switches.
+  return (
+    <div className="flex flex-col gap-4">
+        {view === "income" ? (
+          <TrendChartCard title={trendTitle} metric="income" color="var(--series-1)" data={trend} />
+        ) : (
+          <TrendChartCard title={trendTitle} metric="expense" color="var(--series-6)" data={trend} />
+        )}
+        <PeriodTransactionsTable
+          transactions={tableRows}
+          kind={view}
+          periodLabel={label}
+          filters={filters}
+          onFiltersChange={onFiltersChange}
+        />
+    </div>
+  );
+});
