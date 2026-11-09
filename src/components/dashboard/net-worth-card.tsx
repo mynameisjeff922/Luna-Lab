@@ -25,7 +25,7 @@ export function NetWorthCard({ netWorth, changePct, prevMonthLabel, scheduled = 
   const up = changePct != null && changePct >= 0;
 
   return (
-    <div className="relative flex flex-col justify-between overflow-hidden rounded-2xl p-5 text-white shadow-[0_16px_32px_-12px_rgba(11,26,74,0.45)] [background:var(--hero-card-gradient)]">
+    <div data-card className="relative flex flex-col justify-between overflow-hidden rounded-2xl p-5 text-white shadow-[0_16px_32px_-12px_rgba(11,26,74,0.45)] [background:var(--hero-card-gradient)]">
       <div
         aria-hidden
         className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-white/5"

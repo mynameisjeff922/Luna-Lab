@@ -23,7 +23,6 @@ import { CashFlowSankey } from "@/components/dashboard/cash-flow-sankey";
 import { PeriodFilter, useFlowPeriod } from "@/components/dashboard/period-filter";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { AnalysisToggle, type AnalysisView } from "./analysis-toggle";
-import { FadeSection } from "./fade-section";
 import { EMPTY_FILTERS, PeriodTransactionsTable, matchesFilters } from "./period-transactions-table";
 import { TrendChartCard } from "./trend-chart-card";
 
@@ -54,11 +53,12 @@ export function FlowExplorer({ transactions, view: initialView, months, initialM
 
   // The buttons take the new period or view at once; every figure below
   // follows a deferred copy, rendered in the background. Until it catches up
-  // the old figures stay up, dimmed, with the shell's progress bar running,
-  // so a click visibly lands even while the charts are being redrawn.
+  // the old figures stay up with a spinner by the filter, then the cards that
+  // changed fade in one by one (BusyFrame), so a click visibly lands.
   const period = useDeferredValue(chosenPeriod);
   const view = useDeferredValue(chosenView);
-  useBusySignal(period !== chosenPeriod || view !== chosenView);
+  const stale = period !== chosenPeriod || view !== chosenView;
+  useBusySignal(stale);
   const label = periodLabel(period);
 
   // Keep the period and view in the URL, so a refresh lands on the same page.
@@ -120,7 +120,7 @@ export function FlowExplorer({ transactions, view: initialView, months, initialM
             Understand your income and expense patterns to make better financial decisions.
           </p>
         </div>
-        <PeriodFilter value={chosenPeriod} onChange={setPeriod} months={months} lastMonth={lastMonth} />
+        <PeriodFilter value={chosenPeriod} onChange={setPeriod} months={months} lastMonth={lastMonth} pending={stale} />
       </header>
 
       {notice && <div className="mb-5">{notice}</div>}
@@ -236,9 +236,9 @@ const Detail = memo(function Detail({
   filters: typeof EMPTY_FILTERS;
   onFiltersChange: (filters: typeof EMPTY_FILTERS) => void;
 }) {
+  // BusyFrame fades the changed cards in, one by one, when the view switches.
   return (
-    <FadeSection viewKey={view}>
-      <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4">
         {view === "income" ? (
           <TrendChartCard title={trendTitle} metric="income" color="var(--series-1)" data={trend} />
         ) : (
@@ -251,7 +251,6 @@ const Detail = memo(function Detail({
           filters={filters}
           onFiltersChange={onFiltersChange}
         />
-      </div>
-    </FadeSection>
+    </div>
   );
 });

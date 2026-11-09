@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Loader2 } from "lucide-react";
 import type { FlowPeriod } from "@/lib/finance";
 import { MonthStepButton } from "@/components/dashboard/month-picker";
 import { cn } from "@/lib/utils";
@@ -20,6 +20,8 @@ interface PeriodFilterProps {
   months: { value: string; label: string }[];
   /** The month "Month" switches back to — whichever was last picked. */
   lastMonth: string;
+  /** The figures are still catching up with the chosen period: shows a spinner. */
+  pending?: boolean;
 }
 
 /**
@@ -39,9 +41,12 @@ export function useFlowPeriod(initialMonth: string, initial?: FlowPeriod) {
 }
 
 /** Month / YTD / Last year / All time, plus a ‹ month dropdown › while "Month" is on. */
-export function PeriodFilter({ value, onChange, months, lastMonth }: PeriodFilterProps) {
+export function PeriodFilter({ value, onChange, months, lastMonth, pending = false }: PeriodFilterProps) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2" aria-busy={pending}>
+      {/* First in the row, so in a right-aligned header it grows leftwards
+          and the buttons you just pressed don't move. */}
+      {pending && <Loader2 size={14} aria-hidden className="animate-spin text-[var(--series-1)]" />}
       <div className="flex items-center gap-0.5 rounded-lg bg-[var(--gridline)] p-0.5">
         {KINDS.map(({ kind, label }) => (
           <button

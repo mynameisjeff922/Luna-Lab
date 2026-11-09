@@ -9,9 +9,9 @@ import { useRouter } from "next/navigation";
  * A month change re-renders the page on the server, which takes a moment, and
  * a period switch on Insights recomputes every chart. Without a signal the
  * button presses and then nothing seems to happen, which reads as a missed
- * click. While either is in flight the shell shows a slim progress bar over
- * the page and dims the content (`data-busy`, styled in globals.css after a
- * short delay, so fast changes don't flicker).
+ * click. The control shows a spinner while it's in flight (the month chip,
+ * the period filter), and when it lands the shell's BusyFrame fades the cards
+ * that changed in one by one, left to right, top to bottom.
  *
  * Two sources feed it: `useBusyNavigation()` for server navigations (a React
  * transition, pending until the new page has rendered) and `useBusySignal()`
@@ -84,7 +84,7 @@ export function useBusyNavigation() {
   return { push, pending, target };
 }
 
-/** Reports client-side work (e.g. a stale deferred value) to the shell's progress bar. */
+/** Reports client-side work (e.g. a stale deferred value) to the shell, so BusyFrame cascades the result in. */
 export function useBusySignal(busy: boolean) {
   const setSignal = useContext(PendingContext)?.setSignal;
   const [id] = useState(() => Symbol("busy"));

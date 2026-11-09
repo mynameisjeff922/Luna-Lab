@@ -4,6 +4,7 @@ import type { HTMLAttributes } from "react";
 export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
     <div
+      data-card
       className={cn(
         "rounded-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)]",
         "shadow-[var(--shadow-card)] transition-shadow duration-200 ease-out",
