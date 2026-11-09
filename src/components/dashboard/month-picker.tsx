@@ -1,7 +1,9 @@
 "use client";
 
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Calendar, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Calendar, ChevronDown, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import { useBusyNavigation } from "@/components/layout/pending";
 import { adjacentMonth } from "@/lib/finance";
 import { cn } from "@/lib/utils";
 
@@ -58,13 +60,21 @@ export function MonthStepButton({
  * dashboard page (not just /dashboard). Stays on whatever page it's rendered
  * on and preserves any other query params already present (e.g. Insights'
  * ?view=), rather than assuming it always lives at /dashboard.
+ *
+ * The page re-renders on the server for a new month, which takes a moment, so
+ * the chip moves to the month you picked straight away and its calendar icon
+ * turns into a spinner until the page arrives (the shell's progress bar runs
+ * too). Stepping again while it loads steps from the month already requested.
  */
-export function MonthPicker({ months, selected, currentMonth }: MonthPickerProps) {
-  const router = useRouter();
+export function MonthPicker({ months, selected: loaded, currentMonth }: MonthPickerProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { push, pending } = useBusyNavigation();
+  const [requested, setRequested] = useState(loaded);
+  const selected = pending ? requested : loaded;
 
   const go = (v: string) => {
+    setRequested(v);
     const params = new URLSearchParams(searchParams.toString());
     if (v === currentMonth) {
       params.delete("month");
@@ -72,14 +82,18 @@ export function MonthPicker({ months, selected, currentMonth }: MonthPickerProps
       params.set("month", v);
     }
     const query = params.toString();
-    router.push(query ? `${pathname}?${query}` : pathname);
+    push(query ? `${pathname}?${query}` : pathname);
   };
 
   return (
     <div className="flex items-center gap-1.5">
       <MonthStepButton months={months} current={selected} step={-1} onStep={go} />
-      <label className="relative flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 text-sm font-medium text-[var(--text-secondary)] shadow-[var(--shadow-card)] transition-colors hover:border-[var(--border-hairline-strong)] hover:text-[var(--text-primary)]">
-        <Calendar size={15} className="pointer-events-none text-[var(--text-muted)]" />
+      <label aria-busy={pending} className="relative flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 text-sm font-medium text-[var(--text-secondary)] shadow-[var(--shadow-card)] transition-colors hover:border-[var(--border-hairline-strong)] hover:text-[var(--text-primary)]">
+        {pending ? (
+          <Loader2 size={15} className="pointer-events-none animate-spin text-[var(--series-1)]" />
+        ) : (
+          <Calendar size={15} className="pointer-events-none text-[var(--text-muted)]" />
+        )}
         <span className="pointer-events-none whitespace-nowrap">
           {months.find((m) => m.value === selected)?.label ?? selected}
         </span>

@@ -4,6 +4,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Menu } from "lucide-react";
 import { Sidebar, COLLAPSED_WIDTH, EXPANDED_WIDTH } from "@/components/layout/sidebar";
+import { BusyFrame } from "@/components/layout/busy-frame";
+import { PendingProvider } from "@/components/layout/pending";
 import { NAV_ITEMS } from "@/lib/nav";
 import { isBoolean, useSyncedSetting } from "@/lib/settings";
 import { cn } from "@/lib/utils";
@@ -33,6 +35,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const current = NAV_ITEMS.find((item) => item.href === pathname);
 
   return (
+    <PendingProvider>
     <div className="min-h-screen">
       <Sidebar
         collapsed={collapsed}
@@ -63,8 +66,9 @@ export function DashboardShell({ children }: { children: ReactNode }) {
             </span>
           </div>
         )}
-        {children}
+        <BusyFrame>{children}</BusyFrame>
       </main>
     </div>
+    </PendingProvider>
   );
 }

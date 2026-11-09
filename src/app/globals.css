@@ -187,6 +187,64 @@
   }
 }
 
+/* "Working on it" (BusyFrame, src/components/layout/pending.tsx). The dim
+   waits 120ms, so a change that lands quickly never flickers; the bar shows
+   at once, because it's what tells you the click was taken. Opacity only:
+   anything heavier would make the content you're waiting on harder to read. */
+[data-busy] {
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+[data-busy="true"] {
+  opacity: 0.6;
+  transition: opacity var(--motion-base) var(--ease-standard) 120ms;
+}
+
+.busy-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--series-1) 18%, transparent);
+  animation: var(--animate-fade-in);
+}
+
+.busy-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  border-radius: 9999px;
+  background: var(--series-1);
+  animation: busy-slide 1.1s var(--ease-in-out) infinite;
+}
+
+@keyframes busy-slide {
+  from {
+    translate: -100% 0;
+  }
+  to {
+    translate: 250% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* No sliding: a steady bar that breathes still says "working". */
+  .busy-bar::after {
+    width: 100%;
+    animation: busy-breathe 1.4s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes busy-breathe {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 /* Children enter one after another (first eight; the rest with the eighth). */
 @utility motion-stagger {
   & > * {
