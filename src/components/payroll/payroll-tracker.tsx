@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatUsd, formatUsdWhole } from "@/lib/invoice";
 import { formatCompactCurrency, formatCurrency } from "@/lib/format";
 import { groupPayments, type Payment } from "@/lib/payroll-chart";
-import { PESO_MARGIN, payRateOn, type UsdPhpRates } from "@/lib/usd-php";
+import { PESO_MARGIN, payRateOn, type Currency, type UsdPhpRates } from "@/lib/usd-php";
 import { EmployerCards } from "./employer-cards";
 import { PayChart } from "./pay-chart";
 import {
@@ -57,12 +57,14 @@ function linkFileName(link: string): string {
 export function PayrollTracker({
   initial = null,
   rates = null,
+  currency = "usd",
 }: {
   initial?: PayrollEntry[] | null;
   /** Daily USD -> PHP rates for the peso view; null disables it. */
   rates?: UsdPhpRates | null;
+  /** Chosen by the switch in the tab row (`PayrollTabs`). */
+  currency?: Currency;
 }) {
-  const [currency, setCurrency] = useState<"usd" | "php">("usd");
   const [loaded, setLoaded] = useState(initial !== null);
   const [entries, setEntries] = useState<PayrollEntry[]>(initial ?? []);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -271,35 +273,6 @@ export function PayrollTracker({
           </button>
         </div>
       )}
-
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {peso && rates && (
-          <span className="text-xs text-[var(--text-muted)]">
-            Each payment at that day&apos;s rate less ₱{PESO_MARGIN} · still owed at today&apos;s ₱
-            {(rates.latest.rate - PESO_MARGIN).toFixed(2)}
-          </span>
-        )}
-        <div role="group" aria-label="Currency" className="flex rounded-lg bg-white/80 p-0.5 ring-1 ring-[var(--border-hairline)]">
-          {(["usd", "php"] as const).map((c) => (
-            <button
-              key={c}
-              type="button"
-              aria-pressed={currency === c}
-              disabled={c === "php" && rates === null}
-              title={c === "php" && rates === null ? "Exchange rates couldn't be loaded" : undefined}
-              onClick={() => setCurrency(c)}
-              className={cn(
-                "rounded-md px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50",
-                currency === c
-                  ? "bg-[var(--series-1)] text-white shadow-sm"
-                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
-              )}
-            >
-              {c === "usd" ? "$ USD" : "₱ PHP"}
-            </button>
-          ))}
-        </div>
-      </div>
 
       {totals.first && totals.last && (
         <EmployerCards

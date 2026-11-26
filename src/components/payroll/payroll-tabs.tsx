@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { PayrollEntry } from "@/lib/payroll";
 import type { Payment } from "@/lib/payroll-chart";
-import type { UsdPhpRates } from "@/lib/usd-php";
+import { PESO_MARGIN, type Currency, type UsdPhpRates } from "@/lib/usd-php";
 import { cn } from "@/lib/utils";
 import { PayrollTracker } from "./payroll-tracker";
 import { TwinHomeBuyer } from "./twin-home-buyer";
@@ -32,6 +32,7 @@ export function PayrollTabs({
   rates: UsdPhpRates | null;
 }) {
   const [tab, setTab] = useState<PayrollTab>(initialTab);
+  const [currency, setCurrency] = useState<Currency>("usd");
 
   const choose = (next: PayrollTab) => {
     setTab(next);
@@ -43,7 +44,8 @@ export function PayrollTabs({
 
   return (
     <>
-      <div role="tablist" aria-label="Employer" className="mb-4 flex gap-1 border-b border-[var(--border-hairline)]">
+      <div className="mb-4 flex items-end justify-between gap-3 border-b border-[var(--border-hairline)]">
+      <div role="tablist" aria-label="Employer" className="flex gap-1">
         {TABS.map((t) => (
           <button
             key={t.value}
@@ -64,8 +66,38 @@ export function PayrollTabs({
           </button>
         ))}
       </div>
+        {/* The PITC tab's currency, here so it sits level with the tabs instead of above the cards. */}
+        {tab === "pitc" && (
+          <div role="group" aria-label="Currency" className="mb-1.5 flex rounded-lg bg-white/80 p-0.5 ring-1 ring-[var(--border-hairline)]">
+            {(["usd", "php"] as const).map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-pressed={currency === c}
+                disabled={c === "php" && rates === null}
+                title={
+                  c === "php"
+                    ? rates === null
+                      ? "Exchange rates couldn't be loaded"
+                      : `Each payment at that day's rate less ₱${PESO_MARGIN} · still owed at today's ₱${(rates.latest.rate - PESO_MARGIN).toFixed(2)}`
+                    : undefined
+                }
+                onClick={() => setCurrency(c)}
+                className={cn(
+                  "rounded-md px-3 py-1 text-xs font-semibold transition-colors disabled:opacity-50",
+                  currency === c
+                    ? "bg-[var(--series-1)] text-white shadow-sm"
+                    : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
+                )}
+              >
+                {c === "usd" ? "$ USD" : "₱ PHP"}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
 
-      {tab === "pitc" ? <PayrollTracker initial={entries} rates={rates} /> : <TwinHomeBuyer payments={twinHomeBuyer} />}
+      {tab === "pitc" ? <PayrollTracker initial={entries} rates={rates} currency={currency} /> : <TwinHomeBuyer payments={twinHomeBuyer} />}
 
       <footer className="mt-4 pb-1 text-center text-xs text-[var(--text-muted)]">
         {tab === "pitc"
