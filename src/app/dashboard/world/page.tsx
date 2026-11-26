@@ -77,7 +77,7 @@ export default async function WorldPage() {
           <Notice title="Couldn't load land payments" message={`${landError} The land plot shows the default schedule.`} />
         )}
         {payrollError && (
-          <Notice title="Couldn't load PITC Payroll" message={`${payrollError} The payroll office is left out of town.`} />
+          <Notice title="Couldn't load Payroll" message={`${payrollError} The payroll office is left out of town.`} />
         )}
         <MoneyTown
           transactions={transactions}
