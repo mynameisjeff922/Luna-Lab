@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { APPS } from "@/lib/apps";
 import { BlobBackground } from "@/components/fx/blob-background";
+import { PressLink } from "@/components/ui/press-ripple";
 
 export const metadata: Metadata = {
   title: "Home",
@@ -26,11 +26,11 @@ export default function HomePage() {
           {APPS.map((app) => {
             const Icon = app.icon;
             return (
-              <Link
+              <PressLink
                 key={app.href}
                 href={app.href}
                 style={{ background: app.gradient }}
-                className="group relative flex min-h-[196px] flex-col justify-between overflow-hidden rounded-2xl p-6 text-white shadow-[0_16px_32px_-12px_rgba(11,26,74,0.45)] motion-lift hover:shadow-[0_26px_46px_-14px_rgba(11,26,74,0.55)]"
+                className="group relative flex min-h-[196px] flex-col justify-between overflow-hidden rounded-2xl p-6 text-white shadow-[0_16px_32px_-12px_rgba(11,26,74,0.45)] motion-spring-lift hover:shadow-[0_26px_46px_-14px_rgba(11,26,74,0.55)]"
               >
                 <div aria-hidden className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-white/10" />
                 <div aria-hidden className="pointer-events-none absolute -right-28 top-8 h-56 w-56 rounded-full bg-white/[0.06]" />
@@ -46,7 +46,7 @@ export default function HomePage() {
                   <h2 className="text-xl font-semibold tracking-tight">{app.title}</h2>
                   <p className="mt-1.5 text-sm leading-relaxed text-white/70">{app.description}</p>
                 </div>
-              </Link>
+              </PressLink>
             );
           })}
         </div>
