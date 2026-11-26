@@ -13,11 +13,33 @@ const INTERVALS: { value: PayInterval; label: string }[] = [
   { value: "month", label: "Monthly" },
 ];
 
-/** Commission stacks on the salary in amber, so the two read apart at a glance. */
-const COMMISSION_COLOR = "var(--series-3)";
+/** Commission stacks on the salary in a faded tint of the salary blue, so it stays in the theme. */
+const COMMISSION_COLOR = "color-mix(in srgb, var(--series-1) 40%, white)";
 
-/** Bars closer than this (px) can't fit three labels each, so they thin out. */
-const STACK_LABEL_PITCH = 40;
+/** The commission figure inside a blue bar: a pale blue, set apart from the white salary. */
+const COMMISSION_INSIDE = "#cfe2fb";
+
+/** Bold digits run about this many em wide. */
+const CHAR_EM = 0.62;
+
+/** Largest label size, and the smallest worth drawing, for text inside a bar. */
+const INSIDE_FONT_MAX = 10;
+const INSIDE_FONT_MIN = 6;
+
+/** "₱27.3K" -> "27.3K": drops the leading currency sign for labels inside a bar. */
+function bare(value: string): string {
+  return value.replace(/^[^\d-]+/, "");
+}
+
+/** A font size that fits `chars` characters across a bar `width` wide, or null if none does. */
+function fitFont(chars: number, width: number): number | null {
+  // Keep 2px clear on each side.
+  const size = Math.min(INSIDE_FONT_MAX, (width - 4) / (chars * CHAR_EM));
+  return size >= INSIDE_FONT_MIN ? Math.round(size * 2) / 2 : null;
+}
+
+/** Below this, the totals above the bars would be unreadable, so they thin out to the peaks. */
+const TOP_FONT_MIN = 7;
 
 interface BarLabelProps {
   x?: number | string;
@@ -47,18 +69,21 @@ export function PayChart({
   const points = useMemo(() => groupPayments(payments, interval), [payments, interval]);
   // Stacked salary + commission when the payments say which is which (Twin Home Buyer).
   const stacked = useMemo(() => payments.some((p) => p.kind), [payments]);
-  const labelled = useMemo(() => {
-    const peaks = peakLabels(points.map((p) => p.amount), chartWidth);
-    if (!stacked) return peaks;
-    // Months with commission get all three labels (salary, commission, total)
-    // when the bars are far enough apart for them; on a narrow screen they
-    // thin out like any other label rather than piling on top of each other.
+  const peaks = useMemo(() => peakLabels(points.map((p) => p.amount), chartWidth), [points, chartWidth]);
+  // Stacked: every month with commission gets its total above, shrunk to the
+  // gap between bars; only when even TOP_FONT_MIN won't fit do the totals thin
+  // out to the peaks. The labels inside the bars fit themselves (InsideLabels).
+  const top = useMemo(() => {
+    if (!stacked) return { labelled: peaks, size: 10 };
     const pitch = (chartWidth - 54) / Math.max(1, points.length);
-    if (pitch < STACK_LABEL_PITCH) return peaks;
+    const chars = Math.max(0, ...points.map((p) => compact(p.amount).length));
+    const size = Math.min(10, (pitch - 2) / (chars * CHAR_EM));
+    if (size < TOP_FONT_MIN) return { labelled: peaks, size: 10 };
     const all = new Set(peaks);
     points.forEach((p, i) => p.commission > 0 && all.add(i));
-    return all;
-  }, [points, chartWidth, stacked]);
+    return { labelled: all, size: Math.round(size * 2) / 2 };
+  }, [points, chartWidth, stacked, peaks, compact]);
+  const labelled = top.labelled;
 
   const paidMonths = points.filter((p) => p.amount > 0);
   const average = paidMonths.length ? paidMonths.reduce((s, p) => s + p.amount, 0) / paidMonths.length : 0;
@@ -83,58 +108,66 @@ export function PayChart({
     );
   }
 
-  /** Above a stacked bar: the total, and the commission just under it. */
+  /** Above a stacked bar: the month's total, in the salary blue. */
   function StackTopLabel({ x, y, width, index }: BarLabelProps) {
     if (index === undefined || !labelled.has(index)) return null;
-    const point = points[index];
-    const cx = Number(x) + Number(width) / 2;
-    const top = Number(y);
-    const text = (dy: number, fill: string, value: string, weight = 600) => (
+    return (
       <text
-        x={cx}
-        y={top + dy}
+        x={Number(x) + Number(width) / 2}
+        y={Number(y) - 6}
         textAnchor="middle"
         className="chart-data-label"
-        fill={fill}
+        fill={color}
         stroke="var(--surface-card)"
         strokeWidth={3}
         paintOrder="stroke"
-        fontSize={10}
-        fontWeight={weight}
+        fontSize={top.size}
+        fontWeight={700}
+      >
+        {compact(points[index].amount)}
+      </text>
+    );
+  }
+
+  /**
+   * Inside the salary part of a month with commission, both horizontal: the
+   * commission just under the light-blue cap, the salary at the bottom. Each
+   * shrinks to fit the bar's width (never below 6px), and is dropped when
+   * the bar is too short to hold it.
+   */
+  function InsideLabels({ x, y, width, height, index }: BarLabelProps & { height?: number | string }) {
+    if (index === undefined) return null;
+    const point = points[index];
+    if (point.commission <= 0) return null;
+    const cx = Number(x) + Number(width) / 2;
+    const top = Number(y);
+    const h = Number(height);
+    // No currency sign or "+" inside the bars: the room goes to the digits.
+    const commission = bare(compact(point.commission));
+    const salary = bare(compact(point.salary));
+    const size = fitFont(Math.max(commission.length, salary.length), Number(width));
+    if (size === null) return null;
+    const label = (yPos: number, fill: string, value: string) => (
+      <text
+        x={cx}
+        y={yPos}
+        textAnchor="middle"
+        className="chart-data-label"
+        fill={fill}
+        fontSize={size}
+        fontWeight={600}
       >
         {value}
       </text>
     );
-    if (point.commission <= 0) return text(-6, color, compact(point.amount));
+    const pad = 3;
+    const fitsBoth = h >= size * 2 + pad * 3;
+    const fitsOne = h >= size + pad * 2;
     return (
       <g>
-        {text(-18, "var(--text-primary)", compact(point.amount), 700)}
-        {text(-6, COMMISSION_COLOR, `+${compact(point.commission)}`)}
+        {fitsOne && label(top + pad + size * 0.85, COMMISSION_INSIDE, commission)}
+        {fitsBoth && label(top + h - pad - size * 0.15, "white", salary)}
       </g>
-    );
-  }
-
-  /** Inside the salary part of a month that had commission, reading upwards. */
-  function SalaryLabel({ x, y, width, height, index }: BarLabelProps & { height?: number | string }) {
-    if (index === undefined || !labelled.has(index)) return null;
-    const point = points[index];
-    if (point.commission <= 0 || Number(height) < 40) return null;
-    const cx = Number(x) + Number(width) / 2;
-    const cy = Number(y) + Number(height) / 2;
-    return (
-      <text
-        x={cx}
-        y={cy}
-        transform={`rotate(-90 ${cx} ${cy})`}
-        textAnchor="middle"
-        dominantBaseline="central"
-        className="chart-data-label"
-        fill="white"
-        fontSize={10}
-        fontWeight={600}
-      >
-        {compact(point.salary)}
-      </text>
     );
   }
 
@@ -211,7 +244,7 @@ export function PayChart({
           <>
             <div ref={chartRef} className="h-[240px]">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={points} margin={{ top: stacked ? 34 : 20, right: 8, bottom: 4, left: 0 }}>
+                <BarChart data={points} margin={{ top: 20, right: 8, bottom: 4, left: 0 }}>
                   <XAxis
                     dataKey="label"
                     tick={{ fill: "var(--text-muted)", fontSize: 11 }}
@@ -235,7 +268,7 @@ export function PayChart({
                   {/* Direct children, not a fragment: Recharts only finds bars it can see. Commission stacks on top of salary. */}
                   {stacked && (
                     <Bar dataKey="salary" stackId="pay" fill={color} maxBarSize={36} isAnimationActive={false}>
-                        <LabelList dataKey="salary" content={SalaryLabel} />
+                        <LabelList dataKey="salary" content={InsideLabels} />
                       </Bar>
                   )}
                   {stacked && (
