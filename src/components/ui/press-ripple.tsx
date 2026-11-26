@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import type { ComponentProps, KeyboardEvent, PointerEvent } from "react";
+import { useRouter } from "next/navigation";
+import { useRef } from "react";
+import type { ComponentProps, KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -13,10 +15,20 @@ import { cn } from "@/lib/utils";
  * It marks the element `data-pressed` while held (pointer or Enter/Space —
  * a link gets no :active from the keyboard) and drops a `.ripple-drop` span at
  * the press point, or the centre for a key. The span never takes pointer
- * events and removes itself, so clicks and navigation are untouched.
+ * events and removes itself. It also feeds the cursor position to the
+ * `hover-glow` spotlight. `PressLink` holds its navigation until the drop
+ * has finished (`rippleDone`), so the page doesn't change under it.
  */
 export function usePressRipple<T extends HTMLElement>() {
   return {
+    /** Moves the `hover-glow` spotlight to the cursor (mouse and pen only). */
+    onPointerMove(e: PointerEvent<T>) {
+      if (e.pointerType === "touch") return;
+      const el = e.currentTarget;
+      const r = el.getBoundingClientRect();
+      el.style.setProperty("--glow-x", `${e.clientX - r.left}px`);
+      el.style.setProperty("--glow-y", `${e.clientY - r.top}px`);
+    },
     onPointerDown(e: PointerEvent<T>) {
       if (e.button !== 0) return;
       const el = e.currentTarget;
@@ -56,6 +68,14 @@ function unpress(el: HTMLElement) {
   el.removeAttribute("data-pressed");
 }
 
+/** The element's latest drop, settling when it has finished spreading. */
+const lastDrop = new WeakMap<HTMLElement, Promise<void>>();
+
+/** Resolves once the element's latest ripple has finished (at once if none). */
+export function rippleDone(el: HTMLElement): Promise<void> {
+  return lastDrop.get(el) ?? Promise.resolve();
+}
+
 function drop(el: HTMLElement, clientX: number, clientY: number) {
   const r = el.getBoundingClientRect();
   // Measured against the unscaled box: the squash hasn't started yet.
@@ -69,20 +89,62 @@ function drop(el: HTMLElement, clientX: number, clientY: number) {
   span.style.left = `${x}px`;
   span.style.top = `${y}px`;
   span.style.width = span.style.height = `${radius * 2}px`;
-  const remove = () => span.remove();
-  span.addEventListener("animationend", remove, { once: true });
-  // In case the animation never runs (hidden tab, animations off).
-  window.setTimeout(remove, 1200);
   el.appendChild(span);
+  const done = new Promise<void>((resolve) => {
+    const finish = () => {
+      span.remove();
+      resolve();
+    };
+    span.addEventListener("animationend", finish, { once: true });
+    // In case the animation never runs (hidden tab, animations off).
+    window.setTimeout(finish, 800);
+  });
+  lastDrop.set(el, done);
 }
 
-/** A Next `Link` with the spring press and ripple. */
+/** A plain left click that the Link itself would turn into a navigation. */
+function isPlainClick(e: MouseEvent<HTMLAnchorElement>) {
+  const target = e.currentTarget.getAttribute("target");
+  return (
+    !e.defaultPrevented &&
+    e.button === 0 &&
+    !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey &&
+    (!target || target === "_self")
+  );
+}
+
+/**
+ * A Next `Link` with the spring press and ripple. A plain click waits for the
+ * ripple to finish before navigating, so the page moves after it rather than
+ * mid-spread. Modified clicks (new tab, etc.) and object hrefs behave as usual;
+ * under reduced motion there's nothing to wait for, so it goes at once.
+ */
 export function PressLink({ className, ...props }: ComponentProps<typeof Link>) {
   const handlers = usePressRipple<HTMLAnchorElement>();
+  const router = useRouter();
+  const going = useRef(false);
   return (
     <Link
       {...props}
       {...handlers}
+      onClick={(e) => {
+        props.onClick?.(e);
+        const href = props.href;
+        if (typeof href !== "string" || !isPlainClick(e)) return;
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        e.preventDefault();
+        if (going.current) return;
+        going.current = true;
+        void rippleDone(e.currentTarget).then(() => {
+          going.current = false;
+          if (props.replace) router.replace(href, { scroll: props.scroll });
+          else router.push(href, { scroll: props.scroll });
+        });
+      }}
+      onPointerMove={(e) => {
+        handlers.onPointerMove(e);
+        props.onPointerMove?.(e);
+      }}
       onPointerDown={(e) => {
         handlers.onPointerDown(e);
         props.onPointerDown?.(e);
@@ -99,7 +161,7 @@ export function PressLink({ className, ...props }: ComponentProps<typeof Link>) 
         handlers.onBlur(e);
         props.onBlur?.(e);
       }}
-      className={cn("motion-spring relative isolate overflow-hidden", className)}
+      className={cn("motion-spring hover-glow relative isolate overflow-hidden", className)}
     />
   );
 }
