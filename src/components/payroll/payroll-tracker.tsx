@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Banknote, Check, Copy, Hourglass, Pencil, ReceiptText, Timer, Trash2, Upload } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatUsdWhole } from "@/lib/invoice";
+import { formatUsd, formatUsdWhole } from "@/lib/invoice";
+import { paymentsFromEntries } from "@/lib/payroll-chart";
+import { PayChart } from "./pay-chart";
 import {
   PAST_DUE_DAYS,
   averageDaysToPay,
@@ -20,6 +22,14 @@ import {
 } from "@/lib/payroll";
 import { cn } from "@/lib/utils";
 import { todayInAppZone } from "@/lib/tasks";
+
+const usdCompact = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+const formatUsdCompact = (value: number) => usdCompact.format(value);
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
@@ -130,6 +140,8 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
     setImporting(false);
   };
 
+  const payments = useMemo(() => paymentsFromEntries(entries), [entries]);
+
   const avgDays = useMemo(() => averageDaysToPay(entries), [entries]);
   // The Manila day, not the device's, so the server render and the phone count the same days.
   const today = todayInAppZone();
@@ -182,7 +194,7 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--status-critical)_30%,transparent)] bg-[color-mix(in_srgb,var(--status-critical)_8%,white)] px-4 py-2.5 text-sm text-[var(--status-critical)]">
           <span>{error}</span>
           {needsAuth && (
-            <Link href="/login?next=/dashboard/pitc-payroll" className="font-semibold underline underline-offset-2">
+            <Link href="/login?next=/dashboard/payroll" className="font-semibold underline underline-offset-2">
               Sign in
             </Link>
           )}
@@ -262,6 +274,8 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
           </CardContent>
         </Card>
       </div>
+
+      <PayChart payments={payments} format={formatUsd} compact={formatUsdCompact} />
 
       {/* Invoice table */}
       <Card>

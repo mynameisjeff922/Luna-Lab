@@ -14,6 +14,6 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Financial Insights", href: "/dashboard/insights", icon: LineChart },
   { label: "Money Town", href: "/dashboard/world", icon: House },
   { label: "Land Payments", href: "/dashboard/land", icon: Landmark },
-  { label: "PITC Payroll", href: "/dashboard/pitc-payroll", icon: Banknote },
+  { label: "Payroll", href: "/dashboard/payroll", icon: Banknote },
   { label: "Transactions", href: "/dashboard/transactions", icon: ArrowLeftRight },
 ];

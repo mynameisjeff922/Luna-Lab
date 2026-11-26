@@ -76,7 +76,7 @@ const KIND_META: Record<BuildingKind, { label: string; icon: LucideIcon; tint: s
   expense: { label: "Store", icon: Store, tint: "#e34948" },
   townhall: { label: "Landmark", icon: Landmark, tint: "#1e3a6e" },
   land: { label: "Landmark", icon: LandPlot, tint: "#8a6440" },
-  payroll: { label: "PITC Payroll", icon: FileClock, tint: "#2b9c95" },
+  payroll: { label: "Payroll", icon: FileClock, tint: "#2b9c95" },
 };
 
 const DIRECTORY: { title: string; kinds: BuildingKind[]; icon: LucideIcon; tint: string }[] = [
