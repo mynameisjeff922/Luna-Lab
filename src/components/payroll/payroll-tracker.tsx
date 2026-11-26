@@ -2,10 +2,13 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Banknote, Check, Copy, Hourglass, Pencil, ReceiptText, Timer, Trash2, Upload } from "lucide-react";
+import { Check, Copy, Pencil, ReceiptText, Trash2, Upload } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatUsd, formatUsdWhole } from "@/lib/invoice";
-import { paymentsFromEntries } from "@/lib/payroll-chart";
+import { formatCompactCurrency, formatCurrency } from "@/lib/format";
+import { groupPayments, type Payment } from "@/lib/payroll-chart";
+import { PESO_MARGIN, payRateOn, type UsdPhpRates } from "@/lib/usd-php";
+import { EmployerCards } from "./employer-cards";
 import { PayChart } from "./pay-chart";
 import {
   PAST_DUE_DAYS,
@@ -51,7 +54,15 @@ function linkFileName(link: string): string {
  * filled in. null means the server read failed; the tracker then loads from
  * the API itself.
  */
-export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | null }) {
+export function PayrollTracker({
+  initial = null,
+  rates = null,
+}: {
+  initial?: PayrollEntry[] | null;
+  /** Daily USD -> PHP rates for the peso view; null disables it. */
+  rates?: UsdPhpRates | null;
+}) {
+  const [currency, setCurrency] = useState<"usd" | "php">("usd");
   const [loaded, setLoaded] = useState(initial !== null);
   const [entries, setEntries] = useState<PayrollEntry[]>(initial ?? []);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -140,17 +151,52 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
     setImporting(false);
   };
 
-  const payments = useMemo(() => paymentsFromEntries(entries), [entries]);
-
   const avgDays = useMemo(() => averageDaysToPay(entries), [entries]);
   // The Manila day, not the device's, so the server render and the phone count the same days.
   const today = todayInAppZone();
 
+  const peso = currency === "php" && rates !== null;
+  /** Pesos per dollar for an entry: the paid day's rate, or today's for one not paid yet, less PESO_MARGIN. */
+  const rateFor = useCallback(
+    (e: PayrollEntry): number | null =>
+      rates ? (e.paid ? payRateOn(rates, e.datePaid ?? e.invoiceDate) : rates.latest.rate - PESO_MARGIN) : null,
+    [rates],
+  );
+  const value = useCallback((e: PayrollEntry) => (peso ? e.amount * (rateFor(e) ?? 0) : e.amount), [peso, rateFor]);
+  const money = peso ? formatCurrency : formatUsdWhole;
+
+  const payments = useMemo<Payment[]>(
+    () =>
+      entries
+        .filter((e) => e.paid && e.datePaid)
+        .map((e) => ({ date: e.datePaid as string, amount: value(e), description: `Invoice ${e.number} · ${e.week}` })),
+    [entries, value],
+  );
+
   const totals = useMemo(() => {
-    const received = entries.filter((e) => e.paid).reduce((sum, e) => sum + e.amount, 0);
-    const receivable = entries.filter((e) => !e.paid).reduce((sum, e) => sum + e.amount, 0);
-    return { received, receivable, total: received + receivable, paidCount: entries.filter((e) => e.paid).length };
-  }, [entries]);
+    const paid = entries.filter((e) => e.paid);
+    const unpaid = entries.filter((e) => !e.paid);
+    const received = paid.reduce((sum, e) => sum + value(e), 0);
+    const receivable = unpaid.reduce((sum, e) => sum + value(e), 0);
+    const paidMonths = groupPayments(payments, "month").filter((m) => m.amount > 0).length;
+    const paidDates = paid.map((e) => e.datePaid).filter((d): d is string => d !== null).sort();
+    const invoiceDates = entries.map((e) => e.invoiceDate).sort();
+    // When the last invoice still owed should land, from the usual days to pay.
+    const finalEstimate = unpaid.length
+      ? estimatedPayDate(unpaid.reduce((x, y) => (x.invoiceDate > y.invoiceDate ? x : y)), avgDays)
+      : null;
+    return {
+      received,
+      receivable,
+      paidCount: paid.length,
+      unpaidCount: unpaid.length,
+      monthly: paidMonths ? received / paidMonths : 0,
+      first: invoiceDates[0] ?? null,
+      last: invoiceDates[invoiceDates.length - 1] ?? null,
+      lastPaid: paidDates[paidDates.length - 1] ?? null,
+      finalEstimate,
+    };
+  }, [entries, payments, value, avgDays]);
 
   const togglePaid = (id: string) => {
     const entry = entries.find((e) => e.id === id);
@@ -226,56 +272,71 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
         </div>
       )}
 
-      {/* Stat cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-2xl p-5 text-white shadow-[0_12px_24px_-10px_rgba(4,120,87,0.5)] [background:linear-gradient(135deg,#10b981,#047857)]">
-          <div className="flex items-start justify-between">
-            <p className="text-xs font-semibold uppercase tracking-wide text-white/80">Total received</p>
-            <Banknote size={16} className="text-white/70" />
-          </div>
-          <p className="amount mt-3 text-2xl font-bold tracking-tight">{formatUsdWhole(totals.received)}</p>
-          <p className="mt-1 text-xs text-white/60">{totals.paidCount} paid invoice{totals.paidCount === 1 ? "" : "s"}</p>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {peso && rates && (
+          <span className="text-xs text-[var(--text-muted)]">
+            Each payment at that day&apos;s rate less ₱{PESO_MARGIN} · still owed at today&apos;s ₱
+            {(rates.latest.rate - PESO_MARGIN).toFixed(2)}
+          </span>
+        )}
+        <div role="group" aria-label="Currency" className="flex rounded-lg bg-white/80 p-0.5 ring-1 ring-[var(--border-hairline)]">
+          {(["usd", "php"] as const).map((c) => (
+            <button
+              key={c}
+              type="button"
+              aria-pressed={currency === c}
+              disabled={c === "php" && rates === null}
+              title={c === "php" && rates === null ? "Exchange rates couldn't be loaded" : undefined}
+              onClick={() => setCurrency(c)}
+              className={cn(
+                "rounded-md px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50",
+                currency === c
+                  ? "bg-[var(--series-1)] text-white shadow-sm"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-primary)]",
+              )}
+            >
+              {c === "usd" ? "$ USD" : "₱ PHP"}
+            </button>
+          ))}
         </div>
-
-        <Card>
-          <CardContent className="pt-5">
-            <div className="flex items-start justify-between">
-              <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">Receivable</p>
-              <Hourglass size={16} className="text-amber-500" />
-            </div>
-            <p className="amount mt-3 text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-              {formatUsdWhole(totals.receivable)}
-            </p>
-            <span className="mt-3 inline-block rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-700">
-              {entries.length - totals.paidCount} awaiting payment
-            </span>
-          </CardContent>
-        </Card>
-
-        <div className="rounded-2xl p-5 text-white shadow-[0_12px_24px_-10px_rgba(11,26,74,0.55)] [background:var(--hero-card-gradient)]">
-          <div className="flex items-start justify-between">
-            <p className="text-xs font-semibold uppercase tracking-wide text-white/80">Total pay</p>
-            <ReceiptText size={16} className="text-white/70" />
-          </div>
-          <p className="amount mt-3 text-2xl font-bold tracking-tight">{formatUsdWhole(totals.total)}</p>
-          <p className="mt-1 text-xs text-white/60">Received + receivable</p>
-        </div>
-
-        <Card>
-          <CardContent className="pt-5">
-            <div className="flex items-start justify-between">
-              <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">Avg days to get paid</p>
-              <Timer size={16} className="text-[var(--series-1)]" />
-            </div>
-            <p className="mt-3 text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-              {avgDays === null ? "—" : `~${Math.round(avgDays)} days`}
-            </p>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">Rolling last 4 payments, excl. first two</p>
-          </CardContent>
-        </Card>
       </div>
 
-      <PayChart payments={payments} format={formatUsd} compact={formatUsdCompact} />
+      {totals.first && totals.last && (
+        <EmployerCards
+          total={money(totals.received)}
+          totalSub={
+            <>
+              <p>
+                {totals.paidCount} paid invoice{totals.paidCount === 1 ? "" : "s"}
+              </p>
+              {totals.unpaidCount > 0 && (
+                <p className="mt-1.5 rounded-md bg-white/15 px-2 py-1 font-medium text-white">
+                  + <span className="amount">{money(totals.receivable)}</span> still to receive ({totals.unpaidCount}{" "}
+                  invoice{totals.unpaidCount === 1 ? "" : "s"})
+                  <span className="block font-normal text-white/75">
+                    <span className="amount">{money(totals.received + totals.receivable)}</span> once all paid
+                  </span>
+                </p>
+              )}
+            </>
+          }
+          monthly={money(Math.round(totals.monthly))}
+          first={totals.first}
+          last={totals.last}
+          lastPayment={totals.lastPaid}
+          lastPaymentSub={
+            totals.finalEstimate
+              ? `Final payment expected ≈ ${totals.finalEstimate.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
+              : "Ended · all paid"
+          }
+        />
+      )}
+
+      <PayChart
+        payments={payments}
+        format={peso ? formatCurrency : formatUsd}
+        compact={peso ? formatCompactCurrency : formatUsdCompact}
+      />
 
       {/* Invoice table */}
       <Card>
@@ -356,8 +417,19 @@ export function PayrollTracker({ initial = null }: { initial?: PayrollEntry[] | 
                         </div>
                       )}
                     </td>
-                    <td className="amount py-2.5 pr-3 text-center font-semibold tabular-nums text-[var(--text-primary)]">
-                      {formatUsdWhole(entry.amount)}
+                    <td
+                      className={cn(
+                        "amount py-2.5 pr-3 text-center font-semibold tabular-nums",
+                        peso && !entry.paid ? "italic text-amber-700" : "text-[var(--text-primary)]",
+                      )}
+                      title={
+                        peso
+                          ? `${formatUsdWhole(entry.amount)} × ₱${(rateFor(entry) ?? 0).toFixed(2)}${entry.paid ? "" : " (today's rate, not paid yet)"}`
+                          : undefined
+                      }
+                    >
+                      {peso && !entry.paid && "≈ "}
+                      {money(value(entry))}
                     </td>
                     <td className="py-2.5 pr-3 text-center tabular-nums text-[var(--text-secondary)]">
                       {editingRateId === entry.id ? (

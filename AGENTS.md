@@ -107,6 +107,8 @@ Sidebar nav for `/dashboard/*` pages: `src/lib/nav.ts`. Hub cards: `src/lib/apps
 
 ## Payroll tracker rules (PITC tab)
 
+- **PITC ended (2026-11).** The tab uses the same four cards as Twin Home Buyer (`EmployerCards`: Total received, Average month, Employed, Last payment). Total received carries what is still to receive and the total once all is paid; Last payment shows when the final invoice should land (`estimatedPayDate` of the newest unpaid one).
+- **USD / PHP toggle.** Pesos are the ECB rate on the day each invoice was paid **less ₱2** (`PESO_MARGIN` in `src/lib/usd-php.ts`, roughly what reaches the account): $1,000 on a ₱62 day is ₱60,000. A weekend or holiday uses the business day before (`marketRateOn`). Unpaid invoices use today's rate less ₱2, shown with "≈". Rates are read on the server (`readUsdPhpRates`, Frankfurter time series, 6h data cache); if that fails the PHP button is disabled rather than guessing a rate.
 - Stats: Total received (paid), Receivable (unpaid), Total pay (sum), Avg days to get paid.
 - **Days to pay for an unpaid invoice is a running count** — days since the invoice date as of the Manila day (`daysSinceInvoice(entry, todayInAppZone())`, so the server render and the phone agree), labelled "so far", amber until it passes `PAST_DUE_DAYS` (30) and red after, the same threshold Money Town's queue uses. The rolling-average estimate moved to its tooltip; paid invoices still show their real days to pay.
 - **Estimated pay date** for unpaid invoices = invoice date + rolling average of the **4 most recent** paid invoices' days-to-pay, always **excluding the first two ever paid** (they were outliers). No estimate until at least one eligible payment.
