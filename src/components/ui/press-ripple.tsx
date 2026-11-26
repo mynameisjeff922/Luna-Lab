@@ -89,15 +89,25 @@ function drop(el: HTMLElement, clientX: number, clientY: number) {
   span.style.left = `${x}px`;
   span.style.top = `${y}px`;
   span.style.width = span.style.height = `${radius * 2}px`;
+  // A splash where the drop lands, then two rings travelling outward.
+  for (const part of ["ripple-splash", "ripple-ring", "ripple-ring"]) {
+    const child = document.createElement("span");
+    child.className = part;
+    span.appendChild(child);
+  }
   el.appendChild(span);
   const done = new Promise<void>((resolve) => {
+    let finished = false;
     const finish = () => {
+      if (finished) return;
+      finished = true;
       span.remove();
       resolve();
     };
-    span.addEventListener("animationend", finish, { once: true });
-    // In case the animation never runs (hidden tab, animations off).
-    window.setTimeout(finish, 800);
+    // Done when every part has finished, whichever ends last.
+    void Promise.all(span.getAnimations({ subtree: true }).map((a) => a.finished)).then(finish, finish);
+    // In case the animations never run (hidden tab, animations off).
+    window.setTimeout(finish, 900);
   });
   lastDrop.set(el, done);
 }
