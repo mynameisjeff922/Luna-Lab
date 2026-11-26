@@ -12,7 +12,11 @@ export interface Payment {
   date: string;
   amount: number;
   description?: string;
+  /** Set only where pay splits into salary and commission (Twin Home Buyer). */
+  kind?: PayKind;
 }
+
+export type PayKind = "salary" | "commission";
 
 export type PayInterval = "date" | "month";
 
@@ -20,6 +24,9 @@ export interface PayPoint {
   key: string;
   label: string;
   amount: number;
+  /** The two parts of `amount`; a payment with no kind counts as salary. */
+  salary: number;
+  commission: number;
   /** How many payments make up this point. */
   count: number;
 }
@@ -30,12 +37,29 @@ export interface PayPoint {
  */
 const TWIN_HOME_BUYER = /twin\s*home\s*buyer|\bthb\b/i;
 
+/**
+ * Below this, an unlabelled Twin Home Buyer payment is taken as commission.
+ * Rows before Apr 2025 just say "Twinhomebuyer"; the commission arrived as a
+ * separate, smaller payment beside the salary. The user chose this rule
+ * (2026-11), knowing it also counts the first payment (Nov 2023).
+ */
+export const COMMISSION_BELOW = 5000;
+
+/** "THB Commission" / "THB Salary" say so; anything unlabelled goes by size. */
+export function payKind(description: string, amount: number): PayKind {
+  if (/commission/i.test(description)) return "commission";
+  if (/salary/i.test(description)) return "salary";
+  return amount < COMMISSION_BELOW ? "commission" : "salary";
+}
+
 export function twinHomeBuyerPayments(transactions: Transaction[]): Payment[] {
   return transactions
     .filter((t) => t.type === "Income" && TWIN_HOME_BUYER.test(t.description))
     .flatMap((t) => {
       const day = t.paidDate ?? t.date;
-      return day ? [{ date: toIsoDate(day), amount: t.amount, description: t.description }] : [];
+      return day
+        ? [{ date: toIsoDate(day), amount: t.amount, description: t.description, kind: payKind(t.description, t.amount) }]
+        : [];
     })
     .sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -48,8 +72,10 @@ export function groupPayments(payments: Payment[], interval: PayInterval): PayPo
   const sums = new Map<string, PayPoint>();
   for (const p of payments) {
     const key = interval === "date" ? p.date : p.date.slice(0, 7);
-    const point = sums.get(key) ?? { key, label: "", amount: 0, count: 0 };
+    const point = sums.get(key) ?? { key, label: "", amount: 0, salary: 0, commission: 0, count: 0 };
     point.amount += p.amount;
+    if (p.kind === "commission") point.commission += p.amount;
+    else point.salary += p.amount;
     point.count += 1;
     sums.set(key, point);
   }
@@ -72,7 +98,7 @@ export function groupPayments(payments: Payment[], interval: PayInterval): PayPo
   for (let y = y0, m = m0; y < y1 || (y === y1 && m <= m1); m === 12 ? ((m = 1), y++) : m++) {
     const key = `${y}-${String(m).padStart(2, "0")}`;
     const label = new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "short", year: "2-digit" });
-    out.push({ ...(sums.get(key) ?? { key, amount: 0, count: 0 }), label });
+    out.push({ ...(sums.get(key) ?? { key, amount: 0, salary: 0, commission: 0, count: 0 }), label });
   }
   return out;
 }
