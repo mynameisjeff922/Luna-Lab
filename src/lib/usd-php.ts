@@ -7,6 +7,8 @@
  * spread: $1,000 paid on a ₱62 day counts as ₱60,000.
  */
 
+export type Currency = "usd" | "php";
+
 /** Pesos per dollar knocked off the market rate. */
 export const PESO_MARGIN = 2;
 
