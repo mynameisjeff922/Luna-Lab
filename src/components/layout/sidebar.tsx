@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeft, ChevronsLeft, TrendingUp } from "lucide-react";
 import { NAV_ITEMS } from "@/lib/nav";
+import { PressLink } from "@/components/ui/press-ripple";
 import { cn } from "@/lib/utils";
 
 const EXPANDED_WIDTH = 240;
@@ -79,16 +80,16 @@ export function Sidebar({ collapsed, onToggle, isNarrow = false, mobileOpen = fa
         isNarrow && !mobileOpen && "-translate-x-full",
       )}
     >
-      <Link
+      <PressLink
         href="/"
         title="Back to home"
-        className="mx-3 mt-3 flex h-9 shrink-0 items-center gap-3 rounded-lg px-3 text-[var(--sidebar-ink-dim)] transition-colors hover:bg-[var(--sidebar-hover)] hover:text-[var(--sidebar-ink)]"
+        className="mx-3 mt-3 flex h-9 shrink-0 items-center gap-3 rounded-lg px-3 text-[var(--sidebar-ink-dim)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--sidebar-ink)]"
       >
         <ArrowLeft size={18} strokeWidth={2} className="shrink-0" />
         <CollapsibleLabel collapsed={collapsed} className="text-sm font-medium">
           Back to home
         </CollapsibleLabel>
-      </Link>
+      </PressLink>
 
       <Link href="/" className="flex h-[72px] shrink-0 items-center gap-3 px-5">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[linear-gradient(135deg,#3987e5,#1e56c8)] text-white shadow-[0_4px_12px_rgba(42,120,214,0.4)]">
@@ -124,12 +125,12 @@ export function Sidebar({ collapsed, onToggle, isNarrow = false, mobileOpen = fa
           }
 
           return (
-            <Link
+            <PressLink
               key={item.href}
               href={item.href}
               title={collapsed ? item.label : undefined}
               className={cn(
-                "flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors",
+                "flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium",
                 active
                   ? "bg-[var(--sidebar-active)] text-white shadow-[0_4px_12px_rgba(42,120,214,0.35)]"
                   : "text-[var(--sidebar-ink-dim)] hover:bg-[var(--sidebar-hover)] hover:text-[var(--sidebar-ink)]",
@@ -137,7 +138,7 @@ export function Sidebar({ collapsed, onToggle, isNarrow = false, mobileOpen = fa
             >
               <Icon size={18} strokeWidth={2} className="shrink-0" />
               <CollapsibleLabel collapsed={collapsed}>{item.label}</CollapsibleLabel>
-            </Link>
+            </PressLink>
           );
         })}
       </nav>

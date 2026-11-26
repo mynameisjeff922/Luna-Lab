@@ -130,6 +130,8 @@
   --motion-pop-scale: 0.97;
   --motion-dialog-scale: 0.98;
   --motion-press-scale: 0.98;
+  --motion-spring-squash: 0.955;
+  --motion-ripple-start: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -139,6 +141,8 @@
     --motion-pop-scale: 1;
     --motion-dialog-scale: 1;
     --motion-press-scale: 1;
+    --motion-spring-squash: 1;
+    --motion-ripple-start: 1;
   }
 }
 
@@ -199,6 +203,75 @@
   & > :nth-child(6) { animation-delay: 200ms; }
   & > :nth-child(7) { animation-delay: 240ms; }
   & > :nth-child(n + 8) { animation-delay: 280ms; }
+}
+
+/* Spring press (hub cards, finance sidebar nav — not every button). Squashes
+   quickly while held, then springs back past full size and settles. It takes
+   the place of the 2% press: a class beats the base rule's :where(). Pressed
+   is :active or [data-pressed], which `usePressRipple` sets for pointer and
+   keyboard alike (a link has no :active from Enter). Pair with the ripple
+   hook; the squash is 1 under reduced motion. */
+@utility motion-spring {
+  transition-property: scale, translate, box-shadow, color, background-color;
+  transition-duration: 560ms, 220ms, 220ms, var(--motion-fast), var(--motion-fast);
+  /* A damped spring sampled into linear(): past full size by about a quarter
+     of the squash, back, a small second bounce, settled. Written out rather
+     than through a variable so an engine without linear() drops the line and
+     keeps the overshooting cubic-bezier above it. */
+  transition-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1), var(--ease-out), var(--ease-out), var(--ease-standard),
+    var(--ease-standard);
+  transition-timing-function: linear(0, 0.052, 0.185, 0.369, 0.574, 0.775, 0.953, 1.095, 1.196, 1.255, 1.275, 1.264,
+      1.229, 1.179, 1.123, 1.067, 1.018, 0.977, 0.948, 0.931, 0.924, 0.927, 0.936, 0.949, 0.965, 0.98, 0.994, 1.005,
+      1.014, 1.019, 1.021, 1.02, 1.018, 1.014, 1.01, 1.006, 1),
+    var(--ease-out), var(--ease-out), var(--ease-standard), var(--ease-standard);
+  &:active,
+  &[data-pressed] {
+    scale: var(--motion-spring-squash);
+    transition-duration: 90ms, 220ms, 220ms, var(--motion-fast), var(--motion-fast);
+    transition-timing-function: var(--ease-out);
+  }
+}
+
+/* motion-lift's hover rise for a motion-spring tile, using motion-spring's
+   transitions so the two don't fight over transition-property. */
+@utility motion-spring-lift {
+  &:hover {
+    translate: 0 var(--motion-lift);
+  }
+}
+
+/* The drop `usePressRipple` adds where the element was pressed: a soft disc
+   with a brighter rim, spreading to the farthest corner and fading. Its host
+   needs `relative overflow-hidden` and a radius to clip it; it never takes
+   pointer events. Under reduced motion it only fades, without spreading. */
+.ripple-drop {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  translate: -50% -50%;
+  background: radial-gradient(
+    circle closest-side,
+    color-mix(in srgb, currentColor 12%, transparent) 0%,
+    color-mix(in srgb, currentColor 20%, transparent) 70%,
+    color-mix(in srgb, currentColor 36%, transparent) 90%,
+    transparent 100%
+  );
+  /* Spreads fast and slows as it widens, like a ring on water. */
+  animation: ripple-spread 700ms cubic-bezier(0.25, 0.6, 0.3, 1) forwards;
+}
+
+@keyframes ripple-spread {
+  from {
+    scale: var(--motion-ripple-start);
+    opacity: 1;
+  }
+  60% {
+    opacity: 0.8;
+  }
+  to {
+    scale: 1;
+    opacity: 0;
+  }
 }
 
 * {
