@@ -13,11 +13,11 @@ const INTERVALS: { value: PayInterval; label: string }[] = [
   { value: "month", label: "Monthly" },
 ];
 
-/** Commission stacks on the salary in amber, so the two read apart at a glance. */
-const COMMISSION_COLOR = "var(--series-3)";
+/** Commission stacks on the salary in a faded tint of the salary blue, so it stays in the theme. */
+const COMMISSION_COLOR = "color-mix(in srgb, var(--series-1) 40%, white)";
 
-/** The commission figure inside a blue bar: a pale amber that reads on the blue. */
-const COMMISSION_INSIDE = "#fde68a";
+/** The commission figure inside a blue bar: a pale blue, set apart from the white salary. */
+const COMMISSION_INSIDE = "#cfe2fb";
 
 /** Bold digits run about this many em wide. */
 const CHAR_EM = 0.62;
@@ -131,7 +131,7 @@ export function PayChart({
 
   /**
    * Inside the salary part of a month with commission, both horizontal: the
-   * commission just under the yellow cap, the salary at the bottom. Each
+   * commission just under the light-blue cap, the salary at the bottom. Each
    * shrinks to fit the bar's width (never below 6px), and is dropped when
    * the bar is too short to hold it.
    */
