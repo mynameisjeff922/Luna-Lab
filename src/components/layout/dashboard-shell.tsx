@@ -9,12 +9,14 @@ import { PendingProvider } from "@/components/layout/pending";
 import { NAV_ITEMS } from "@/lib/nav";
 import { isBoolean, useSyncedSetting } from "@/lib/settings";
 import { cn } from "@/lib/utils";
+import { usePressRipple } from "@/components/ui/press-ripple";
 
 export function DashboardShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed, mounted] = useSyncedSetting<boolean>("sidebar-collapsed", false, isBoolean);
   const [isNarrow, setIsNarrow] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const pathname = usePathname();
+  const menuPress = usePressRipple<HTMLButtonElement>();
 
   /**
    * Below md the sidebar overlays instead of reserving space. A fixed 240px
@@ -55,9 +57,10 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         {isNarrow && (
           <div className="sticky top-0 z-20 flex items-center gap-2 border-b border-[var(--border-hairline)] bg-white/90 px-3 py-2 backdrop-blur">
             <button
+              {...menuPress}
               onClick={() => setDrawerOpen(true)}
               aria-label="Open menu"
-              className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--text-secondary)] active:bg-[var(--surface-page)]"
+              className="motion-spring relative isolate flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl text-[var(--text-secondary)] active:bg-[var(--surface-page)]"
             >
               <Menu size={20} />
             </button>

@@ -130,6 +130,8 @@
   --motion-pop-scale: 0.97;
   --motion-dialog-scale: 0.98;
   --motion-press-scale: 0.98;
+  --motion-spring-squash: 0.955;
+  --motion-ripple-start: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -139,6 +141,8 @@
     --motion-pop-scale: 1;
     --motion-dialog-scale: 1;
     --motion-press-scale: 1;
+    --motion-spring-squash: 1;
+    --motion-ripple-start: 1;
   }
 }
 
@@ -199,6 +203,148 @@
   & > :nth-child(6) { animation-delay: 200ms; }
   & > :nth-child(7) { animation-delay: 240ms; }
   & > :nth-child(n + 8) { animation-delay: 280ms; }
+}
+
+/* Spring press (hub cards, finance sidebar nav — not every button). Squashes
+   quickly while held, then springs back past full size and settles. It takes
+   the place of the 2% press: a class beats the base rule's :where(). Pressed
+   is :active or [data-pressed], which `usePressRipple` sets for pointer and
+   keyboard alike (a link has no :active from Enter). Pair with the ripple
+   hook; the squash is 1 under reduced motion. */
+@utility motion-spring {
+  transition-property: scale, translate, box-shadow, color, background-color;
+  transition-duration: 560ms, 220ms, 220ms, var(--motion-fast), var(--motion-fast);
+  /* A damped spring sampled into linear(): past full size by about a quarter
+     of the squash, back, a small second bounce, settled. Written out rather
+     than through a variable so an engine without linear() drops the line and
+     keeps the overshooting cubic-bezier above it. */
+  transition-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1), var(--ease-out), var(--ease-out), var(--ease-standard),
+    var(--ease-standard);
+  transition-timing-function: linear(0, 0.052, 0.185, 0.369, 0.574, 0.775, 0.953, 1.095, 1.196, 1.255, 1.275, 1.264,
+      1.229, 1.179, 1.123, 1.067, 1.018, 0.977, 0.948, 0.931, 0.924, 0.927, 0.936, 0.949, 0.965, 0.98, 0.994, 1.005,
+      1.014, 1.019, 1.021, 1.02, 1.018, 1.014, 1.01, 1.006, 1),
+    var(--ease-out), var(--ease-out), var(--ease-standard), var(--ease-standard);
+  &:active,
+  &[data-pressed] {
+    scale: var(--motion-spring-squash);
+    transition-duration: 90ms, 220ms, 220ms, var(--motion-fast), var(--motion-fast);
+    transition-timing-function: var(--ease-out);
+  }
+}
+
+/* motion-lift's hover rise for a motion-spring tile, using motion-spring's
+   transitions so the two don't fight over transition-property. */
+@utility motion-spring-lift {
+  &:hover {
+    translate: 0 var(--motion-lift);
+  }
+}
+
+/* A soft light under the cursor while hovering, set by `usePressRipple`'s
+   pointermove (`--glow-x/y`). Mouse and pen only: a phone has no hover, and
+   a tap would leave it lit. `--glow-size` is the light's radius. Same host
+   needs as the ripple; takes no pointer events. */
+.hover-glow::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    circle var(--glow-size, 120px) at var(--glow-x, 50%) var(--glow-y, 50%),
+    color-mix(in srgb, currentColor 26%, transparent) 0%,
+    color-mix(in srgb, currentColor 10%, transparent) 50%,
+    transparent 100%
+  );
+  opacity: 0;
+  transition: opacity var(--motion-base) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hover-glow:hover::after {
+    opacity: 1;
+  }
+}
+
+/* The drop `usePressRipple` adds where the element was pressed, built like a
+   drop landing on still water: a small splash at the point of impact, then
+   two thin rings that travel outward one behind the other, widening and
+   fading as they go (not a filled disc, which reads as a pulse). The
+   container is sized to reach the farthest corner and never animates itself;
+   its children do (`.ripple-splash`, `.ripple-ring`). Its host needs
+   `relative overflow-hidden` and a radius to clip it; it never takes pointer
+   events. PressLink waits for the last ring before navigating, so keep the
+   whole thing short. Under reduced motion nothing spreads: the rings appear
+   at full size and only fade. */
+.ripple-drop {
+  position: absolute;
+  pointer-events: none;
+  translate: -50% -50%;
+}
+
+.ripple-splash {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle closest-side,
+    color-mix(in srgb, currentColor 45%, transparent),
+    color-mix(in srgb, currentColor 18%, transparent) 60%,
+    transparent
+  );
+  animation: ripple-splash 260ms var(--ease-out) forwards;
+}
+
+.ripple-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  /* A bright crest with a soft glow either side of it. */
+  border: 2px solid color-mix(in srgb, currentColor 75%, transparent);
+  box-shadow:
+    0 0 12px color-mix(in srgb, currentColor 30%, transparent),
+    inset 0 0 18px color-mix(in srgb, currentColor 24%, transparent);
+  opacity: 0;
+  /* Quick off the mark, easing out as the ring loses energy. */
+  animation: ripple-ring 480ms cubic-bezier(0.2, 0.55, 0.35, 1) forwards;
+}
+
+/* The trailing ring: a beat later, fainter, and it dies out sooner. */
+.ripple-ring + .ripple-ring {
+  border-width: 1.5px;
+  animation-delay: 110ms;
+  animation-duration: 420ms;
+  --ripple-ring-end: 0.72;
+  --ripple-ring-peak: 0.7;
+}
+
+@keyframes ripple-splash {
+  from {
+    scale: calc(0.3 + var(--motion-ripple-start) * 0.7);
+    opacity: 1;
+  }
+  to {
+    scale: 1.6;
+    opacity: 0;
+  }
+}
+
+@keyframes ripple-ring {
+  from {
+    scale: var(--motion-ripple-start);
+    opacity: var(--ripple-ring-peak, 1);
+  }
+  55% {
+    opacity: calc(var(--ripple-ring-peak, 1) * 0.75);
+  }
+  to {
+    scale: max(var(--motion-ripple-start), var(--ripple-ring-end, 1));
+    opacity: 0;
+  }
 }
 
 * {
