@@ -26,6 +26,11 @@ const CHAR_EM = 0.62;
 const INSIDE_FONT_MAX = 10;
 const INSIDE_FONT_MIN = 6;
 
+/** "₱27.3K" -> "27.3K": drops the leading currency sign for labels inside a bar. */
+function bare(value: string): string {
+  return value.replace(/^[^\d-]+/, "");
+}
+
 /** A font size that fits `chars` characters across a bar `width` wide, or null if none does. */
 function fitFont(chars: number, width: number): number | null {
   // Keep 2px clear on each side.
@@ -137,8 +142,9 @@ export function PayChart({
     const cx = Number(x) + Number(width) / 2;
     const top = Number(y);
     const h = Number(height);
-    const commission = `+${compact(point.commission)}`;
-    const salary = compact(point.salary);
+    // No currency sign or "+" inside the bars: the room goes to the digits.
+    const commission = bare(compact(point.commission));
+    const salary = bare(compact(point.salary));
     const size = fitFont(Math.max(commission.length, salary.length), Number(width));
     if (size === null) return null;
     const label = (yPos: number, fill: string, value: string) => (
