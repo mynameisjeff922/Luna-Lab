@@ -547,7 +547,7 @@ export function lotSign(model: LotModel, name: string): TextSign | null {
         z: PAYROLL.z + PAYROLL.d / 2 + 0.12,
         w: 2.4,
         h: 0.4,
-        text: "PITC PAYROLL",
+        text: "PAYROLL",
         face: WHITE,
         ink: "#1f6b66",
         border: "#2b9c95",
@@ -843,7 +843,7 @@ export function buildWorld(
         buildings.push({
           id: "civic:payroll",
           kind: "payroll",
-          name: "PITC Payroll",
+          name: "Payroll",
           // USD, unlike everything else on the map — the panel and directory format it as such.
           amount: payroll.reduce((sum, inv) => sum + inv.amount, 0),
           share: null,

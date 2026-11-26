@@ -7,7 +7,7 @@ import { idBody, lenient, patchBody, readBody } from "@/lib/validate";
 import { z } from "zod";
 
 /**
- * PITC Payroll persistence. GET is public; writes are gated by
+ * Payroll (PITC invoices) persistence. GET is public; writes are gated by
  * src/middleware.ts (shared-password session cookie).
  */
 

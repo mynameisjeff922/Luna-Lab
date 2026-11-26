@@ -1,4 +1,4 @@
-/** Domain logic for the PITC Payroll tracker (invoice submission + payment tracking). */
+/** Domain logic for the Payroll tracker's PITC tab (invoice submission + payment tracking). */
 
 export interface PayrollEntry {
   id: string;

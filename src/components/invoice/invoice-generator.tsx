@@ -77,7 +77,7 @@ export function InvoiceGenerator() {
   const [descriptionDirty, setDescriptionDirty] = useState(false);
   const [notes, setNotes] = useState("");
   const [notesDirty, setNotesDirty] = useState(false);
-  /** Post-download flow: ask whether to track the invoice on the PITC Payroll page. */
+  /** Post-download flow: ask whether to track the invoice on the Payroll page. */
   const [payrollPrompt, setPayrollPrompt] = useState<"ask" | "added" | null>(null);
   const [payrollError, setPayrollError] = useState<string | null>(null);
 
@@ -137,7 +137,7 @@ export function InvoiceGenerator() {
 
   // With no draft saved yet (first use, or before this was saved at all), the
   // invoice number can still be worked out: it follows the newest invoice on
-  // the PITC Payroll tracker — or IS that invoice, if it's for this period.
+  // the Payroll tracker — or IS that invoice, if it's for this period.
   useEffect(() => {
     if (!loaded || draft || touched.current || invoiceNumber || !period) return;
     let cancelled = false;
@@ -576,13 +576,13 @@ export function InvoiceGenerator() {
         </div>
       </div>
 
-      {/* Post-download prompt: track this invoice on the PITC Payroll page */}
+      {/* Post-download prompt: track this invoice on the Payroll page */}
       {payrollPrompt && (
         <div className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-[rgba(11,26,74,0.35)] px-5 backdrop-blur-sm">
           <div className="w-full max-w-sm animate-dialog-in rounded-2xl bg-white p-6 shadow-[var(--shadow-card-hover)]">
             {payrollPrompt === "ask" ? (
               <>
-                <h2 className="text-lg font-semibold text-[var(--text-primary)]">Add to PITC Payroll?</h2>
+                <h2 className="text-lg font-semibold text-[var(--text-primary)]">Add to Payroll?</h2>
                 <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
                   Track invoice {invoiceNumber ? `#${invoiceNumber}` : ""} ({period ? weekLabel(period.start, period.end) : ""},{" "}
                   {formatUsd(total)}) as awaiting payment on the payroll tracker.
@@ -631,7 +631,7 @@ export function InvoiceGenerator() {
                     Close
                   </button>
                   <Link
-                    href="/dashboard/pitc-payroll"
+                    href="/dashboard/payroll"
                     className="rounded-xl bg-[var(--sidebar-bg)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--sidebar-bg-deep)]"
                   >
                     View tracker
