@@ -4,7 +4,7 @@
  * the payroll entries, Twin Home Buyer in PHP from the transactions).
  */
 import type { Transaction } from "@/lib/types";
-import { parseIsoDate, toIsoDate, type PayrollEntry } from "@/lib/payroll";
+import { parseIsoDate, toIsoDate } from "@/lib/payroll";
 
 /** One payment received. */
 export interface Payment {
@@ -22,13 +22,6 @@ export interface PayPoint {
   amount: number;
   /** How many payments make up this point. */
   count: number;
-}
-
-/** PITC: every paid invoice that has a paid date. */
-export function paymentsFromEntries(entries: PayrollEntry[]): Payment[] {
-  return entries
-    .filter((e) => e.paid && e.datePaid)
-    .map((e) => ({ date: e.datePaid as string, amount: e.amount, description: `Invoice ${e.number} · ${e.week}` }));
 }
 
 /**

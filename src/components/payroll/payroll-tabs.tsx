@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { PayrollEntry } from "@/lib/payroll";
 import type { Payment } from "@/lib/payroll-chart";
+import type { UsdPhpRates } from "@/lib/usd-php";
 import { cn } from "@/lib/utils";
 import { PayrollTracker } from "./payroll-tracker";
 import { TwinHomeBuyer } from "./twin-home-buyer";
@@ -23,10 +24,12 @@ export function PayrollTabs({
   initialTab,
   entries,
   twinHomeBuyer,
+  rates,
 }: {
   initialTab: PayrollTab;
   entries: PayrollEntry[] | null;
   twinHomeBuyer: Payment[] | null;
+  rates: UsdPhpRates | null;
 }) {
   const [tab, setTab] = useState<PayrollTab>(initialTab);
 
@@ -62,11 +65,11 @@ export function PayrollTabs({
         ))}
       </div>
 
-      {tab === "pitc" ? <PayrollTracker initial={entries} /> : <TwinHomeBuyer payments={twinHomeBuyer} />}
+      {tab === "pitc" ? <PayrollTracker initial={entries} rates={rates} /> : <TwinHomeBuyer payments={twinHomeBuyer} />}
 
       <footer className="mt-4 pb-1 text-center text-xs text-[var(--text-muted)]">
         {tab === "pitc"
-          ? "All amounts are in US Dollars (USD) · Estimates use the rolling average of your last 4 payments"
+          ? "Invoices are billed in US Dollars; the peso view uses the ECB rate on each pay day less ₱2 · Estimates use the rolling average of your last 4 payments"
           : "Amounts in Philippine Pesos (PHP), as received · read from your transactions"}
       </footer>
     </>

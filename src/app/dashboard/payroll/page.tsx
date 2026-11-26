@@ -3,6 +3,7 @@ import { PayrollTabs, type PayrollTab } from "@/components/payroll/payroll-tabs"
 import { readPayrollEntries } from "@/lib/payroll-server";
 import { getTransactions } from "@/lib/transactions";
 import { twinHomeBuyerPayments, type Payment } from "@/lib/payroll-chart";
+import { readUsdPhpRates } from "@/lib/usd-php-server";
 import { logError } from "@/lib/log";
 
 export const metadata: Metadata = {
@@ -32,6 +33,10 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
   ]);
   if (payroll.error) logError("page /dashboard/payroll", payroll.error);
 
+  // Rates from the first invoice on (or this year, if the read failed), for the PITC tab's peso view.
+  const firstInvoice = payroll.data?.[0]?.invoiceDate ?? `${new Date().getFullYear()}-01-01`;
+  const rates = await readUsdPhpRates(firstInvoice);
+
   return (
     <div className="mx-auto max-w-[1440px] px-5 py-4 sm:px-7">
       <header className="mb-3">
@@ -40,7 +45,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
           Track submitted invoices, payments received, and what&apos;s still owed
         </p>
       </header>
-      <PayrollTabs initialTab={initialTab} entries={payroll.data} twinHomeBuyer={twinHomeBuyer} />
+      <PayrollTabs initialTab={initialTab} entries={payroll.data} twinHomeBuyer={twinHomeBuyer} rates={rates} />
     </div>
   );
 }
