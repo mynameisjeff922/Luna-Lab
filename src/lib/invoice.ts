@@ -96,11 +96,14 @@ export function invoiceFileName(period: BillingPeriod): string {
   return `Invoice_${abbr(period.start)}-${abbr(period.end)}_CharlieJeffPlacido.pdf`;
 }
 
-export const DEFAULT_FROM = `Charlie Jeff Placido
+/**
+ * Placeholders only. The real From and payment details are saved in the
+ * `invoice-settings` setting (Supabase), which the generator loads over these.
+ */
+export const DEFAULT_FROM = `Your Name
 City, Province
-Philippines
-you@example.com
-+00 000 000 0000`;
+Country
+you@example.com`;
 
 export const DEFAULT_TO = `The Tech Academy
 310 SW 4th Ave Suite 200

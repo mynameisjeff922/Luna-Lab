@@ -47,3 +47,6 @@ credentials.json
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# per-machine Claude Code permissions (local paths and commands)
+.claude/settings.local.json
