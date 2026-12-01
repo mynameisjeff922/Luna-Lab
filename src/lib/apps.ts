@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { CheckSquare, LayoutDashboard, Lightbulb, Map, ReceiptText, Search } from "lucide-react";
+import { Briefcase, CheckSquare, LayoutDashboard, Lightbulb, Map, Search } from "lucide-react";
 
 export interface AppCard {
   title: string;
@@ -45,10 +45,13 @@ export const APPS: AppCard[] = [
     gradient: "linear-gradient(135deg, #0d9488 0%, #0f766e 50%, #134e4a 100%)",
   },
   {
-    title: "Invoice Generator",
-    description: "Semi-monthly service invoice, pre-filled and ready to download as PDF.",
-    href: "/invoice",
-    icon: ReceiptText,
+    // Took the Invoice Generator's place (hidden while job hunting; /invoice
+    // still works, it just has no card).
+    title: "Job Hunt",
+    description: "OnlineJobs.ph and LinkedIn posts scored for fit, tailored CVs, and an application tracker.",
+    href: "/jobs",
+    icon: Briefcase,
+    // The invoice card's amber, so the hub keeps its colours.
     gradient: "linear-gradient(135deg, #e8a33d 0%, #c97b1f 50%, #8a4d0f 100%)",
   },
   {
