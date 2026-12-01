@@ -136,7 +136,7 @@ export function TaskTodayList({
                         <span className="min-w-0 flex-1">
                           <span
                             className={cn(
-                              "block truncate text-[15px] font-medium",
+                              "block break-words text-[15px] font-medium",
                               done ? "text-[var(--text-muted)] line-through" : "text-[var(--text-primary)]",
                             )}
                           >
@@ -207,7 +207,7 @@ export function TaskTodayList({
                                   </span>
                                   <span
                                     className={cn(
-                                      "min-w-0 flex-1 truncate text-sm",
+                                      "min-w-0 flex-1 break-words text-sm",
                                       subDone
                                         ? "text-[var(--text-muted)] line-through"
                                         : "text-[var(--text-secondary)]",
@@ -252,7 +252,7 @@ export function TaskTodayList({
                   >
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[var(--border-hairline-strong)] bg-white" />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[15px] font-medium text-[var(--text-primary)]">
+                      <span className="block break-words text-[15px] font-medium text-[var(--text-primary)]">
                         {task.title}
                       </span>
                       {task.dueDate && status && (

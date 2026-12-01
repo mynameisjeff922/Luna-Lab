@@ -143,7 +143,7 @@ export function TaskOnceList({
                   <button
                     onClick={() => onStartEdit(task.id)}
                     title="Click to rename"
-                    className="min-w-0 flex-1 truncate rounded px-1 py-0.5 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-page)]"
+                    className="min-w-0 flex-1 break-words rounded px-1 py-0.5 text-left text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-page)]"
                   >
                     {task.title}
                   </button>
@@ -224,7 +224,7 @@ export function TaskOnceList({
                   >
                     <Check size={13} strokeWidth={3} />
                   </button>
-                  <span className="min-w-0 flex-1 truncate text-sm text-[var(--text-muted)] line-through">
+                  <span className="min-w-0 flex-1 break-words text-sm text-[var(--text-muted)] line-through">
                     {task.title}
                   </span>
                   <button

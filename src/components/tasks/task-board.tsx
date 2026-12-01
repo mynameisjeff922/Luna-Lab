@@ -645,7 +645,7 @@ export function TaskBoard({ initial = null }: { initial?: TaskBoardData | null }
                       key={task.id}
                       className="flex items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-white/70 px-3 py-2"
                     >
-                      <span className="min-w-0 flex-1 truncate text-sm text-[var(--text-secondary)]">
+                      <span className="min-w-0 flex-1 break-words text-sm text-[var(--text-secondary)]">
                         {task.title}
                       </span>
                       <span className="shrink-0 text-[11px] font-medium text-[var(--text-muted)]">
