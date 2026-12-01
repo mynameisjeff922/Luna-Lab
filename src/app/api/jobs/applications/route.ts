@@ -1,0 +1,80 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { getSupabase } from "@/lib/supabase";
+import { serverError } from "@/lib/api-errors";
+import { isoDateInAppZone } from "@/lib/tasks";
+import { isJobStatus, rowToApplication, type ApplicationRow, type JobStatus, type StatusChange } from "@/lib/jobs";
+import { badRequest, idBody, idField, isoDate, lenient, readBody } from "@/lib/validate";
+
+/**
+ * Applications: one per post, keyed by the post's id.
+ *
+ * PUT creates or updates it. A status change is appended to `history` with
+ * the time it happened — the dashboard's response rate and days-to-reply are
+ * read from there, so history is only ever added to. Moving to Applied stamps
+ * today's Manila date unless a date was given or one is already set.
+ *
+ * DELETE only removes an application still at Saved: anything further along
+ * carries history the dashboard counts.
+ */
+
+export const dynamic = "force-dynamic";
+
+const COLUMNS = "job_id, status, applied_on, notes, history, created_at, updated_at";
+
+const applicationPut = z.object({
+  jobId: idField,
+  status: lenient(z.custom<JobStatus>(isJobStatus)),
+  // null clears the date, so it is a real value here.
+  appliedOn: lenient(isoDate.nullable()),
+  notes: lenient(z.string().max(5000)),
+});
+
+export async function PUT(req: Request) {
+  const body = await readBody(req, applicationPut, "Expected { jobId, status }.");
+  if (!body.ok) return body.response;
+  const { jobId, status, appliedOn, notes } = body.data;
+  const supabase = getSupabase();
+
+  const { data: current, error: readError } = await supabase
+    .from("job_applications")
+    .select(COLUMNS)
+    .eq("job_id", jobId)
+    .maybeSingle<ApplicationRow>();
+  if (readError) return serverError("PUT /api/jobs/applications", readError);
+  if (!current && !status) return badRequest("A new application needs a status.");
+
+  const now = new Date().toISOString();
+  const history: StatusChange[] = Array.isArray(current?.history) ? [...current.history] : [];
+  const nextStatus = status ?? current!.status;
+  if (!current || nextStatus !== current.status) history.push({ status: nextStatus, at: now });
+
+  let nextAppliedOn = appliedOn !== undefined ? appliedOn : (current?.applied_on ?? null);
+  if (appliedOn === undefined && nextStatus === "applied" && !nextAppliedOn) nextAppliedOn = isoDateInAppZone(now);
+
+  const row = {
+    job_id: jobId,
+    status: nextStatus,
+    applied_on: nextAppliedOn,
+    notes: notes !== undefined ? notes.trim() || null : (current?.notes ?? null),
+    history,
+    updated_at: now,
+    ...(current ? {} : { created_at: now }),
+  };
+  const { data, error } = await supabase.from("job_applications").upsert(row).select(COLUMNS).single<ApplicationRow>();
+  if (error) return serverError("PUT /api/jobs/applications", error);
+  return NextResponse.json(rowToApplication(data));
+}
+
+export async function DELETE(req: Request) {
+  const body = await readBody(req, idBody, "Expected { id }.");
+  if (!body.ok) return body.response;
+  const { error, count } = await getSupabase()
+    .from("job_applications")
+    .delete({ count: "exact" })
+    .eq("job_id", body.data.id)
+    .eq("status", "saved");
+  if (error) return serverError("DELETE /api/jobs/applications", error);
+  if (!count) return badRequest("Only a saved job can be removed; change its status instead.");
+  return NextResponse.json({ ok: true });
+}
