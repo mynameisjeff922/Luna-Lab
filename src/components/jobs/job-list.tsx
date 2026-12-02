@@ -1,13 +1,13 @@
 "use client";
 
 import { useDeferredValue, useMemo, useState } from "react";
-import { Plus, RefreshCw, Search, Sparkles } from "lucide-react";
+import { Link2, RefreshCw, Search, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { FIT_THRESHOLD } from "@/lib/job-fit";
 import { SOURCE_META, timeAgo, type Application, type JobBoard, type JobListing, type JobSource } from "@/lib/jobs";
 import { FitBadge, SkillChips, SourceChip, StatusChip } from "@/components/jobs/job-bits";
 import { JobDetailPanel } from "@/components/jobs/job-detail";
-import { AddJobDialog } from "@/components/jobs/add-job-dialog";
+import { CheckLinkDialog } from "@/components/jobs/check-link-dialog";
 import type { ApiResult } from "@/components/jobs/jobs-client";
 
 type View = "foryou" | "all" | "tracked" | "hidden";
@@ -126,8 +126,8 @@ export function JobList({
               onClick={() => setAdding(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline-strong)] bg-white px-3 py-1.5 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-page)]"
             >
-              <Plus size={15} />
-              Add a job
+              <Link2 size={15} />
+              Check a link
             </button>
             <button
               onClick={onRefresh}
@@ -259,18 +259,7 @@ export function JobList({
         </aside>
       )}
 
-      {adding && (
-        <AddJobDialog
-          onClose={() => setAdding(false)}
-          onAdded={async (id) => {
-            setAdding(false);
-            await onReload();
-            setView("all");
-            onSelect(id);
-          }}
-          onError={onError}
-        />
-      )}
+      {adding && <CheckLinkDialog onClose={() => setAdding(false)} />}
     </div>
   );
 }

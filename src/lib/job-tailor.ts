@@ -17,6 +17,7 @@ import { skillProfile, termWeight } from "@/lib/job-fit";
 
 export interface TailorInput {
   title: string;
+  company?: string | null;
   skills: string[];
   niche: string | null;
 }
@@ -40,22 +41,18 @@ export interface TailoredResume {
   education: string[];
 }
 
-export interface KissCv {
-  name: string;
-  headline: string;
-  contact: string[];
-  summary: string | null;
-  keySkills: string[];
-  highlights: string[];
-  experience: string[];
-  education: string[];
+/**
+ * The "short KISS CV": a few lines to paste into an application message —
+ * who you are, where you've done this before, and an invitation to talk.
+ */
+export interface CoverNote {
+  paragraphs: string[];
+  signOff: string[];
 }
 
 const LATEST_ROLE_BULLETS = 6;
 const OLDER_ROLE_BULLETS = 4;
 const MAX_PROJECTS = 3;
-const KISS_HIGHLIGHTS = 4;
-const KISS_SKILLS = 8;
 
 /** Tags a niche implies even when the post doesn't spell them out. */
 const NICHE_TAGS: Record<string, string[]> = {
@@ -210,70 +207,76 @@ export function tailorResume(input: TailorInput, bank: CareerBank): TailoredResu
   };
 }
 
-export function tailorKissCv(input: TailorInput, bank: CareerBank): KissCv {
+/** "Maintained and extended…" → "maintained and extended…", leaving "Power BI…" alone. */
+const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
+const noStop = (s: string) => s.replace(/[.\s]+$/, "");
+const article = (s: string) => (/^[AEIOU]/i.test(s) ? "an" : "a");
+
+const ROLE_WORD =
+  /\b(analyst|developer|engineer|specialist|assistant|manager|coordinator|consultant|administrator|architect|scientist|writer|lead|officer|associate|expert|va)\b/i;
+
+/**
+ * The role a title names: "Real Estate Analyst (US) – Full Time" → "Real
+ * Estate Analyst", "DAVAO CITY - Business Analyst, Finance & QA" → "Business
+ * Analyst, Finance & QA". Titles put the role first or after a place, so the
+ * segment with a role word wins, else the longest.
+ */
+function cleanTitle(title: string): string {
+  const parts = title
+    .replace(/\([^)]*\)/g, "")
+    .split(/\s[|–—-]\s/)
+    .map((p) => p.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  return parts.find((p) => ROLE_WORD.test(p)) ?? parts.sort((a, b) => b.length - a.length)[0] ?? title.trim();
+}
+
+/** ["A", "B", "C"] → "A, B and C". */
+const listOf = (items: string[]) =>
+  items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+
+export function tailorNote(input: TailorInput, bank: CareerBank): CoverNote {
   const terms = jobTerms(input);
   const wanted = wantedTags(input);
   const profile = skillProfile(bank);
   const patterns = pickVariantFor(input.niche, input.skills);
 
-  // Key skills: what the post asks for that the bank has, strongest first,
-  // topped up with the bank's Advanced skills.
-  const asked = terms
-    .filter((t) => t.kind !== "domain")
-    .map((t) => ({ label: t.label, w: termWeight(t, profile) }))
-    .filter((t) => t.w > 0)
-    .sort((a, b) => b.w - a.w)
-    .map((t) => t.label);
-  // Topped up with Advanced skills, those nearest the post's tags first.
-  const strongest = bank.skills
-    .filter((s) => s.level === "Advanced")
-    .map((s, order) => ({ name: shortSkill(s.name), near: s.tags.reduce((n, t) => n + (wanted.get(t) ?? 0), 0), order }))
-    .sort((a, b) => b.near - a.near || a.order - b.order)
-    .map((s) => s.name);
-  const keySkills = [...new Set([...asked, ...strongest])].slice(0, KISS_SKILLS);
+  const first = bank.profile.name.split(/\s+/)[0] || bank.profile.name;
+  const headline = pickBy(bank.profile.headlines, (h) => h.useFor, patterns)?.headline ?? "";
+  // "Power BI Developer / BI Analyst" → "Power BI Developer"
+  const role = headline.split(/\s+[—/]\s+/)[0].trim();
 
-  const highlights = rankEntries(bank, wanted)
+  const ranked = rankEntries(bank, wanted)
     .filter((r) => r.score > 0)
-    .sort(byRelevance)
-    .slice(0, KISS_HIGHLIGHTS)
-    .map((r) => rankVariants(r.entry, terms)[0]);
+    .sort(byRelevance);
+  const work = ranked.find((r) => r.entry.role !== null);
+  const also = ranked.find((r) => r !== work && (r.entry.role === null || r.entry.role !== work?.entry.role)) ?? ranked.find((r) => r !== work);
 
-  return {
-    name: bank.profile.name,
-    headline: pickBy(bank.profile.headlines, (h) => h.useFor, patterns)?.headline ?? "",
-    contact: contactLines(bank),
-    summary: pickBy(bank.profile.summaries, (s) => s.heading, patterns)?.text ?? null,
-    keySkills,
-    highlights,
-    experience: bank.roles.slice(0, 4).map((r) => `${r.title}, ${r.company} · ${r.when}`),
-    education: educationLines(bank),
-  };
+  const intro: string[] = [`I'm ${first}${role ? `, ${article(role)} ${role}` : ""}.`];
+  if (work) {
+    const company = bank.roles[work.entry.role!]?.company;
+    intro.push(`I've done this before${company ? ` at ${company}` : ""}, where I ${lowerFirst(noStop(rankVariants(work.entry, terms)[0]))}.`);
+  }
+  if (also) intro.push(`I also ${lowerFirst(noStop(rankVariants(also.entry, terms)[0]))}.`);
+
+  // Only Advanced skills are said to be daily — that is what the bank's levels mean.
+  const daily = terms
+    .filter((t) => t.kind === "tool" && termWeight(t, profile) >= 1)
+    .map((t) => t.label)
+    .slice(0, 3);
+  const title = cleanTitle(input.title);
+  const company = input.company?.trim();
+  const close = [
+    `${daily.length ? `I've used ${listOf(daily)} daily in production, and I'd` : "I'd"} love to help with this ${title} role${company ? ` at ${company}` : ""}.`,
+    "I'd be happy to have a chat with you at your most convenient time.",
+  ];
+
+  return { paragraphs: ["Hi,", intro.join(" "), close.join(" ")], signOff: ["Cheers,", first] };
 }
 
 // --- Plain text, for the Copy buttons --------------------------------------
 
-export function kissCvText(cv: KissCv): string {
-  return [
-    cv.name.toUpperCase(),
-    cv.headline,
-    cv.contact.join(" · "),
-    "",
-    cv.summary ?? "",
-    "",
-    `Key skills: ${cv.keySkills.join(", ")}`,
-    "",
-    "Highlights",
-    ...cv.highlights.map((h) => `• ${h}`),
-    "",
-    "Experience",
-    ...cv.experience.map((e) => `• ${e}`),
-    "",
-    "Education",
-    ...cv.education.map((e) => `• ${e}`),
-  ]
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+export function noteText(note: CoverNote): string {
+  return [...note.paragraphs, note.signOff.join("\n")].join("\n\n");
 }
 
 export function resumeText(r: TailoredResume): string {

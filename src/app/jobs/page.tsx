@@ -14,8 +14,8 @@ export const metadata: Metadata = {
 // Reads Supabase on every request, so the page arrives with its data.
 export const dynamic = "force-dynamic";
 
-export default async function JobsPage({ searchParams }: { searchParams: Promise<{ tab?: string; job?: string }> }) {
-  const [{ tab, job }, store, board, stats] = await Promise.all([
+export default async function JobsPage({ searchParams }: { searchParams: Promise<{ tab?: string; job?: string; view?: string }> }) {
+  const [{ tab, job, view }, store, board, stats] = await Promise.all([
     searchParams,
     cookies(),
     readJobBoard(),
@@ -32,6 +32,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         initialStats={stats.data}
         initialTab={tab === "dashboard" ? "dashboard" : "jobs"}
         initialJobId={job ?? null}
+        initialView={view === "market" ? "market" : "hunt"}
         signedIn={isValidSession(store.get(SESSION_COOKIE)?.value)}
       />
     </div>

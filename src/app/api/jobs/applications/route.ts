@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getSupabase } from "@/lib/supabase";
 import { serverError } from "@/lib/api-errors";
 import { isoDateInAppZone } from "@/lib/tasks";
-import { isJobStatus, rowToApplication, type ApplicationRow, type JobStatus, type StatusChange } from "@/lib/jobs";
+import { APPLICATION_COLUMNS, isJobStatus, rowToApplication, type ApplicationRow, type JobStatus, type StatusChange } from "@/lib/jobs";
 import { badRequest, idBody, idField, isoDate, lenient, readBody } from "@/lib/validate";
 
 /**
@@ -20,7 +20,6 @@ import { badRequest, idBody, idField, isoDate, lenient, readBody } from "@/lib/v
 
 export const dynamic = "force-dynamic";
 
-const COLUMNS = "job_id, status, applied_on, notes, history, created_at, updated_at";
 
 const applicationPut = z.object({
   jobId: idField,
@@ -28,17 +27,25 @@ const applicationPut = z.object({
   // null clears the date, so it is a real value here.
   appliedOn: lenient(isoDate.nullable()),
   notes: lenient(z.string().max(5000)),
+  // The three below override what the post says; null (or blank) clears them.
+  contact: lenient(z.string().max(200).nullable()),
+  hoursPerWeek: lenient(z.number().positive().max(100).nullable()),
+  pay: lenient(z.string().max(200).nullable()),
 });
+
+/** Trimmed text for a clearable field: undefined keeps the current value, blank clears it. */
+const nextText = (value: string | null | undefined, current: string | null | undefined) =>
+  value === undefined ? (current ?? null) : value?.trim() || null;
 
 export async function PUT(req: Request) {
   const body = await readBody(req, applicationPut, "Expected { jobId, status }.");
   if (!body.ok) return body.response;
-  const { jobId, status, appliedOn, notes } = body.data;
+  const { jobId, status, appliedOn, notes, contact, hoursPerWeek, pay } = body.data;
   const supabase = getSupabase();
 
   const { data: current, error: readError } = await supabase
     .from("job_applications")
-    .select(COLUMNS)
+    .select(APPLICATION_COLUMNS)
     .eq("job_id", jobId)
     .maybeSingle<ApplicationRow>();
   if (readError) return serverError("PUT /api/jobs/applications", readError);
@@ -56,12 +63,15 @@ export async function PUT(req: Request) {
     job_id: jobId,
     status: nextStatus,
     applied_on: nextAppliedOn,
-    notes: notes !== undefined ? notes.trim() || null : (current?.notes ?? null),
+    notes: nextText(notes, current?.notes),
+    contact: nextText(contact, current?.contact),
+    hours_per_week: hoursPerWeek !== undefined ? hoursPerWeek : (current?.hours_per_week ?? null),
+    pay: nextText(pay, current?.pay),
     history,
     updated_at: now,
     ...(current ? {} : { created_at: now }),
   };
-  const { data, error } = await supabase.from("job_applications").upsert(row).select(COLUMNS).single<ApplicationRow>();
+  const { data, error } = await supabase.from("job_applications").upsert(row).select(APPLICATION_COLUMNS).single<ApplicationRow>();
   if (error) return serverError("PUT /api/jobs/applications", error);
   return NextResponse.json(rowToApplication(data));
 }

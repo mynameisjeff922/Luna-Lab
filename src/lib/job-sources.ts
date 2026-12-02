@@ -38,6 +38,7 @@ export interface ScrapedJob {
 
 export interface ScrapedDetail {
   title: string | null;
+  companyLogo: string | null;
   description: string;
   company: string | null;
   workType: string | null;
@@ -148,6 +149,7 @@ export async function readOnlineJobsPost(url: string): Promise<ScrapedDetail> {
   const employerId = html.match(/const employerId = (\d+)/)?.[1] ?? null;
   return {
     title: first(html, /<h1 class="[^"]*job__title"[^>]*>([\s\S]*?)<\/h1>/),
+    companyLogo: html.match(/job__logo">\s*<img src="([^"]+)"/)?.[1] ?? null,
     description,
     company: first(html, /<h3 class="[^"]*job__logo">([\s\S]*?)<\/h3>/),
     workType: fact("TYPE OF WORK"),
@@ -223,6 +225,7 @@ export async function readLinkedInPost(url: string): Promise<ScrapedDetail> {
 
   return {
     title: first(html, /class="top-card-layout__title[^"]*"[^>]*>([\s\S]*?)<\/h[12]>/),
+    companyLogo: html.match(/class="artdeco-entity-image[^"]*"[^>]*data-delayed-url="([^"]+)"/)?.[1]?.replace(/&amp;/g, "&") ?? null,
     description: htmlToText(html.match(/<div class="show-more-less-html__markup[^"]*">([\s\S]*?)<\/div>/)?.[1] ?? ""),
     company: first(html, /class="topcard__org-name-link[^"]*"[^>]*>([\s\S]*?)<\/a>/),
     workType: criteria["Employment type"] ?? null,
