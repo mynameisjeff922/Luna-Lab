@@ -4,13 +4,19 @@ import type { CareerBank } from "@/lib/career-bank";
 import { scoreFit, skillProfile, type SkillProfile } from "@/lib/job-fit";
 import { classifyNiche, extractSkills, TERM_BY_LABEL } from "@/lib/job-terms";
 import { readPost, searchLinkedIn, searchOnlineJobs, SiteError, type ScrapedDetail, type ScrapedJob } from "@/lib/job-sources";
+import { noteText, resumeText, tailorNote, tailorResume, type TailorInput } from "@/lib/job-tailor";
 import {
+  APPLICATION_COLUMNS,
   LISTING_COLUMNS,
   SEARCH_QUERIES,
   rowToApplication,
   type ApplicationRow,
   type JobBoard,
+  type ApplicationRow as AppRow,
+  type CheckedJob,
+  type CheckResult,
   type JobDetail,
+  type Tailored,
   type JobListing,
   type JobListingRow,
   type JobSource,
@@ -73,6 +79,8 @@ function toListing(row: JobListingRow, profile: SkillProfile): Omit<JobListing, 
     skills,
     niche: row.niche,
     hidden: row.hidden,
+    recruiterName: row.recruiter_name,
+    hoursPerWeek: row.hours_per_week && Number(row.hours_per_week) > 0 ? Number(row.hours_per_week) : null,
     fit: scoreFit({ skills, niche: row.niche }, profile),
   };
 }
@@ -94,7 +102,7 @@ export async function readJobBoard(): Promise<ReadResult<JobBoard>> {
     selectAll<ApplicationRow>((from, to) =>
       supabase
         .from("job_applications")
-        .select("job_id, status, applied_on, notes, history, created_at, updated_at")
+        .select(APPLICATION_COLUMNS)
         .order("created_at")
         .order("job_id")
         .range(from, to),
@@ -443,12 +451,13 @@ export async function addManualJob(
 
 // --- Market totals ---------------------------------------------------------
 
-export async function readMarketStats(days: number | null): Promise<ReadResult<MarketStats>> {
+/** Market totals over the last `days` (null: everything), optionally only from some platforms. */
+export async function readMarketStats(days: number | null, sources: JobSource[] | null = null): Promise<ReadResult<MarketStats>> {
   const supabase = getSupabase();
   const since = days ? new Date(Date.now() - days * 86_400_000).toISOString() : "2000-01-01T00:00:00Z";
 
   const [stats, bank] = await Promise.all([
-    supabase.rpc("job_market_stats", { since }),
+    supabase.rpc("job_market_stats", { since, sources: sources?.length ? sources : null }),
     readCareerBank(),
   ]);
   if (stats.error) return { data: null, error: stats.error };
@@ -475,4 +484,137 @@ export async function readMarketStats(days: number | null): Promise<ReadResult<M
     .sort((a, b) => a.week.localeCompare(b.week));
 
   return { data: { since, skills, niches, weeks, total: niches.reduce((s, n) => s + n.posts, 0) }, error: null };
+}
+
+// --- Tailoring -------------------------------------------------------------
+
+/** The KISS note and resume for a post, or why there are none. */
+export async function tailorFor(input: TailorInput): Promise<ReadResult<Tailored | { problem: string }>> {
+  const bank = await readCareerBank();
+  if (bank.error) return { data: null, error: bank.error };
+  if (!bank.data) {
+    return { data: { problem: "No career bank yet. Run `node scripts/import-career-bank.mjs --write` on your computer." }, error: null };
+  }
+  const note = tailorNote(input, bank.data);
+  const resume = tailorResume(input, bank.data);
+  return {
+    data: { note, resume, noteText: noteText(note), resumeText: resumeText(resume), importedAt: bank.data.importedAt },
+    error: null,
+  };
+}
+
+// --- Checking a link without adding it -------------------------------------
+
+export interface CheckInput {
+  url: string;
+  title?: string;
+  company?: string;
+  salary?: string;
+  description?: string;
+}
+
+/**
+ * Read a post from its link and score and tailor it, without adding it to
+ * the list — the list lags the sites, and a link is how a post you're looking
+ * at right now gets checked. A post already in the list is read from there.
+ * A link that can't be read (JobStreet, other sites) asks for the post to be
+ * pasted, and the pasted text is used as-is.
+ */
+export async function checkLink(input: CheckInput): Promise<ReadResult<CheckResult | { problem: string }>> {
+  let url: URL;
+  try {
+    url = new URL(input.url.trim());
+    if (!/^https?:$/.test(url.protocol)) throw new Error();
+  } catch {
+    return { data: { problem: "That doesn't look like a link to a job post." }, error: null };
+  }
+  const { source, externalId } = sourceOf(url);
+  const id = `${source}:${externalId}`;
+  const href = source === "linkedin" ? `https://www.linkedin.com/jobs/view/${externalId}` : url.href;
+  const supabase = getSupabase();
+
+  const [stored, app, bank] = await Promise.all([
+    supabase
+      .from("job_posts")
+      .select("id, title, company, company_url, company_logo, location, work_type, salary, description, details, skills, niche")
+      .eq("id", id)
+      .maybeSingle(),
+    supabase.from("job_applications").select(APPLICATION_COLUMNS).eq("job_id", id).maybeSingle<AppRow>(),
+    readCareerBank(),
+  ]);
+  if (stored.error) return { data: null, error: stored.error };
+  if (app.error) return { data: null, error: app.error };
+  if (bank.error) return { data: null, error: bank.error };
+  const profile = bank.data ? skillProfile(bank.data) : EMPTY_PROFILE;
+
+  const pasted = input.description?.trim();
+  let scraped: ScrapedDetail | null = null;
+  let readError: string | null = null;
+  // A stored post with its text needs no request; pasted text replaces reading.
+  if (!pasted && !stored.data?.description) {
+    try {
+      scraped = await readPost(source, href);
+    } catch (e) {
+      readError = message(e);
+    }
+  }
+
+  const s = stored.data;
+  const title = input.title?.trim() || scraped?.title || s?.title;
+  const description = pasted || scraped?.description || s?.description || null;
+  if (!title || !description) {
+    const site = SEARCHERS.find((x) => x.source === source)?.label;
+    return {
+      data: {
+        kind: "needs-text",
+        source,
+        url: href,
+        reason: readError
+          ? `${site ?? "The site"} couldn't be read just now (${readError}). Paste the post instead.`
+          : site
+            ? "That post couldn't be read. Paste it instead."
+            : `${source === "jobstreet" ? "JobStreet" : "This site"} can't be read automatically. Paste the post's title and description.`,
+      },
+      error: null,
+    };
+  }
+
+  const company = input.company?.trim() || s?.company || scraped?.company || null;
+  const keptTags = (s?.skills as string[] | null)?.filter((t) => !TERM_BY_LABEL.has(t)) ?? [];
+  const skills = extractSkills(`${title}\n${description}`, [...keptTags, ...(scraped?.siteTags ?? [])]);
+  const niche = classifyNiche(title);
+
+  const job: CheckedJob = {
+    url: href,
+    source,
+    storedId: s ? id : null,
+    title,
+    company,
+    companyLogo: s?.company_logo ?? scraped?.companyLogo ?? null,
+    location: s?.location ?? (source === "onlinejobs" ? "Remote" : null),
+    workType: s?.work_type ?? scraped?.workType ?? null,
+    salary: input.salary?.trim() || s?.salary || scraped?.salary || null,
+    skills,
+    niche,
+    fit: scoreFit({ skills, niche }, profile),
+    detail: {
+      id,
+      description,
+      companyUrl: s?.company_url ?? null,
+      details: { ...((s?.details as JobDetail["details"] | null) ?? {}), ...(scraped?.details ?? {}) },
+    },
+    application: app.data ? rowToApplication(app.data) : null,
+  };
+
+  const tailored = await tailorFor({ title, company, skills, niche });
+  if (tailored.error) return { data: null, error: tailored.error };
+  return {
+    data: {
+      kind: "checked",
+      job,
+      tailored: "problem" in tailored.data ? null : tailored.data,
+      tailorError: "problem" in tailored.data ? tailored.data.problem : null,
+    },
+    error: null,
+  };
 }

@@ -1,4 +1,5 @@
 import type { Fit } from "@/lib/job-fit";
+import type { CoverNote, TailoredResume } from "@/lib/job-tailor";
 
 /**
  * Job Hunt (/jobs): the shapes shared by the server, the API routes and the
@@ -62,6 +63,12 @@ export interface Application {
   status: JobStatus;
   appliedOn: string | null;
   notes: string | null;
+  /** Who you're dealing with; falls back to the recruiter LinkedIn shows. */
+  contact: string | null;
+  /** Overrides the post's hours a week (OnlineJobs.ph gives them, LinkedIn doesn't). */
+  hoursPerWeek: number | null;
+  /** The pay as offered or agreed, in the post's own words; overrides the post's salary. */
+  pay: string | null;
   history: StatusChange[];
   createdAt: string;
   updatedAt: string;
@@ -72,6 +79,9 @@ export interface ApplicationRow {
   status: JobStatus;
   applied_on: string | null;
   notes: string | null;
+  contact: string | null;
+  hours_per_week: number | string | null;
+  pay: string | null;
   history: StatusChange[] | null;
   created_at: string;
   updated_at: string;
@@ -82,10 +92,16 @@ export const rowToApplication = (r: ApplicationRow): Application => ({
   status: r.status,
   appliedOn: r.applied_on,
   notes: r.notes,
+  contact: r.contact,
+  // numeric comes back from PostgREST as a number, but a string is possible.
+  hoursPerWeek: r.hours_per_week === null || r.hours_per_week === undefined ? null : Number(r.hours_per_week),
+  pay: r.pay,
   history: Array.isArray(r.history) ? r.history : [],
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
+
+export const APPLICATION_COLUMNS = "job_id, status, applied_on, notes, contact, hours_per_week, pay, history, created_at, updated_at";
 
 /** A post as the list shows it: no description, which is only read when it's opened. */
 export interface JobListing {
@@ -103,12 +119,17 @@ export interface JobListing {
   skills: string[];
   niche: string | null;
   hidden: boolean;
+  /** The recruiter LinkedIn shows, once the post's page has been read. */
+  recruiterName: string | null;
+  /** Hours a week as the post states them (OnlineJobs.ph). */
+  hoursPerWeek: number | null;
   fit: Fit;
   application: Application | null;
 }
 
 export const LISTING_COLUMNS =
-  "id, source, url, title, company, company_logo, location, work_type, salary, posted_at, first_seen_at, skills, niche, hidden";
+  "id, source, url, title, company, company_logo, location, work_type, salary, posted_at, first_seen_at, skills, niche, hidden, " +
+  "recruiter_name:details->recruiter->>name, hours_per_week:details->>hoursPerWeek";
 
 export interface JobListingRow {
   id: string;
@@ -125,6 +146,8 @@ export interface JobListingRow {
   skills: string[] | null;
   niche: string | null;
   hidden: boolean;
+  recruiter_name: string | null;
+  hours_per_week: string | null;
 }
 
 export interface Recruiter {
@@ -175,6 +198,39 @@ export interface MarketStats {
   weeks: { week: string; source: JobSource; posts: number }[];
   total: number;
 }
+
+/** A post's KISS note and resume, as the panel and the check page show them. */
+export interface Tailored {
+  note: CoverNote;
+  resume: TailoredResume;
+  noteText: string;
+  resumeText: string;
+  importedAt: string;
+}
+
+/** A post read from a pasted link, without being added to the list. */
+export interface CheckedJob {
+  url: string;
+  source: JobSource;
+  /** Set when the post is already in the list (so tracking it needs no add). */
+  storedId: string | null;
+  title: string;
+  company: string | null;
+  companyLogo: string | null;
+  location: string | null;
+  workType: string | null;
+  salary: string | null;
+  skills: string[];
+  niche: string | null;
+  fit: Fit;
+  detail: JobDetail;
+  application: Application | null;
+}
+
+export type CheckResult =
+  /** The link couldn't be read (JobStreet, or a site we don't read): paste the post in. */
+  | { kind: "needs-text"; source: JobSource; url: string; reason: string }
+  | { kind: "checked"; job: CheckedJob; tailored: Tailored | null; tailorError: string | null };
 
 /** "3h ago", "2d ago", or a date past a fortnight. */
 export function timeAgo(iso: string | null, now = Date.now()): string {

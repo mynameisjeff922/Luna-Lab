@@ -6,7 +6,7 @@ import { ArrowLeft, BarChart3, Briefcase } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Application, JobBoard, JobListing, MarketStats, RefreshSummary } from "@/lib/jobs";
 import { JobList } from "@/components/jobs/job-list";
-import { JobsDashboard } from "@/components/jobs/jobs-dashboard";
+import { JobsDashboard, type DashboardView } from "@/components/jobs/jobs-dashboard";
 import { jobsApi, type ApiResult } from "@/components/jobs/jobs-client";
 
 type Tab = "jobs" | "dashboard";
@@ -25,6 +25,7 @@ export function JobHunt({
   initialStats,
   initialTab,
   initialJobId,
+  initialView,
   signedIn,
 }: {
   initial: JobBoard | null;
@@ -32,6 +33,8 @@ export function JobHunt({
   initialTab: Tab;
   /** `?job=` — the post to open, e.g. after signing in from its panel. */
   initialJobId: string | null;
+  /** `?view=market` — which of the dashboard's two views to open on. */
+  initialView: DashboardView;
   signedIn: boolean;
 }) {
   const [tab, setTab] = useState<Tab>(initialTab);
@@ -189,6 +192,7 @@ export function JobHunt({
         <JobsDashboard
           jobs={board.jobs}
           initialStats={initialStats}
+          initialView={initialView}
           onOpenJob={openJob}
           onApplication={setApplication}
           onReload={reload}
