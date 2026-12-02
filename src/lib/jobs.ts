@@ -1,5 +1,5 @@
 import type { Fit } from "@/lib/job-fit";
-import type { CoverNote, TailoredResume } from "@/lib/job-tailor";
+import type { CoverNote, TailoredResume, VideoScript } from "@/lib/job-tailor";
 
 /**
  * Job Hunt (/jobs): the shapes shared by the server, the API routes and the
@@ -205,6 +205,8 @@ export interface Tailored {
   resume: TailoredResume;
   noteText: string;
   resumeText: string;
+  script: VideoScript;
+  scriptText: string;
   importedAt: string;
 }
 

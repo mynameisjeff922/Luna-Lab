@@ -273,6 +273,155 @@ export function tailorNote(input: TailorInput, bank: CareerBank): CoverNote {
   return { paragraphs: ["Hi,", intro.join(" "), close.join(" ")], signOff: ["Cheers,", first] };
 }
 
+// --- Video introduction script ---------------------------------------------
+
+/**
+ * A 1–2 minute script to record as a video introduction: who you are, what
+ * you did most recently, three moments of relevant work, the tools you use,
+ * and an invitation to talk. Spoken, so it's written in first person and
+ * short sentences, with a heading over each part to pace the recording.
+ *
+ * The facts are the bank's own Variants, like the note's; the joining words
+ * are the only thing this adds. Only Advanced skills are called daily.
+ */
+export interface VideoScript {
+  sections: { label: string; text: string }[];
+  words: number;
+  /** At SPEAKING_WPM, rounded to the nearest 5 seconds. */
+  seconds: number;
+}
+
+/** A calm, clear speaking pace for a recorded intro. */
+const SPEAKING_WPM = 140;
+const MIN_WORDS = 150; // about a minute
+const MAX_WORDS = 280; // about two
+
+const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length;
+
+/** Written shorthand said the way it's spoken: "&" → "and", "300+" → "300-plus", brackets → a pause. */
+function spoken(text: string): string {
+  return text
+    .replace(/\s*\(([^)]*)\)/g, ", $1,")
+    .replace(/,\s*([,.;])/g, "$1")
+    .replace(/(\d)\+/g, "$1-plus")
+    .replace(/(\d)%/g, "$1 percent")
+    .replace(/\s&\s/g, " and ")
+    .replace(/\s{2,}/g, " ");
+}
+
+/** A skill named mid-sentence: "Data modeling" → "data modeling", but "Power BI" stays. */
+const skillInSentence = (label: string) => (/^(Data|Machine|Statistics|Graphic|Automation|Reporting|Dashboards)\b/.test(label) ? label.toLowerCase() : label);
+
+/** "remote, US hours" → "I work remotely on US hours." */
+function availabilityLine(availability: string | undefined): string | null {
+  if (!availability) return null;
+  const a = availability.toLowerCase();
+  const remote = /\bremote\b/.test(a);
+  const hours = availability.match(/\b([A-Z]{2,}) hours\b/)?.[0];
+  if (remote && hours) return `I work remotely on ${hours}.`;
+  if (remote) return "I work remotely.";
+  return `I work ${availability}.`;
+}
+
+export function tailorScript(input: TailorInput, bank: CareerBank): VideoScript {
+  const terms = jobTerms(input);
+  const wanted = wantedTags(input);
+  const profile = skillProfile(bank);
+  const patterns = pickVariantFor(input.niche, input.skills);
+
+  const first = bank.profile.name.split(/\s+/)[0] || bank.profile.name;
+  const headline = pickBy(bank.profile.headlines, (h) => h.useFor, patterns)?.headline ?? "";
+  const role = headline.split(/\s+[—/]\s+/)[0].trim();
+  const latest = bank.roles[0];
+
+  const intro = [
+    `Hi, I'm ${first}${role ? `, ${article(role)} ${role}` : ""}${bank.profile.location ? ` based in ${bank.profile.location}` : ""}.`,
+    availabilityLine(bank.profile.availability),
+    latest ? `Most recently I was ${article(latest.title)} ${latest.title} at ${latest.company}.` : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  // The most relevant work, spread across roles and projects where it can be.
+  const ranked = rankEntries(bank, wanted)
+    .filter((r) => r.score > 0)
+    .sort(byRelevance);
+  const picked: Ranked[] = [];
+  for (const r of ranked) {
+    if (picked.length >= 4) break;
+    const sameRole = picked.filter((p) => p.entry.role !== null && p.entry.role === r.entry.role).length;
+    if (sameRole < 2) picked.push(r);
+  }
+
+  // Told in order: the latest job first, older ones after, projects last.
+  const inOrder = (moments: Ranked[]) =>
+    [...moments].sort((a, b) => (a.entry.role ?? Infinity) - (b.entry.role ?? Infinity) || byRelevance(a, b));
+
+  const moment = (r: Ranked, i: number, all: Ranked[]) => {
+    const bullet = lowerFirst(noStop(rankVariants(r.entry, terms)[0]));
+    if (r.entry.role === null) {
+      const projectsBefore = all.slice(0, i).filter((p) => p.entry.role === null).length;
+      return projectsBefore ? `In another, I ${bullet}.` : `On the project side, I ${bullet}.`;
+    }
+    const company = bank.roles[r.entry.role]?.company;
+    const before = all.slice(0, i).some((p) => p.entry.role === r.entry.role);
+    return before ? `I also ${bullet}.` : `At ${company}, I ${bullet}.`;
+  };
+
+  const daily = terms
+    .filter((t) => t.kind === "tool" && termWeight(t, profile) >= 1)
+    .map((t) => skillInSentence(t.label))
+    .slice(0, 4);
+  const comfortable = terms
+    .filter((t) => t.kind === "tool" && termWeight(t, profile) >= 0.75 && termWeight(t, profile) < 1)
+    .map((t) => skillInSentence(t.label))
+    .slice(0, 3);
+  const skills = [
+    daily.length ? `The tools I use every day are ${listOf(daily)}.` : null,
+    comfortable.length ? `I'm also comfortable with ${listOf(comfortable)}.` : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const title = cleanTitle(input.title);
+  const company = input.company?.trim();
+  const close = [
+    `That's the kind of work I'd love to bring to this ${title} role${company ? ` at ${company}` : ""}.`,
+    "Thanks for watching, and I'd be happy to have a chat with you at your most convenient time.",
+  ].join(" ");
+
+  const build = (moments: Ranked[]) => {
+    const sections = [
+      { label: "Intro", text: intro },
+      { label: "Relevant experience", text: inOrder(moments).map((r, i, all) => moment(r, i, all)).join(" ") },
+      ...(skills ? [{ label: "Skills", text: skills }] : []),
+      { label: "Close", text: close },
+    ]
+      .filter((s) => s.text)
+      .map((s) => ({ ...s, text: spoken(s.text) }));
+    return { sections, words: sections.reduce((n, s) => n + wordCount(s.text), 0) };
+  };
+
+  // Three moments to start; a fourth if it runs short, fewer if it runs long.
+  let script = build(picked.slice(0, 3));
+  if (script.words < MIN_WORDS && picked.length > 3) script = build(picked.slice(0, 4));
+  for (let n = 2; script.words > MAX_WORDS && n >= 1; n--) script = build(picked.slice(0, n));
+
+  const seconds = Math.round(((script.words / SPEAKING_WPM) * 60) / 5) * 5;
+  return { ...script, seconds };
+}
+
+/** "1 min 20 s". */
+export function formatDuration(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return m ? `${m} min${s ? ` ${s} s` : ""}` : `${s} s`;
+}
+
+export function scriptText(script: VideoScript): string {
+  return script.sections.map((s) => `[${s.label}]\n${s.text}`).join("\n\n");
+}
+
 // --- Plain text, for the Copy buttons --------------------------------------
 
 export function noteText(note: CoverNote): string {

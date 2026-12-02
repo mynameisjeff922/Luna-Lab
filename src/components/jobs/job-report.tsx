@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Copy, FileDown, UserRound } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Fit } from "@/lib/job-fit";
-import type { CoverNote, TailoredResume } from "@/lib/job-tailor";
+import { formatDuration, type CoverNote, type TailoredResume, type VideoScript } from "@/lib/job-tailor";
 import { SOURCE_META, type Application, type JobDetail, type JobSource, type Tailored } from "@/lib/jobs";
 import { FitBadge, SkillChips } from "@/components/jobs/job-bits";
 import { saveApplication, type ApplicationHandlers } from "@/components/jobs/jobs-client";
@@ -322,6 +322,14 @@ export function TailoredSections({
           tailored && <PdfButton resume={tailored.resume} fileName={resumeFileName(tailored.resume, company, title)} />,
         )}
       </Collapsible>
+      <Collapsible
+        title="Video intro script"
+        hint={tailored ? `About ${formatDuration(tailored.script.seconds)} to read aloud · ${tailored.script.words} words` : "A 1–2 minute introduction to record"}
+        onOpen={onOpen}
+        defaultOpen={defaultOpen}
+      >
+        {body(tailored?.scriptText, tailored && <ScriptView script={tailored.script} />)}
+      </Collapsible>
     </>
   );
 }
@@ -372,6 +380,23 @@ function NoteView({ note }: { note: CoverNote }) {
         <p key={p}>{p}</p>
       ))}
       <p className="whitespace-pre-line">{note.signOff.join("\n")}</p>
+    </div>
+  );
+}
+
+/** Read at an easy pace: a heading per part, so the recording can breathe between them. */
+function ScriptView({ script }: { script: VideoScript }) {
+  return (
+    <div className="space-y-3">
+      {script.sections.map((s) => (
+        <div key={s.label}>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{s.label}</p>
+          <p className="mt-0.5 text-[15px] leading-relaxed text-[var(--text-primary)]">{s.text}</p>
+        </div>
+      ))}
+      <p className="text-[11px] text-[var(--text-muted)]">
+        Timed at 140 words a minute. The facts are lines from your career bank; say them in your own words if that feels more natural.
+      </p>
     </div>
   );
 }
