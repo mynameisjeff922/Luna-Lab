@@ -306,7 +306,16 @@ export function TailoredSections({
   return (
     <>
       <Collapsible title="Short KISS CV" hint="A few lines to send with your application" onOpen={onOpen} defaultOpen={defaultOpen}>
-        {body(tailored?.noteText, tailored && <NoteView note={tailored.note} />)}
+        {body(
+          tailored?.noteText,
+          tailored && (
+            <>
+              {/* Older cached answers may predate subjects. */}
+              {tailored.subjects?.length ? <SubjectLines subjects={tailored.subjects} /> : null}
+              <NoteView note={tailored.note} />
+            </>
+          ),
+        )}
       </Collapsible>
       <Collapsible title="Suggested resume" hint="Full, ordered for this post" onOpen={onOpen} defaultOpen={defaultOpen}>
         {body(
@@ -370,6 +379,39 @@ function PdfButton({ resume, fileName }: { resume: TailoredResume; fileName: str
       <FileDown size={13} />
       {busy ? "Making PDF…" : "Download PDF"}
     </button>
+  );
+}
+
+const SUBJECT_STYLES = ["Clear", "Proof", "Personal"];
+
+/** Three subject lines; each is a button that copies itself. */
+function SubjectLines({ subjects }: { subjects: string[] }) {
+  const [copied, setCopied] = useState<number | null>(null);
+  return (
+    <div className="mb-3">
+      <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Subject line · tap one to copy</p>
+      <ul className="space-y-1.5">
+        {subjects.map((s, i) => (
+          <li key={s}>
+            <button
+              onClick={async () => {
+                await navigator.clipboard.writeText(s);
+                setCopied(i);
+                setTimeout(() => setCopied((c) => (c === i ? null : c)), 1500);
+              }}
+              aria-label={`Copy subject line: ${s}`}
+              className="flex w-full items-start gap-2 rounded-lg border border-[var(--border-hairline-strong)] bg-white px-2.5 py-2 text-left text-sm text-[var(--text-primary)] transition-colors hover:border-[#5b95e0] hover:bg-[#f4f8fe]"
+            >
+              <span className="mt-0.5 w-14 shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                {SUBJECT_STYLES[i] ?? ""}
+              </span>
+              <span className="min-w-0 flex-1 font-medium">{s}</span>
+              <span className="mt-0.5 shrink-0 text-[var(--text-muted)]">{copied === i ? <Check size={14} /> : <Copy size={14} />}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

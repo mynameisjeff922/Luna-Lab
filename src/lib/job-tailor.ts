@@ -273,6 +273,89 @@ export function tailorNote(input: TailorInput, bank: CareerBank): CoverNote {
   return { paragraphs: ["Hi,", intro.join(" "), close.join(" ")], signOff: ["Cheers,", first] };
 }
 
+// --- Subject lines ----------------------------------------------------------
+
+/** Past this a subject line is cut off in most inboxes. */
+const SUBJECT_MAX = 78;
+
+/** "8-page retail sales report …; stands in for … (PBIP planned)" → "8-page retail sales report …". */
+const shortSummary = (s: string) =>
+  s
+    .split(";")[0]
+    .replace(/\s*\([^)]*\)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** "a, b, c" → ["a, b, c", "a, b", "a"]: the same fact, a clause shorter each time. */
+function clauses(s: string): string[] {
+  const parts = s.split(/,\s+/);
+  return parts.map((_, i) => parts.slice(0, parts.length - i).join(", "));
+}
+
+/**
+ * Three subject lines for the application message, each a different way in:
+ *  - Clear: the role and the post's tools you're strongest in.
+ *  - Proof: a number from your most relevant work — the bank index's own
+ *    one-line summary of that entry, so nothing is invented.
+ *  - Personal: your name and headline, addressed to the role.
+ * Each takes its fullest version that fits in SUBJECT_MAX, trying a shorter
+ * form of the title ("Power BI Report Writer & Developer" → "Power BI Report
+ * Writer") and a clause less of detail before giving anything up entirely.
+ */
+export function tailorSubjects(input: TailorInput, bank: CareerBank): string[] {
+  const terms = jobTerms(input);
+  const wanted = wantedTags(input);
+  const profile = skillProfile(bank);
+  const patterns = pickVariantFor(input.niche, input.skills);
+
+  const first = bank.profile.name.split(/\s+/)[0] || bank.profile.name;
+  const headline = pickBy(bank.profile.headlines, (h) => h.useFor, patterns)?.headline ?? "";
+  const role = headline.split(/\s+[—/]\s+/)[0].trim();
+  // A long headline ("Google Sheets & Excel Automation Specialist") also gets
+  // its last two words ("Automation Specialist") to fall back on.
+  const words = role.split(/\s+/);
+  const roles = role.length > 25 && words.length > 2 ? [role, words.slice(-2).join(" ")] : [role];
+  const full = cleanTitle(input.title);
+  const short = full.split(/\s*(?:,|&|\band\b)\s*/)[0].trim();
+  const titles = short && short !== full ? [full, short] : [full];
+  const company = input.company?.trim();
+  const fit = (options: string[]) => {
+    const real = options.filter(Boolean);
+    return real.find((o) => o.length <= SUBJECT_MAX) ?? real[real.length - 1];
+  };
+
+  const strongest = terms.filter((t) => t.kind === "tool" && termWeight(t, profile) >= 1).map((t) => t.label);
+  /** Every role form against every title form, fullest first. */
+  const each = (make: (r: string, t: string) => string) => roles.flatMap((r) => titles.map((t) => make(r, t)));
+  const clear = fit([
+    ...(strongest.length >= 2 ? each((r, t) => `Application: ${t} – ${r} (${strongest[0]}, ${strongest[1]})`) : []),
+    ...(strongest.length ? each((r, t) => `Application: ${t} – ${r} (${strongest[0]})`) : []),
+    ...each((r, t) => `Application: ${t} – ${r}`),
+    ...titles.map((t) => `Application: ${t}`),
+  ]);
+
+  // The most relevant entry whose summary carries a number: work before projects.
+  const ranked = rankEntries(bank, wanted)
+    .filter((r) => r.score > 0)
+    .sort((a, b) => Number(a.entry.role === null) - Number(b.entry.role === null) || byRelevance(a, b));
+  const proofEntry = ranked.find((r) => /\d/.test(r.entry.summary)) ?? ranked[0];
+  const proofs = proofEntry ? clauses(shortSummary(proofEntry.entry.summary)) : [];
+  const proof = fit([
+    ...proofs.flatMap((p) => titles.map((t) => `${t}: ${p}`)),
+    ...proofs.flatMap((p) => roles.map((r) => `${r}: ${p}`)),
+    ...each((r, t) => `${r} for your ${t} role`),
+  ]);
+
+  const personal = fit([
+    ...(company ? each((r, t) => `${first}, ${r} – ready to help ${company} as ${article(t)} ${t}`) : []),
+    ...each((r, t) => `${first}, ${r} – ready for your ${t} role`),
+    ...each((r, t) => `${first} – ${r} for ${t}`),
+    `${first} – ${short || full}`,
+  ]);
+
+  return [clear, proof, personal];
+}
+
 // --- Video introduction script ---------------------------------------------
 
 /**

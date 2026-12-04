@@ -4,7 +4,7 @@ import type { CareerBank } from "@/lib/career-bank";
 import { scoreFit, skillProfile, type SkillProfile } from "@/lib/job-fit";
 import { classifyNiche, extractSkills, TERM_BY_LABEL } from "@/lib/job-terms";
 import { readPost, searchLinkedIn, searchOnlineJobs, SiteError, type ScrapedDetail, type ScrapedJob } from "@/lib/job-sources";
-import { noteText, resumeText, scriptText, tailorNote, tailorResume, tailorScript, type TailorInput } from "@/lib/job-tailor";
+import { noteText, resumeText, scriptText, tailorNote, tailorResume, tailorScript, tailorSubjects, type TailorInput } from "@/lib/job-tailor";
 import {
   APPLICATION_COLUMNS,
   LISTING_COLUMNS,
@@ -506,6 +506,7 @@ export async function tailorFor(input: TailorInput): Promise<ReadResult<Tailored
       noteText: noteText(note),
       resumeText: resumeText(resume),
       scriptText: scriptText(script),
+      subjects: tailorSubjects(input, bank.data),
       importedAt: bank.data.importedAt,
     },
     error: null,
