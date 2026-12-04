@@ -60,6 +60,8 @@ export interface BankProfile {
   email: string;
   phone: string;
   location: string;
+  /** How you work, from the brackets after the location: "remote, US hours". Optional, since banks imported earlier lack it. */
+  availability?: string;
   links: { label: string; url: string }[];
   headlines: { useFor: string; headline: string }[];
   summaries: { heading: string; text: string }[];
@@ -248,6 +250,7 @@ function parseProfile(markdown: string): BankProfile {
     email: field("Email"),
     phone: field("Phone"),
     location: field("Location").replace(/\s*\(.*\)\s*$/, ""),
+    availability: field("Location").match(/\(([^)]*)\)\s*$/)?.[1]?.trim() ?? "",
     links,
     headlines,
     summaries,
