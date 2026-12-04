@@ -207,6 +207,8 @@ export interface Tailored {
   resumeText: string;
   script: VideoScript;
   scriptText: string;
+  /** Three subject lines for the application message: clear, proof-led, personal. */
+  subjects: string[];
   importedAt: string;
 }
 
