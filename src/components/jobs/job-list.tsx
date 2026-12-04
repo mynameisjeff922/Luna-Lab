@@ -11,7 +11,6 @@ import { CheckLinkDialog } from "@/components/jobs/check-link-dialog";
 import type { ApiResult } from "@/components/jobs/jobs-client";
 
 type View = "foryou" | "all" | "tracked" | "hidden";
-type Sort = "fit" | "newest";
 
 const VIEWS: { key: View; label: string }[] = [
   { key: "foryou", label: "For you" },
@@ -23,6 +22,7 @@ const VIEWS: { key: View; label: string }[] = [
 /** Rows drawn at first; "Show more" adds this many again. */
 const PAGE = 60;
 
+/** Newest first, always: when it was posted, else when it was first collected. */
 const sortTime = (j: JobListing) => new Date(j.postedAt ?? j.firstSeenAt).getTime();
 
 export function JobList({
@@ -49,7 +49,6 @@ export function JobList({
   signedIn: boolean;
 }) {
   const [view, setView] = useState<View>("foryou");
-  const [sort, setSort] = useState<Sort>("fit");
   const [query, setQuery] = useState("");
   const [sources, setSources] = useState<JobSource[]>([]);
   const [shown, setShown] = useState(PAGE);
@@ -81,10 +80,8 @@ export function JobList({
       if (q && !`${j.title} ${j.company ?? ""} ${j.skills.join(" ")}`.toLowerCase().includes(q)) return false;
       return true;
     });
-    return rows.sort((a, b) =>
-      sort === "fit" ? b.fit.score - a.fit.score || sortTime(b) - sortTime(a) : sortTime(b) - sortTime(a),
-    );
-  }, [board.jobs, view, sources, deferredQuery, sort]);
+    return rows.sort((a, b) => sortTime(b) - sortTime(a));
+  }, [board.jobs, view, sources, deferredQuery]);
 
   const selected = board.jobs.find((j) => j.id === selectedId) ?? null;
   const last = board.lastRefresh;
@@ -172,15 +169,6 @@ export function JobList({
                 {SOURCE_META[s].label}
               </button>
             ))}
-          <select
-            aria-label="Sort jobs"
-            value={sort}
-            onChange={(e) => setSort(e.target.value as Sort)}
-            className="rounded-lg border border-[var(--border-hairline-strong)] bg-white px-2 py-1.5 text-sm"
-          >
-            <option value="fit">Best fit</option>
-            <option value="newest">Newest</option>
-          </select>
         </div>
 
         <p className="mt-2 text-xs text-[var(--text-muted)]">
