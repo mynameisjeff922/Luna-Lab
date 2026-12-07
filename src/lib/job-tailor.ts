@@ -316,8 +316,11 @@ export function tailorSubjects(input: TailorInput, bank: CareerBank): string[] {
   const words = role.split(/\s+/);
   const roles = role.length > 25 && words.length > 2 ? [role, words.slice(-2).join(" ")] : [role];
   const full = cleanTitle(input.title);
+  // The part before a comma or "&" — but only if it still names a role:
+  // "Power BI Report Writer & Developer" → "Power BI Report Writer" is fine,
+  // "Excel & Google Sheets Specialist" → "Excel" is not.
   const short = full.split(/\s*(?:,|&|\band\b)\s*/)[0].trim();
-  const titles = short && short !== full ? [full, short] : [full];
+  const titles = short && short !== full && ROLE_WORD.test(short) ? [full, short] : [full];
   const company = input.company?.trim();
   const fit = (options: string[]) => {
     const real = options.filter(Boolean);
@@ -341,7 +344,8 @@ export function tailorSubjects(input: TailorInput, bank: CareerBank): string[] {
   const proofEntry = ranked.find((r) => /\d/.test(r.entry.summary)) ?? ranked[0];
   const proofs = proofEntry ? clauses(shortSummary(proofEntry.entry.summary)) : [];
   const proof = fit([
-    ...proofs.flatMap((p) => titles.map((t) => `${t}: ${p}`)),
+    // The whole title with less proof before a shorter title with more.
+    ...titles.flatMap((t) => proofs.map((p) => `${t}: ${p}`)),
     ...proofs.flatMap((p) => roles.map((r) => `${r}: ${p}`)),
     ...each((r, t) => `${r} for your ${t} role`),
   ]);
