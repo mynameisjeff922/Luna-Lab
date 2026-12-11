@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE, isValidSession } from "@/lib/session";
+import { SESSION_COOKIE, isValidCronAuth, isValidSession } from "@/lib/session";
 
 // Node runtime (not Edge) so session.ts can use Node's `crypto` module directly.
 export const runtime = "nodejs";
@@ -13,6 +13,12 @@ const UNPROTECTED_WRITE_PATHS = new Set(["/api/auth/login", "/api/auth/logout"])
  * under /api/* requires the signed session cookie set by /api/auth/login.
  */
 export function middleware(req: NextRequest) {
+  // Scheduled jobs answer to the cron secret, whatever the method, so no
+  // route under /api/cron can run on an open URL.
+  if (req.nextUrl.pathname.startsWith("/api/cron/")) {
+    if (isValidCronAuth(req.headers.get("authorization"))) return NextResponse.next();
+    return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
   if (req.method === "GET" || req.method === "HEAD") return NextResponse.next();
   if (UNPROTECTED_WRITE_PATHS.has(req.nextUrl.pathname)) return NextResponse.next();
 

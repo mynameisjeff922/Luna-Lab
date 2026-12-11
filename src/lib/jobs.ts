@@ -183,11 +183,17 @@ export interface RefreshSummary {
   added: number;
   detailsRead: number;
   errors: string[];
+  /** Telegram alerts sent at the end of this refresh (src/lib/job-alerts.ts). */
+  alerted?: number;
+  /** Why alerts couldn't all go; they're tried again next run. */
+  alertError?: string;
 }
 
 export interface JobBoard {
   jobs: JobListing[];
   lastRefresh: RefreshSummary | null;
+  /** The 30-minute OnlineJobs.ph check (POST /api/cron/jobs). */
+  lastCheck: RefreshSummary | null;
   /** False until scripts/import-career-bank.mjs has run; every fit is then 0. */
   hasCareerBank: boolean;
 }

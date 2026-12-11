@@ -1,5 +1,7 @@
 import "server-only";
 import { getSupabase, selectAll, type ReadResult } from "@/lib/supabase";
+import { sendJobAlerts } from "@/lib/job-alerts";
+import { logError } from "@/lib/log";
 import type { CareerBank } from "@/lib/career-bank";
 import { scoreFit, skillProfile, type SkillProfile } from "@/lib/job-fit";
 import { classifyNiche, extractSkills, TERM_BY_LABEL } from "@/lib/job-terms";
@@ -32,6 +34,8 @@ import {
 
 export const CAREER_BANK_KEY = "career-bank";
 const REFRESH_KEY = "jobs-refresh";
+/** The 30-minute OnlineJobs.ph check keeps its own, so the page's 6-hourly refresh (and LinkedIn with it) still runs. */
+const CHECK_KEY = "jobs-refresh:onlinejobs";
 
 /** The list shows posts first seen in this window, plus every post with an application. */
 const LIST_WINDOW_DAYS = 45;
@@ -100,7 +104,7 @@ export async function readJobBoard(): Promise<ReadResult<JobBoard>> {
   const supabase = getSupabase();
   const since = new Date(Date.now() - LIST_WINDOW_DAYS * 86_400_000).toISOString();
 
-  const [posts, apps, bank, refresh] = await Promise.all([
+  const [posts, apps, bank, refresh, check] = await Promise.all([
     selectAll<JobListingRow>((from, to) =>
       supabase
         .from("job_posts")
@@ -120,11 +124,13 @@ export async function readJobBoard(): Promise<ReadResult<JobBoard>> {
     ),
     readCareerBank(),
     readSetting<RefreshSummary>(REFRESH_KEY),
+    readSetting<RefreshSummary>(CHECK_KEY),
   ]);
   if (posts.error) return { data: null, error: posts.error };
   if (apps.error) return { data: null, error: apps.error };
   if (bank.error) return { data: null, error: bank.error };
   if (refresh.error) return { data: null, error: refresh.error };
+  if (check.error) return { data: null, error: check.error };
 
   // Applications to posts older than the window still belong on the board.
   const have = new Set(posts.data.map((p) => p.id));
@@ -146,7 +152,7 @@ export async function readJobBoard(): Promise<ReadResult<JobBoard>> {
     application: byJob.get(row.id) ?? null,
   }));
 
-  return { data: { jobs, lastRefresh: refresh.data, hasCareerBank: Boolean(bank.data) }, error: null };
+  return { data: { jobs, lastRefresh: refresh.data, lastCheck: check.data, hasCareerBank: Boolean(bank.data) }, error: null };
 }
 
 // --- A post's full text ----------------------------------------------------
@@ -263,10 +269,23 @@ const SEARCHERS: { source: JobSource; label: string; search: (q: string) => Prom
  * description) is lost. The two sites are worked in parallel, each one
  * request at a time.
  */
-export async function refreshJobs({ force = false } = {}): Promise<ReadResult<RefreshSummary & { skipped?: boolean }>> {
+export async function refreshJobs({
+  force = false,
+  sites,
+  appUrl,
+}: {
+  force?: boolean;
+  /** Only these sites; all of them when left out. The 30-minute check passes ["onlinejobs"]. */
+  sites?: JobSource[];
+  /** The app's own address, for the "Open in Job Hunt" link in alerts. */
+  appUrl?: string;
+} = {}): Promise<ReadResult<RefreshSummary & { skipped?: boolean }>> {
   const supabase = getSupabase();
+  const searchers = sites ? SEARCHERS.filter((s) => sites.includes(s.source)) : SEARCHERS;
+  // One summary per set of sites; ["onlinejobs"] lands on CHECK_KEY.
+  const key = sites ? `${REFRESH_KEY}:${[...sites].sort().join(",")}` : REFRESH_KEY;
 
-  const last = await readSetting<RefreshSummary>(REFRESH_KEY);
+  const last = await readSetting<RefreshSummary>(key);
   if (last.error) return { data: null, error: last.error };
   if (!force && last.data && Date.now() - new Date(last.data.at).getTime() < MIN_REFRESH_GAP_MS) {
     return { data: { ...last.data, skipped: true }, error: null };
@@ -278,7 +297,7 @@ export async function refreshJobs({ force = false } = {}): Promise<ReadResult<Re
   };
 
   const perSite = await Promise.all(
-    SEARCHERS.map((s) => politely(SEARCH_QUERIES, (q) => s.search(q), (q, m) => note(`${s.label} “${q}”: ${m}`))),
+    searchers.map((s) => politely(SEARCH_QUERIES, (q) => s.search(q), (q, m) => note(`${s.label} “${q}”: ${m}`))),
   );
 
   // OnlineJobs.ph search isn't sorted by date, so it turns up posts from months back.
@@ -342,7 +361,7 @@ export async function refreshJobs({ force = false } = {}): Promise<ReadResult<Re
   // The rest are read when opened.
   let detailsRead = 0;
   await Promise.all(
-    SEARCHERS.map(async (s) => {
+    searchers.map(async (s) => {
       const toRead = fresh.filter((f) => f.job.source === s.source).slice(0, DETAIL_BUDGET_PER_SITE);
       const reads = await politely(toRead, (f) => readPost(f.job.source, f.job.url), (f, m) => note(`${s.label} post ${f.job.url}: ${m}`));
       reads.forEach((detail, i) => {
@@ -366,8 +385,20 @@ export async function refreshJobs({ force = false } = {}): Promise<ReadResult<Re
   const prune = await supabase.rpc("prune_job_posts");
   if (prune.error) errors.push(`Prune: ${prune.error.message}`);
 
-  const summary: RefreshSummary = { at: now, found: found.size, added: fresh.length, detailsRead, errors };
-  const saved = await writeSetting(REFRESH_KEY, summary);
+  // Last, once the new posts are stored and their full pages read.
+  const alerts = await sendJobAlerts(profile, appUrl);
+  if (alerts.error) logError("job alerts", alerts.error);
+
+  const summary: RefreshSummary = {
+    at: now,
+    found: found.size,
+    added: fresh.length,
+    detailsRead,
+    errors,
+    alerted: alerts.sent,
+    ...(alerts.error ? { alertError: alerts.error } : {}),
+  };
+  const saved = await writeSetting(key, summary);
   if (saved.error) return { data: null, error: saved.error };
   return { data: summary, error: null };
 }

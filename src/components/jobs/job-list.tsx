@@ -176,6 +176,7 @@ export function JobList({
           {list.length} {list.length === 1 ? "post" : "posts"}
           {view === "foryou" && ` with a fit of ${FIT_THRESHOLD}+`}
           {last && ` · refreshed ${timeAgo(last.at)}`}
+          {board.lastCheck && ` · OnlineJobs.ph checked ${timeAgo(board.lastCheck.at)}`}
           {last && last.errors.length > 0 && ` · ${last.errors.length} search${last.errors.length === 1 ? "" : "es"} failed`}
           {!signedIn && " · sign in to refresh and track"}
         </p>
