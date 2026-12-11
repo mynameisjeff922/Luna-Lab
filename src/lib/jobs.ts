@@ -6,12 +6,13 @@ import type { CoverNote, TailoredResume, VideoScript } from "@/lib/job-tailor";
  * page. Client-safe — no server imports.
  */
 
-export type JobSource = "onlinejobs" | "linkedin" | "jobstreet" | "other";
+export type JobSource = "onlinejobs" | "linkedin" | "jobstreet" | "upwork" | "other";
 
 export const SOURCE_META: Record<JobSource, { label: string; short: string; color: string }> = {
   onlinejobs: { label: "OnlineJobs.ph", short: "OLJ", color: "#1f6feb" },
   linkedin: { label: "LinkedIn", short: "LinkedIn", color: "#0a66c2" },
   jobstreet: { label: "JobStreet", short: "JobStreet", color: "#e60278" },
+  upwork: { label: "Upwork", short: "Upwork", color: "#14a800" },
   other: { label: "Other", short: "Other", color: "#667085" },
 };
 
@@ -232,7 +233,7 @@ export interface CheckedJob {
 }
 
 export type CheckResult =
-  /** The link couldn't be read (JobStreet, or a site we don't read): paste the post in. */
+  /** The link couldn't be read (JobStreet, Upwork, or a site we don't read): paste the post in. */
   | { kind: "needs-text"; source: JobSource; url: string; reason: string }
   | { kind: "checked"; job: CheckedJob; tailored: Tailored | null; tailorError: string | null };
 

@@ -60,6 +60,17 @@ export async function readCareerBank(): Promise<ReadResult<CareerBank | null>> {
   return readSetting<CareerBank>(CAREER_BANK_KEY);
 }
 
+/** The resume builder's ticks (`BuilderPicks`). Read only with a session, like the bank. */
+export const RESUME_BUILDER_KEY = "resume-builder";
+
+export async function readResumeBuilder(): Promise<ReadResult<unknown>> {
+  return readSetting<unknown>(RESUME_BUILDER_KEY);
+}
+
+export async function writeResumeBuilder(picks: unknown) {
+  return writeSetting(RESUME_BUILDER_KEY, picks);
+}
+
 const EMPTY_PROFILE: SkillProfile = { tagLevel: new Map(), skillNames: [] };
 
 function toListing(row: JobListingRow, profile: SkillProfile): Omit<JobListing, "application"> {
@@ -382,10 +393,24 @@ function sourceOf(url: URL): { source: JobSource; externalId: string } {
     if (id) return { source: "linkedin", externalId: id };
   }
   if (/jobstreet\.com/.test(host) && digits) return { source: "jobstreet", externalId: digits };
+  if (/upwork\.com$/.test(host)) {
+    // A job's id is its "~01…" ciphertext, the same in /jobs/~01…,
+    // /freelance-jobs/apply/Title_~01…/ and /nx/proposals/job/~01…/apply/.
+    const cipher = url.pathname.match(/~(0[0-9a-z]{8,})/i)?.[1];
+    if (cipher) return { source: "upwork", externalId: cipher.toLowerCase() };
+    if (digits) return { source: "upwork", externalId: digits };
+  }
   // Anything else is keyed by its address.
   let hash = 0;
   for (const ch of url.href) hash = (hash * 31 + ch.charCodeAt(0)) | 0;
   return { source: "other", externalId: (hash >>> 0).toString(36) };
+}
+
+/** The one address a post is kept under, whichever of the site's links was pasted. */
+function canonicalUrl(source: JobSource, externalId: string, url: URL): string {
+  if (source === "linkedin") return `https://www.linkedin.com/jobs/view/${externalId}`;
+  if (source === "upwork" && externalId.startsWith("0")) return `https://www.upwork.com/jobs/~${externalId}`;
+  return url.href;
 }
 
 /** A link or title the user has to fix comes back as `problem`, not as an error. */
@@ -402,7 +427,7 @@ export async function addManualJob(
   }
   const { source, externalId } = sourceOf(url);
   const id = `${source}:${externalId}`;
-  const href = source === "linkedin" ? `https://www.linkedin.com/jobs/view/${externalId}` : url.href;
+  const href = canonicalUrl(source, externalId, url);
 
   const { data: found, error: findError } = await supabase.from("job_posts").select("id, hidden").eq("id", id).maybeSingle();
   if (findError) return { data: null, error: findError };
@@ -431,7 +456,7 @@ export async function addManualJob(
     url: href,
     title,
     company: input.company?.trim() || scraped?.company || null,
-    location: input.location?.trim() || null,
+    location: input.location?.trim() || (source === "upwork" ? "Remote" : null),
     work_type: input.workType?.trim() || scraped?.workType || null,
     salary: input.salary?.trim() || scraped?.salary || null,
     posted_at: null,
@@ -540,7 +565,7 @@ export async function checkLink(input: CheckInput): Promise<ReadResult<CheckResu
   }
   const { source, externalId } = sourceOf(url);
   const id = `${source}:${externalId}`;
-  const href = source === "linkedin" ? `https://www.linkedin.com/jobs/view/${externalId}` : url.href;
+  const href = canonicalUrl(source, externalId, url);
   const supabase = getSupabase();
 
   const [stored, app, bank] = await Promise.all([
@@ -583,7 +608,9 @@ export async function checkLink(input: CheckInput): Promise<ReadResult<CheckResu
           ? `${site ?? "The site"} couldn't be read just now (${readError}). Paste the post instead.`
           : site
             ? "That post couldn't be read. Paste it instead."
-            : `${source === "jobstreet" ? "JobStreet" : "This site"} can't be read automatically. Paste the post's title and description.`,
+            : source === "upwork"
+              ? "Upwork posts can't be read automatically (they sit behind a sign-in). Paste the post's title and description from Upwork."
+              : `${source === "jobstreet" ? "JobStreet" : "This site"} can't be read automatically. Paste the post's title and description.`,
       },
       error: null,
     };
@@ -601,7 +628,7 @@ export async function checkLink(input: CheckInput): Promise<ReadResult<CheckResu
     title,
     company,
     companyLogo: s?.company_logo ?? scraped?.companyLogo ?? null,
-    location: s?.location ?? (source === "onlinejobs" ? "Remote" : null),
+    location: s?.location ?? (source === "onlinejobs" || source === "upwork" ? "Remote" : null),
     workType: s?.work_type ?? scraped?.workType ?? null,
     salary: input.salary?.trim() || s?.salary || scraped?.salary || null,
     skills,

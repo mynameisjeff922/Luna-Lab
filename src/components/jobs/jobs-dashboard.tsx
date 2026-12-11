@@ -20,11 +20,12 @@ import { FitBadge, SourceChip, StatusSelect } from "@/components/jobs/job-bits";
 import { DEFAULT_HOURS_PER_WEEK, formatRange, parsePay, ratesFor } from "@/lib/pay";
 import { jobsApi, saveApplication, unsaveApplication, type ApiResult } from "@/components/jobs/jobs-client";
 
-/** Fixed categorical order (validated: series 1, 2, 3, 5). Colour follows the source, never its rank. */
+/** Fixed categorical order (series 1, 2, 3, 6, 5). Colour follows the source, never its rank. */
 const SOURCE_SERIES: Record<JobSource, string> = {
   onlinejobs: "var(--series-1)",
   linkedin: "var(--series-2)",
   jobstreet: "var(--series-3)",
+  upwork: "var(--series-6)",
   other: "var(--series-5)",
 };
 const HAVE_COLOR = "var(--series-1)";
@@ -617,7 +618,7 @@ const MarketCharts = memo(function MarketCharts({ stats }: { stats: MarketStats 
   );
 });
 
-const JOB_SOURCE_ORDER: JobSource[] = ["onlinejobs", "linkedin", "jobstreet", "other"];
+const JOB_SOURCE_ORDER: JobSource[] = ["onlinejobs", "linkedin", "jobstreet", "upwork", "other"];
 
 function Legend({ items }: { items: { color: string; label: string }[] }) {
   return (

@@ -1,15 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, BarChart3, Briefcase } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, BarChart3, Briefcase, FilePen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Application, JobBoard, JobListing, MarketStats, RefreshSummary } from "@/lib/jobs";
 import { JobList } from "@/components/jobs/job-list";
 import { JobsDashboard, type DashboardView } from "@/components/jobs/jobs-dashboard";
 import { jobsApi, type ApiResult } from "@/components/jobs/jobs-client";
+import { CheckJob } from "@/components/jobs/check-job";
+import { ResumeBuilder } from "@/components/jobs/resume-builder";
 
-type Tab = "jobs" | "dashboard";
+export type Tab = "jobs" | "dashboard" | "builder";
 
 /** A refresh runs by itself when the page opens and the last one is older than this. */
 const AUTO_REFRESH_MS = 6 * 60 * 60_000;
@@ -26,8 +28,11 @@ export function JobHunt({
   initialTab,
   initialJobId,
   initialView,
+  initialCheck,
   signedIn,
 }: {
+  /** `?check=` — the Check a link pop-up is open, on this link ("" for none yet). */
+  initialCheck: string | null;
   initial: JobBoard | null;
   initialStats: MarketStats | null;
   initialTab: Tab;
@@ -43,6 +48,9 @@ export function JobHunt({
   const [error, setError] = useState<string | null>(null);
   const [needsAuth, setNeedsAuth] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [checkUrl, setCheckUrl] = useState<string | null>(initialCheck);
+  /** Bumped on every opening, so the pop-up starts fresh each time. */
+  const [checkKey, setCheckKey] = useState(0);
 
   const report = useCallback((res: ApiResult<unknown>) => {
     if (res.ok) return;
@@ -84,6 +92,48 @@ export function JobHunt({
     // Once, on open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Check a link is a pop-up with a history entry of its own, so the phone's
+  // Back button closes it instead of leaving Job Hunt.
+  const openCheck = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("check", "");
+    window.history.pushState({ ...window.history.state, jobsCheck: true }, "", url);
+    setCheckKey((k) => k + 1);
+    setCheckUrl("");
+  };
+
+  const closeCheck = useCallback(() => {
+    if (window.history.state?.jobsCheck) {
+      window.history.back(); // popstate below closes it
+      return;
+    }
+    // Opened straight from a link (e.g. after signing in): no entry to go back to.
+    const url = new URL(window.location.href);
+    url.searchParams.delete("check");
+    window.history.replaceState(window.history.state, "", url);
+    setCheckUrl(null);
+    void reload(); // a post tracked in there belongs in the list now
+  }, [reload]);
+
+  const checkOpen = useRef(false);
+  checkOpen.current = checkUrl !== null;
+
+  useEffect(() => {
+    const onPop = () => {
+      const check = new URL(window.location.href).searchParams.get("check");
+      if (checkOpen.current && check === null) void reload();
+      setCheckUrl(check);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [reload]);
+
+  const keepCheckUrl = (link: string) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("check", link);
+    window.history.replaceState(window.history.state, "", url);
+  };
 
   const switchTab = (next: Tab) => {
     setTab(next);
@@ -130,6 +180,7 @@ export function JobHunt({
               [
                 ["jobs", "Jobs", Briefcase],
                 ["dashboard", "Dashboard", BarChart3],
+                ["builder", "Builder", FilePen],
               ] as const
             ).map(([key, label, Icon]) => (
               <button
@@ -186,8 +237,11 @@ export function JobHunt({
           onApplication={setApplication}
           onReload={reload}
           onError={report}
+          onCheckLink={openCheck}
           signedIn={signedIn}
         />
+      ) : tab === "builder" ? (
+        <ResumeBuilder jobs={board.jobs} />
       ) : (
         <JobsDashboard
           jobs={board.jobs}
@@ -199,6 +253,40 @@ export function JobHunt({
           onError={report}
         />
       )}
+
+      {checkUrl !== null && (
+        <CheckPopup onClose={closeCheck}>
+          <CheckJob key={checkKey} initialUrl={checkUrl} onClose={closeCheck} onUrl={keepCheckUrl} />
+        </CheckPopup>
+      )}
+    </div>
+  );
+}
+
+/** A full-height sheet over the list; Escape and the backdrop close it, and the page behind doesn't scroll. */
+function CheckPopup({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+    };
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-50">
+      <div className="no-press absolute inset-0 animate-fade-in bg-[#0b1a4a]/30" onClick={onClose} aria-hidden />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="check-job-title"
+        className="absolute inset-0 animate-dialog-in overflow-y-auto overscroll-contain bg-[var(--surface-page)] sm:inset-4 sm:rounded-2xl sm:shadow-[var(--shadow-card-hover)] lg:inset-x-8 lg:inset-y-6"
+      >
+        {children}
+      </div>
     </div>
   );
 }

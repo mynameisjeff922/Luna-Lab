@@ -7,7 +7,6 @@ import { FIT_THRESHOLD } from "@/lib/job-fit";
 import { SOURCE_META, timeAgo, type Application, type JobBoard, type JobListing, type JobSource } from "@/lib/jobs";
 import { FitBadge, SkillChips, SourceChip, StatusChip } from "@/components/jobs/job-bits";
 import { JobDetailPanel } from "@/components/jobs/job-detail";
-import { CheckLinkDialog } from "@/components/jobs/check-link-dialog";
 import type { ApiResult } from "@/components/jobs/jobs-client";
 
 type View = "foryou" | "all" | "tracked" | "hidden";
@@ -35,8 +34,11 @@ export function JobList({
   onApplication,
   onReload,
   onError,
+  onCheckLink,
   signedIn,
 }: {
+  /** Opens the Check a link pop-up. */
+  onCheckLink: () => void;
   board: JobBoard;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
@@ -52,7 +54,6 @@ export function JobList({
   const [query, setQuery] = useState("");
   const [sources, setSources] = useState<JobSource[]>([]);
   const [shown, setShown] = useState(PAGE);
-  const [adding, setAdding] = useState(false);
   const deferredQuery = useDeferredValue(query);
 
   const counts = useMemo(() => {
@@ -120,7 +121,7 @@ export function JobList({
           </div>
           <div className="ml-auto flex items-center gap-2">
             <button
-              onClick={() => setAdding(true)}
+              onClick={onCheckLink}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline-strong)] bg-white px-3 py-1.5 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--surface-page)]"
             >
               <Link2 size={15} />
@@ -247,7 +248,6 @@ export function JobList({
         </aside>
       )}
 
-      {adding && <CheckLinkDialog onClose={() => setAdding(false)} />}
     </div>
   );
 }
