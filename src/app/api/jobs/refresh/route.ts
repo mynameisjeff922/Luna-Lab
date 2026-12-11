@@ -20,7 +20,7 @@ const refreshBody = z.object({ force: lenient(z.boolean()) }).catch({ force: und
 export async function POST(req: Request) {
   const body = await readBody(req, refreshBody);
   const force = body.ok ? body.data.force === true : false;
-  const { data, error } = await refreshJobs({ force });
+  const { data, error } = await refreshJobs({ force, appUrl: new URL(req.url).origin });
   if (error) return serverError("POST /api/jobs/refresh", error);
   return NextResponse.json(data);
 }

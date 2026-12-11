@@ -56,3 +56,15 @@ export function isValidSession(value: string | undefined): boolean {
 }
 
 export const SESSION_MAX_AGE_SECONDS = SESSION_TTL_MS / 1000;
+
+/**
+ * Scheduled calls (POST /api/cron/*) carry `Authorization: Bearer <CRON_SECRET>`
+ * instead of the session cookie: Supabase's pg_cron makes them, and it has no
+ * way to sign in. Refused outright when the secret is unset or too short to
+ * be a secret.
+ */
+export function isValidCronAuth(header: string | null): boolean {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || secret.length < 32 || !header) return false;
+  return safeEqual(header, `Bearer ${secret}`);
+}
