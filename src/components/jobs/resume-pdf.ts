@@ -136,7 +136,8 @@ function render({ jsPDF }: JsPdfModule, resume: TailoredResume, BODY: number) {
   text(resume.contact.join("  |  "), { size: 8.6, align: "center", color: MUTED, after: 4 });
   if (resume.summary) text(resume.summary, { after: 2 });
 
-  heading("Skills");
+  // A hand-built resume can leave any section empty; its heading goes too.
+  if (resume.skills.length) heading("Skills");
   for (const g of resume.skills) {
     // "Group: items" with the group in bold, wrapping as one paragraph.
     doc.setFont("helvetica", "bold");
@@ -165,7 +166,7 @@ function render({ jsPDF }: JsPdfModule, resume: TailoredResume, BODY: number) {
     }
   }
 
-  heading("Work Experience");
+  if (resume.roles.length) heading("Work Experience");
   for (const r of resume.roles) {
     titleLine(`${r.title} — ${r.company}`, r.when);
     if (r.location) text(r.location, { size: 8.8, color: MUTED });
@@ -173,7 +174,7 @@ function render({ jsPDF }: JsPdfModule, resume: TailoredResume, BODY: number) {
     y += 3;
   }
 
-  heading("Education");
+  if (resume.education.length) heading("Education");
   resume.education.forEach(bullet);
 
   return doc;
@@ -206,12 +207,27 @@ function trimmed(resume: TailoredResume, step: (typeof FIT_STEPS)[number]): Tail
   };
 }
 
-/** One page, US Letter, as the career bank's rules ask: the first fitting step wins. */
-export async function downloadResumePdf(resume: TailoredResume, fileName: string) {
+/** Body sizes tried for a hand-built resume: type only, never a line dropped. */
+const TYPE_STEPS = [DEFAULT_BODY, 9.2, 8.8, 8.6];
+
+/**
+ * The resume as a PDF document, fitted to one page where it can be. A
+ * suggested resume (`trim`) also loses its least relevant lines to fit; a
+ * hand-built one only gets smaller type, since every line in it was chosen,
+ * and runs to a second page if it must.
+ */
+export async function resumePdf(resume: TailoredResume, { trim = true }: { trim?: boolean } = {}) {
   const lib = await import("jspdf");
+  const steps = trim
+    ? FIT_STEPS.map((step) => ({ body: step.body, resume: trimmed(resume, step) }))
+    : TYPE_STEPS.map((body) => ({ body, resume }));
   // The last step is kept even if it still runs over: better two pages than none.
-  for (const [i, step] of FIT_STEPS.entries()) {
-    const doc = render(lib, trimmed(resume, step), step.body);
-    if (doc.getNumberOfPages() === 1 || i === FIT_STEPS.length - 1) return doc.save(fileName);
-  }
+  let doc = render(lib, steps[0].resume, steps[0].body);
+  for (let i = 1; i < steps.length && doc.getNumberOfPages() > 1; i++) doc = render(lib, steps[i].resume, steps[i].body);
+  return doc;
+}
+
+/** One page, US Letter, as the career bank's rules ask. */
+export async function downloadResumePdf(resume: TailoredResume, fileName: string, options?: { trim?: boolean }) {
+  (await resumePdf(resume, options)).save(fileName);
 }

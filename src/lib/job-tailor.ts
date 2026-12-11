@@ -120,15 +120,17 @@ function rankVariants(entry: BankEntry, terms: Term[]): string[] {
 }
 
 /** "Power BI Desktop & Service (publishing, …)" → "Power BI Desktop & Service". */
-const shortSkill = (name: string) => name.replace(/\s*\(.*$/, "").trim();
+export const shortSkill = (name: string) => name.replace(/\s*\(.*$/, "").trim();
 
-function contactLines(bank: CareerBank): string[] {
+export function contactLines(bank: CareerBank): string[] {
   const p = bank.profile;
   return [p.email, p.phone, p.location, ...p.links.map((l) => l.url.replace(/^https?:\/\/(www\.)?/, ""))].filter(Boolean);
 }
 
+export const educationLine = (e: CareerBank["education"][number]) => `${e.summary} · ${e.when}`;
+
 function educationLines(bank: CareerBank): string[] {
-  return bank.education.filter((e) => e.kind !== "training").map((e) => `${e.summary} · ${e.when}`);
+  return bank.education.filter((e) => e.kind !== "training").map(educationLine);
 }
 
 interface Ranked {
@@ -234,16 +236,60 @@ function cleanTitle(title: string): string {
 const listOf = (items: string[]) =>
   items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 
-export function tailorNote(input: TailorInput, bank: CareerBank): CoverNote {
+/** "Power BI Developer / BI Analyst" → "Power BI Developer". */
+export const headlineRole = (headline: string) => headline.split(/\s+[—/]\s+/)[0].trim();
+
+/** What goes into a KISS note; `writeNote` puts it into the template. */
+export interface NoteParts {
+  /** The role you introduce yourself as, e.g. "Power BI Developer". */
+  role: string;
+  /** Bank variants, in the order they're told; `role` is the entry's role index, null for a project. */
+  moments: { role: number | null; text: string }[];
+  /** Tools to call daily — only ever Advanced ones. */
+  tools: string[];
+  title: string;
+  company?: string | null;
+}
+
+/**
+ * The user's KISS template: "Hi," / who you are and where you've done this
+ * before / the tools you use daily and the role you'd love to help with /
+ * "Cheers". Shared by the per-post note and the resume builder, so both
+ * always read the same.
+ */
+export function writeNote(parts: NoteParts, bank: CareerBank): CoverNote {
+  const first = bank.profile.name.split(/\s+/)[0] || bank.profile.name;
+  const role = parts.role.trim();
+
+  const intro: string[] = [`I'm ${first}${role ? `, ${article(role)} ${role}` : ""}.`];
+  parts.moments.forEach((m, i) => {
+    const said = lowerFirst(noStop(m.text));
+    if (i > 0) intro.push(`I also ${said}.`);
+    else if (m.role !== null) {
+      const company = bank.roles[m.role]?.company;
+      intro.push(`I've done this before${company ? ` at ${company}` : ""}, where I ${said}.`);
+    } else intro.push(`In a recent project, I ${said}.`);
+  });
+
+  const tools = parts.tools.slice(0, 3);
+  const title = parts.title.trim() ? cleanTitle(parts.title) : "";
+  const company = parts.company?.trim();
+  const close = [
+    `${tools.length ? `I've used ${listOf(tools)} daily in production, and I'd` : "I'd"} love to help with this ${title ? `${title} ` : ""}role${company ? ` at ${company}` : ""}.`,
+    "I'd be happy to have a chat with you at your most convenient time.",
+  ];
+
+  return { paragraphs: ["Hi,", intro.join(" "), close.join(" ")], signOff: ["Cheers,", first] };
+}
+
+/** The parts the per-post note is written from: the most relevant work, then something from another role or a project. */
+export function noteParts(input: TailorInput, bank: CareerBank): NoteParts {
   const terms = jobTerms(input);
   const wanted = wantedTags(input);
   const profile = skillProfile(bank);
   const patterns = pickVariantFor(input.niche, input.skills);
 
-  const first = bank.profile.name.split(/\s+/)[0] || bank.profile.name;
   const headline = pickBy(bank.profile.headlines, (h) => h.useFor, patterns)?.headline ?? "";
-  // "Power BI Developer / BI Analyst" → "Power BI Developer"
-  const role = headline.split(/\s+[—/]\s+/)[0].trim();
 
   const ranked = rankEntries(bank, wanted)
     .filter((r) => r.score > 0)
@@ -251,26 +297,25 @@ export function tailorNote(input: TailorInput, bank: CareerBank): CoverNote {
   const work = ranked.find((r) => r.entry.role !== null);
   const also = ranked.find((r) => r !== work && (r.entry.role === null || r.entry.role !== work?.entry.role)) ?? ranked.find((r) => r !== work);
 
-  const intro: string[] = [`I'm ${first}${role ? `, ${article(role)} ${role}` : ""}.`];
-  if (work) {
-    const company = bank.roles[work.entry.role!]?.company;
-    intro.push(`I've done this before${company ? ` at ${company}` : ""}, where I ${lowerFirst(noStop(rankVariants(work.entry, terms)[0]))}.`);
-  }
-  if (also) intro.push(`I also ${lowerFirst(noStop(rankVariants(also.entry, terms)[0]))}.`);
-
   // Only Advanced skills are said to be daily — that is what the bank's levels mean.
   const daily = terms
     .filter((t) => t.kind === "tool" && termWeight(t, profile) >= 1)
     .map((t) => t.label)
     .slice(0, 3);
-  const title = cleanTitle(input.title);
-  const company = input.company?.trim();
-  const close = [
-    `${daily.length ? `I've used ${listOf(daily)} daily in production, and I'd` : "I'd"} love to help with this ${title} role${company ? ` at ${company}` : ""}.`,
-    "I'd be happy to have a chat with you at your most convenient time.",
-  ];
 
-  return { paragraphs: ["Hi,", intro.join(" "), close.join(" ")], signOff: ["Cheers,", first] };
+  return {
+    role: headlineRole(headline),
+    moments: [work, also]
+      .filter((r): r is Ranked => Boolean(r))
+      .map((r) => ({ role: r.entry.role, text: rankVariants(r.entry, terms)[0] })),
+    tools: daily,
+    title: input.title,
+    company: input.company,
+  };
+}
+
+export function tailorNote(input: TailorInput, bank: CareerBank): CoverNote {
+  return writeNote(noteParts(input, bank), bank);
 }
 
 // --- Subject lines ----------------------------------------------------------
@@ -516,18 +561,18 @@ export function noteText(note: CoverNote): string {
 }
 
 export function resumeText(r: TailoredResume): string {
-  const out = [r.name.toUpperCase(), r.headline, r.contact.join(" · ")];
+  const out = [r.name.toUpperCase(), r.headline, r.contact.join(" · ")].filter(Boolean);
   if (r.summary) out.push("", r.summary);
-  out.push("", "SKILLS", ...r.skills.map((g) => `${g.group}: ${g.items.join(", ")}`));
+  if (r.skills.length) out.push("", "SKILLS", ...r.skills.map((g) => `${g.group}: ${g.items.join(", ")}`));
   if (r.projects.length) {
     out.push("", "PROJECTS");
     for (const p of r.projects) out.push(`${p.name}${p.when ? ` · ${p.when}` : ""}`, ...p.bullets.map((b) => `• ${b}`));
   }
-  out.push("", "WORK EXPERIENCE");
+  if (r.roles.length) out.push("", "WORK EXPERIENCE");
   for (const role of r.roles) {
     out.push("", `${role.title} — ${role.company}${role.location ? `, ${role.location}` : ""} · ${role.when}`);
     out.push(...role.bullets.map((b) => `• ${b}`));
   }
-  out.push("", "EDUCATION", ...r.education.map((e) => `• ${e}`));
+  if (r.education.length) out.push("", "EDUCATION", ...r.education.map((e) => `• ${e}`));
   return out.join("\n").trim();
 }

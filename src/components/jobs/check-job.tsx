@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, ExternalLink, Search } from "lucide-react";
+import { ArrowLeft, ExternalLink, Search, X } from "lucide-react";
+import { cn } from "@/lib/utils";
 import type { Application, CheckResult, CheckedJob, JobStatus } from "@/lib/jobs";
 import { SourceChip, StatusSelect } from "@/components/jobs/job-bits";
 import { jobsApi, saveApplication, unsaveApplication, type ApiResult } from "@/components/jobs/jobs-client";
@@ -19,11 +20,27 @@ const EMPTY_PASTE: Pasted = { title: "", company: "", salary: "", description: "
 
 /**
  * Check a job from its link: the fit, the poster, the KISS note and the
- * resume, without adding the post to the list. Opened in its own tab from
- * Job Hunt's "Check a link", because the list lags behind the sites. Tracking
- * a post here does add it, since an application needs a post to belong to.
+ * resume, without adding the post to the list — the list lags behind the
+ * sites. Tracking a post here does add it, since an application needs a post
+ * to belong to.
+ *
+ * Shown as a pop-up over Job Hunt (`onClose` set; `/jobs?check=<link>`), and
+ * still as its own page at /jobs/check?url= for old links.
  */
-export function CheckJob({ initialUrl }: { initialUrl: string }) {
+export function CheckJob({
+  initialUrl,
+  onClose,
+  onUrl,
+}: {
+  initialUrl: string;
+  /** Set when shown as a pop-up: the close button calls it. */
+  onClose?: () => void;
+  /** Told the link being checked, so the pop-up can keep it in the address. */
+  onUrl?: (url: string) => void;
+}) {
+  const dialog = Boolean(onClose);
+  /** Where signing in comes back to: this same check. */
+  const returnTo = (link: string) => (dialog ? `/jobs?check=${encodeURIComponent(link)}` : `/jobs/check?url=${encodeURIComponent(link)}`);
   const [url, setUrl] = useState(initialUrl);
   const [result, setResult] = useState<CheckResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -57,9 +74,12 @@ export function CheckJob({ initialUrl }: { initialUrl: string }) {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const next = new URL(window.location.href);
-    next.searchParams.set("url", url.trim());
-    window.history.replaceState(window.history.state, "", next);
+    if (onUrl) onUrl(url.trim());
+    else {
+      const next = new URL(window.location.href);
+      next.searchParams.set("url", url.trim());
+      window.history.replaceState(window.history.state, "", next);
+    }
     setPaste(EMPTY_PASTE);
     void check(url);
   };
@@ -67,19 +87,35 @@ export function CheckJob({ initialUrl }: { initialUrl: string }) {
   const job = result?.kind === "checked" ? result.job : null;
 
   return (
-    <div className="relative z-10 mx-auto flex min-h-screen max-w-6xl flex-col px-4 py-7 sm:px-6">
-      <header>
-        <Link
-          href="/jobs"
-          className="-ml-2 mb-1 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-white/60 hover:text-[var(--text-primary)]"
-        >
-          <ArrowLeft size={15} />
-          Job Hunt
-        </Link>
-        <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">Check a job</h1>
-        <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
-          The fit, a short note and a resume for any post — it isn&apos;t added to your list unless you track it.
-        </p>
+    <div className={cn("relative z-10 mx-auto flex max-w-6xl flex-col px-4 sm:px-6", dialog ? "py-5" : "min-h-screen py-7")}>
+      <header className="flex items-start justify-between gap-3">
+        <div>
+          {!dialog && (
+            <Link
+              href="/jobs"
+              className="-ml-2 mb-1 inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-white/60 hover:text-[var(--text-primary)]"
+            >
+              <ArrowLeft size={15} />
+              Job Hunt
+            </Link>
+          )}
+          <h1 id="check-job-title" className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+            Check a job
+          </h1>
+          <p className="mt-0.5 text-sm text-[var(--text-secondary)]">
+            The fit, a short note and a resume for any post — it isn&apos;t added to your list unless you track it.
+          </p>
+        </div>
+        {dialog && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="shrink-0 rounded-lg border border-[var(--border-hairline-strong)] bg-white p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          >
+            <X size={18} />
+          </button>
+        )}
       </header>
 
       <form onSubmit={submit} className="mt-4 flex gap-2">
@@ -88,10 +124,11 @@ export function CheckJob({ initialUrl }: { initialUrl: string }) {
           <input
             type="url"
             required
+            autoFocus={dialog && !initialUrl}
             aria-label="Link to a job post"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://www.onlinejobs.ph/jobseekers/job/…"
+            placeholder="A post on OnlineJobs.ph, LinkedIn, JobStreet or Upwork"
             className="w-full rounded-lg border border-[var(--border-hairline-strong)] bg-white py-2 pl-8 pr-3 text-sm"
           />
         </label>
@@ -104,7 +141,7 @@ export function CheckJob({ initialUrl }: { initialUrl: string }) {
         <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--status-critical)_30%,transparent)] bg-[color-mix(in_srgb,var(--status-critical)_8%,white)] px-4 py-2.5 text-sm text-[var(--status-critical)]">
           <span>{error}</span>
           {needsAuth && (
-            <Link href={`/login?next=${encodeURIComponent(`/jobs/check?url=${encodeURIComponent(url)}`)}`} className="font-semibold underline underline-offset-2">
+            <Link href={`/login?next=${encodeURIComponent(returnTo(url))}`} className="font-semibold underline underline-offset-2">
               Sign in
             </Link>
           )}
@@ -130,6 +167,7 @@ export function CheckJob({ initialUrl }: { initialUrl: string }) {
           onJob={(next) => setResult({ ...result, job: next })}
           onError={report}
           onRecheck={() => check(job.url)}
+          signInNext={returnTo(job.url)}
         />
       )}
     </div>
@@ -191,7 +229,9 @@ function CheckedView({
   onJob,
   onError,
   onRecheck,
+  signInNext,
 }: {
+  signInNext: string;
   job: CheckedJob;
   result: Extract<CheckResult, { kind: "checked" }>;
   onJob: (job: CheckedJob) => void;
@@ -304,7 +344,7 @@ function CheckedView({
           state={result.tailored ? "idle" : "error"}
           error={result.tailorError}
           defaultOpen
-          signInNext={`/jobs/check?url=${encodeURIComponent(job.url)}`}
+          signInNext={signInNext}
           company={job.company}
           title={job.title}
         />

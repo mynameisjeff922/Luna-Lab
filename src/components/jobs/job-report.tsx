@@ -343,7 +343,7 @@ export function TailoredSections({
   );
 }
 
-function CopyButton({ text }: { text: string | undefined }) {
+export function CopyButton({ text }: { text: string | undefined }) {
   const [copied, setCopied] = useState(false);
   return (
     <button
@@ -415,7 +415,7 @@ function SubjectLines({ subjects }: { subjects: string[] }) {
   );
 }
 
-function NoteView({ note }: { note: CoverNote }) {
+export function NoteView({ note }: { note: CoverNote }) {
   return (
     <div className="space-y-3 rounded-lg bg-[var(--surface-page)] p-3 text-sm leading-relaxed text-[var(--text-primary)]">
       {note.paragraphs.map((p) => (
